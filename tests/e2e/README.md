@@ -1,8 +1,30 @@
-# End-to-end screenshots
+# End-to-end checks and screenshots
 
 ```sh
-node tests/e2e/screenshot.mjs
+tests/e2e/run-all.sh                 # all four scripts, on both Chromium builds
+tests/e2e/run-all.sh touch theme     # only scripts whose name contains a word
+CHROMIUM_PATH=/path/to/chrome tests/e2e/run-all.sh   # one build only
 ```
+
+`run-all.sh` runs each script below once per build, one at a time (so the fps numbers
+aren't skewed), with `CHROMIUM_PATH` and `SHOT_TAG` set to the build (`newest` = the
+newest Playwright Chromium, `c106` = Chromium 106 at `~/.cache/deckwall/c106`, when
+present). Each run's output goes to `tests/e2e/out/logs/<script>-<build>.log`. It prints
+PASS/FAIL per run with the ok/FAIL counts, then a summary with the perf-glass fps lines,
+and exits non-zero if any run failed.
+
+| script | checks |
+|---|---|
+| `screenshot.mjs` | the demo end to end (below) |
+| `chrome-touch.mjs` | the drawer, card sheet and Back gestures with real touch input emulated over CDP: edge-swipe unfocus, tap-outside unfocus, drawer open/close by swipe, theme quick-pick, hide until tomorrow |
+| `theme-editor.mjs` | the theme picker and editor: duplicate Midnight, edit `--card-bg`, `--card-style: glass` and an album background, save, and the dashboard follows within 2 s |
+| `perf-glass.mjs` | the 4 presets at 1280×800 (`preset-<id>-<build>.png`), and `requestAnimationFrame` fps over 3 s during a slideshow crossfade for midnight, glass over a photo, and glass with `--glass-blur: 0px` |
+
+Every script fails on any console error and exits non-zero on a failed check. Each can
+also run alone, e.g. `node tests/e2e/chrome-touch.mjs` (theme-editor and perf-glass loop
+over both builds themselves when `CHROMIUM_PATH` is unset).
+
+## screenshot.mjs
 
 What it does:
 
@@ -18,6 +40,9 @@ What it does:
    `PY` is set. It pins the `main` dashboard, because the demo shows `photos` at night.
 4. Drives Chromium through playwright-core and checks:
    - every card on `main` has content, in landscape (1280×800) and portrait (800×1280);
+   - the `work` dashboard's world-clock card (`clock` view, `strftime`) renders its 3
+     zone rows and the big local time;
+   - `/?fps=1` shows the fps overlay, and a page without the flag has none;
    - focusing the todo card and tapping item 1 toggles it, as seen by `GET /api/values`;
    - `POST /api/show` brings up the overlay, and a tap dismisses it;
    - settings: the stored JSON; "why?" for value rules (`theme`: one element "wins"),

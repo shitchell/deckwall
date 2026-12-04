@@ -76,7 +76,7 @@
     "theme": {"label": "Theme", "group": "Appearance", "type": "rule", "level": "advanced", "choices": "themes", "default": "midnight", "help": "Theme id, or rules that pick one (for example a daylight theme by day)"},
     "menuIcon.corner": {"label": "Menu button corner", "group": "Appearance", "type": "select", "level": "advanced", "default": "tr", "options": [{"value": "tl", "label": "Top left"}, {"value": "tr", "label": "Top right"}, {"value": "bl", "label": "Bottom left"}, {"value": "br", "label": "Bottom right"}], "help": "Where the menu button sits"},
     "menuIcon.style": {"label": "Menu button style", "group": "Appearance", "type": "rule", "level": "advanced", "help": "CSS style rules for the menu button (faint until the screen is touched)"},
-    "chrome": {"label": "Menu and overlay styles", "group": "Appearance", "type": "json", "level": "advanced", "default": {}, "help": "CSS style rules per UI part: menu-icon, menu, show, countdown, show-close, toasts, toast, banner"},
+    "chrome": {"label": "Menu and overlay styles", "group": "Appearance", "type": "json", "level": "advanced", "default": {}, "help": "CSS style rules per UI part: menu-icon, drawer, sheet, scrim, show, countdown, show-close, toasts, toast, banner"},
 
     "dashboard": {"label": "Dashboard", "group": "Dashboards", "type": "rule", "level": "basic", "choices": "dashboards", "default": "main", "help": "Dashboard id to show, or rules that pick one by time or state"},
     "screen.manualHold": {"label": "Keep a manual choice for", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "30m", "help": "After you switch dashboards by hand, how long before the rules take over again"},
@@ -111,6 +111,7 @@
 
     "server.port": {"label": "Server port", "group": "System", "type": "number", "level": "advanced", "default": 8088, "min": 1, "max": 65535, "step": 1, "help": "TCP port the server listens on. Restart after changing"},
     "server.maxBodyMB": {"label": "Largest upload", "group": "System", "type": "number", "level": "advanced", "default": 64, "min": 1, "max": 1024, "step": 1, "unit": "MB", "help": "Uploads are held in memory, so keep this small on low-memory devices"},
-    "server.allowedHosts": {"label": "Extra host names", "group": "System", "type": "json", "level": "advanced", "default": [], "help": "Other names this server may be reached by (IP addresses, localhost and the device name always work)"}
+    "server.allowedHosts": {"label": "Extra host names", "group": "System", "type": "json", "level": "advanced", "default": [], "help": "Other names this server may be reached by (IP addresses, localhost and the device name always work)"},
+    "debug.fpsOverlay": {"label": "Show frame rate", "group": "System", "type": "bool", "level": "advanced", "default": false, "help": "A small corner readout of the screen's frames per second, for checking performance. Adding ?fps=1 to the dashboard address does the same"}
   }
 }

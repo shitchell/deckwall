@@ -11,6 +11,7 @@ Contents: [data dir](#data-dir) · [conventions](#conventions) · [sources](#sou
 [templates](#templates) · [cards](#cards) · [dashboards](#dashboards) ·
 [themes](#themes) · [rules and `when`](#rules-and-when) ·
 [gestures and actions](#gestures-and-actions) · [settings](#settings) ·
+[registry](#registry) ·
 [secrets](#secrets) · [webhooks](#webhooks) · [plugins](#plugins) ·
 [limitations](#limitations)
 
@@ -177,19 +178,22 @@ Directives, always in English: `%Y` year, `%y` 2-digit year, `%m` month, `%d` da
 `%e` space-padded day, `%H` 24-hour, `%I` 12-hour, `%M` minute, `%S` second, `%p`
 `AM`/`PM`, `%a`/`%A` weekday, `%b`/`%B` month name, `%j` day of year, `%Z` zone name,
 `%z` `+HHMM`, `%%` a literal `%`. Any other `%x` is output as is. Local time is the
-browser's for cards and the server's for source fields and actions; `%Z` names come from
-the platform, so they can differ between the two (`%z` does not).
+browser's for cards and the server's for source fields and actions. For local time `%Z`
+is `UTC` at +0, else `GMT±h[:mm]` (`GMT+8`, `GMT-5`, `GMT+5:30`), the same rule on both
+sides, so it doesn't depend on the platform's zone names.
 
 **Time zones.** `{{ now | tz:'Asia/Manila' | strftime:'%a %H:%M %Z' }}`. `tz:ZONE` takes
 `UTC`, a fixed offset (`+08:00`, `-0530`, `+08`) or an IANA name (`America/New_York`, DST
 included). It returns the same instant pinned to that zone: `strftime` then formats it
-there, with `%Z` the zone's abbreviation (`EST`, `GMT+8`; `UTC+08:00` for a fixed offset)
-and `%z` its offset; `strftime_utc` still gives UTC. Rendered without `strftime` it is
-ISO 8601 with its offset (`2023-11-15T06:13:20+08:00`). An invalid zone or time renders
-`""` and logs a warning. **IANA names work in the browser only** (cards, chips, toasts):
-the server runs Python 3.8, which has no time-zone database, so server-side templates
-(source fields, actions, webhooks) render IANA names in UTC and log one warning. Use a
-fixed offset there. (Vectors for IANA names are marked `js_only`.)
+there, with `%Z` the zone's abbreviation (for a named zone in the browser, the `Intl`
+abbreviation: `EST`, `GMT+8`; `UTC+08:00` for a fixed offset) and `%z` its offset;
+`strftime_utc` still gives UTC. Rendered without `strftime` it is ISO 8601 with its offset
+(`2023-11-15T06:13:20+08:00`). An invalid zone or time renders `""` and logs a warning.
+**IANA names work in the browser only** (cards, chips, toasts): the server runs Python
+3.8, which has no time-zone database, so in server-side templates (source fields,
+actions, webhooks) an IANA name renders `""` and logs one warning per name; it is never
+guessed as UTC. Fixed offsets work on both sides; use one there. (Vectors for IANA names
+are marked `js_only`.)
 
 A card whose title, chips or `template`-view `template` renders `now` (and any `clock`
 card) re-renders by itself: every second when such a tag's format has `%S` (or `%s`), otherwise on each
@@ -280,17 +284,68 @@ in id order (`claude` excluded).
 
 ## Themes
 
+Four built-in presets ship in `app/themes/*.json`:
+
+| id | look |
+|---|---|
+| `midnight` | dark, solid cards (the default) |
+| `daylight` | light, solid cards |
+| `glass` | frosted glass cards over a colour-gradient background |
+| `contrast` | high contrast, outlined cards |
+
+They are read-only: `GET /api/config` lists them under `themes` with `"builtin": true`,
+and a `PUT` or `DELETE` of a built-in id answers **409** ("save a copy"). In `/settings`
+→ Appearance, "Edit a copy" duplicates a preset into a new user theme.
+
+A user theme is `config/themes/<id>.json`:
+
 ```json
-{"id": "midnight",
- "vars": {"--bg": "#0f1420", "--fg": "#e6e9ef", "--accent": "#5aa9ff", "--card-bg": "#1a2130"},
+{"id": "sunset", "label": "Sunset",
+ "vars": {"--bg": "#2a1a1f", "--accent": "#f08a5d", "--card-bg": "#3a2530", "--card-style": "tonal"},
  "css": ".card-title { letter-spacing: .05em }"}
 ```
 
-`vars` keys must start with `--`. The variables the UI uses: `--bg`, `--fg`, `--muted`,
-`--accent`, `--ok`, `--warn`, `--bad`, `--card-bg`, `--card-fg`, `--card-radius`,
-`--card-pad`, `--gap`, `--font`, `--font-mono`, `--title-size`, `--chip-size`,
-`--chip-bg`, `--shadow`, `--transition`. `css` is extra CSS added to the page.
-The theme is `dashboard.theme`, else `settings.theme` (a rule spec), else `midnight`.
+**Overlays.** A user file with a preset's id (e.g. `themes/midnight.json`) doesn't replace
+the preset; it overlays it: its `vars` win over the preset's (unlisted variables keep the
+preset's values), its `css` is appended after the preset's, and its other keys (`label`,
+`preview`) replace the preset's. The merged theme is served with `"builtin": false`,
+`"base": "<preset id>"` and `"preset"` (the bare built-in, so an editor can save only
+your changes). An overlay can be edited and deleted like any user theme; deleting it
+brings the preset back. This is also what happens to v0 data dirs that still have
+`themes/midnight.json` / `daylight.json`: they keep the preset's newer variables. For
+example, this file only changes Midnight's accent and card colour:
+
+```json
+{"id": "midnight", "vars": {"--accent": "#ffb454", "--card-bg": "#1d2433"}}
+```
+
+`vars` keys must start with `--`; `css` is extra CSS added to the page; `preview`
+(`{bg, card, accent}`) colours the picker tile. The theme shown is `dashboard.theme`,
+else `settings.theme` (a rule spec), else `midnight`. Saving a theme pushes it live to
+every screen.
+
+**Variables.** Every variable, with its label, type and default, is in the
+[registry](#registry) (`spec/registry.json`); the theme editor shows them grouped. The
+main ones:
+
+| group | variables |
+|---|---|
+| Background | `--bg`, `--bg-image` (`url(...)`, a gradient or `none`), `--bg-size` (`cover`/`contain`/`auto`), `--bg-repeat`, `--bg-position`, `--bg-dim` (0–1), `--bg-blur` |
+| Cards | `--card-style` (`solid`, `tonal`, `outlined`, `glass`), `--card-bg`, `--card-fg`, `--chip-bg`, `--shadow`, `--surface-1..3`, `--outline` |
+| Text & fonts | `--fg`, `--muted`, `--font`, `--font-mono`, `--font-size-body/display/title/label`, `--title-size`, `--chip-size` |
+| Accent & status | `--accent`, `--ok`, `--warn`, `--bad` |
+| Shape & spacing | `--card-radius`, `--card-pad`, `--gap`, `--radius-s/m/l`, `--elevation-1..3`, `--auto-cols`, `--auto-row` |
+| Motion | `--transition`, `--motion-fast/medium/slow`, `--ease` (motion is off under `prefers-reduced-motion`) |
+| Glass | `--glass-blur` (`0px` turns the blur off, for slow devices), `--glass-tint`, `--glass-border` |
+
+The background image sits in its own fixed layer, so `--bg-blur` never re-blurs the
+cards. Glass cards need `backdrop-filter`; without it they fall back to solid.
+
+**`--card-style` is read from `:root` only.** Set it in `vars` (theme-wide) or in a
+card's `style` (one card). A `--card-style` inside a selector in the theme's `css`
+(e.g. `.card[data-card="x"] { --card-style: glass }`) is not seen: the UI reads the
+resolved value once per theme change from `:root` and sets `data-card-style` on each
+card from it.
 
 ## Rules and `when`
 
@@ -360,6 +415,29 @@ Thresholds: `settings.longPressMs`, `settings.swipeMinPx`; a swipe must finish i
 {"gesture": {"type": "swipe", "dir": "up", "zone": "bottom-edge"}, "do": {"menu": "global"}}
 ```
 
+**Default rules** (`settings.gestures`; replacing the list replaces all of them):
+
+| gesture | when | does |
+|---|---|---|
+| long-press | not on a card | open the drawer (`{"menu": "global"}`) |
+| swipe left / right | nothing focused, not from a side edge | next / previous dashboard |
+| swipe right from the left edge | nothing focused | open the drawer |
+| swipe right from the left edge | a card is focused | `unfocus` (Back) |
+| swipe left from the right edge | a card is focused | `unfocus` (Back) |
+| tap | on an unfocused card | `focus` |
+| long-press | on a card | open the card's sheet (`{"menu": "card"}`) |
+| tap | a card is focused, tap elsewhere | `unfocus` |
+
+A focused card (zoom mode) keeps at least `settings.focus.margin` px (min 48) clear all
+round, over a dimmed backdrop, so a tap outside always has somewhere to land. Android
+Back closes an open drawer or sheet, else unfocuses.
+
+**The drawer** (from the left) lists the dashboards (the current one highlighted), a
+theme quick-pick, Photo frame (a `bare` dashboard, when there is one), Settings,
+Albums, Refresh and the paired nodes' status. **The card sheet** (from the bottom) has
+Refresh, Focus, "Hide until tomorrow" (sets `ui.hidden.<card>` until local midnight; the
+card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
+
 **Actions** (`do`): a string, an object, or a list run in order.
 
 | action | effect |
@@ -368,7 +446,8 @@ Thresholds: `settings.longPressMs`, `settings.swipeMinPx`; a swipe must finish i
 | `"refresh"` | re-run the card's source now |
 | `"reload"` | reload the page |
 | `"dismiss-show"` | dismiss the active show overlay |
-| `{"menu": "global" \| "card"}` | open a menu |
+| `{"menu": "global" \| "card"}` | open the drawer / the context card's sheet |
+| `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
 | `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
 | `{"action": NAME, "args": {...}}` | invoke the card source's action; `args` are templates |
 | `{"open": URL}` | open an http(s) URL (template): same-origin in this window, others in a new one |
@@ -393,10 +472,11 @@ where the default is an object means "use the default".
 | `longPressMs` | `600` | |
 | `swipeMinPx` | `60` | |
 | `focus.mode` | `"zoom"` | `zoom` or `fullscreen` |
+| `focus.margin` | `48` | px kept clear around a zoomed card (values under 48 count as 48) |
 | `menuIcon.corner` | `"tr"` | `tl tr bl br` |
 | `menuIcon.style` | faint, bright when `ui.menu-icon.hot` | merge rule spec |
-| `chrome.<name>` | `{}` | merge rule spec for UI chrome: `menu-icon`, `menu`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner` |
-| `gestures` | see `app/config.py` | global gesture rules (defaults: long-press menus, swipe dashboards, tap focus/unfocus) |
+| `chrome.<name>` | `{}` | merge rule spec for UI chrome: `menu-icon`, `drawer`, `sheet`, `scrim`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner` (v0's `menu` is now the drawer and sheet) |
+| `gestures` | see [defaults](#gestures-and-actions) | global gesture rules |
 | `screen.manualHold` | `"30m"` | how long a manual dashboard choice lasts |
 | `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
 | `albums.root`, `albums.cache` | `DIR/albums`, `DIR/cache` | |
@@ -407,9 +487,40 @@ where the default is an object means "use the default".
 | `nodes.<name>.url` | | paired satellites (tokens live in secrets) |
 | `discovery.enabled`, `discovery.port`, `discovery.every` | `true`, `8089`, `"10s"` | UDP LAN discovery |
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
+| `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 
 Lists replace; objects merge with the defaults. `PATCH /api/settings` deep-merges and a
 `null` deletes a key (back to the default).
+
+## Registry
+
+`spec/registry.json` is the single source of truth for every theme variable and every
+setting: its label, group, type, level (`basic` or `advanced`), default and help text.
+The settings page and the theme editor are generated from it (basic entries shown,
+advanced ones in an "Advanced" fold), and config validation uses it to warn about values
+of the wrong type (warnings, never errors).
+
+```json
+"longPressMs": {"label": "Long-press time", "group": "Gestures", "type": "number",
+                "min": 200, "max": 2000, "step": 50, "unit": "ms", "level": "basic",
+                "default": 600, "help": "How long to hold before a press counts as a long press"}
+```
+
+- `GET /api/registry` serves it (public, cacheable for 5 minutes), with each entry's
+  missing `rule`/`json` default filled in from `DEFAULT_SETTINGS`.
+- Types: `color`, `size`, `font`, `image`, `blur`, `number`, `select`, `bool`,
+  `duration`, `rule`, `json`, `string` (details in the file's `$comment`).
+- Code: `app/registry.py` (Python: `load`, `validate_theme_vars`, `validate_settings`),
+  `app/ui/js/registry.js` (JS: `load`, `entries`, `label`, and `control`, the one form-control
+  factory both pages use).
+
+**Adding a variable or setting.** Add the entry to `spec/registry.json` under
+`themeVars` (key `--name`) or `settings` (dotted path, e.g. `debug.fpsOverlay`), with a
+human sentence-case `label`, a `group` from `groups`, a `type` and a `level`. Put the
+same default in `app/ui/css/base.css`'s `:root` (a variable) or `DEFAULT_SETTINGS` in
+`app/config.py` (a setting). The completeness tests (`tests/test_registry.py`,
+`tests/js/registry.test.mjs`) fail when a `--*` used in `app/ui/css/*.css` or a
+`DEFAULT_SETTINGS` key has no entry, or when an entry's default differs.
 
 ## Secrets
 
@@ -480,3 +591,7 @@ Example: `examples/demo/plugins/hackernews.py`; more in `examples/satellite-work
 
 - The UI always talks to the server that served it; pointing a browser at another
   server's API is not supported in v0.
+- A theme's `--card-style` is read from `:root` only; per-selector values in a theme's
+  `css` are ignored (see [themes](#themes)).
+- IANA time-zone names work in the browser only; server-side templates need fixed
+  offsets (see [templates](#templates)).

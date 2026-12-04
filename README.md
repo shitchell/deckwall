@@ -6,7 +6,7 @@ and serves a no-build browser UI of configurable cards (photo slideshows, API re
 checklists, logs, arbitrary text) laid out per orientation, switched by `when` rules,
 and controllable over an HTTP API and the `deckwall` CLI.
 
-**Status:** v0, on branch `v0`. Current state and open items: `docs/STATUS.md`.
+**Status:** v0.1, on branch `v0.1`. Current state and open items: `docs/STATUS.md`.
 
 ## Quickstart
 
@@ -22,8 +22,34 @@ the first time, generates three demo photos with ImageMagick if the album is emp
 binds `127.0.0.1` unless you pass `--host`. The demo's network cards (Bitcoin, weather,
 ISS, Hacker News, dad jokes) need internet access.
 
-Gestures on the dashboard: tap a card to focus it, tap outside to unfocus, swipe left or
-right to change dashboards, long-press for the menu (or use the corner menu icon).
+Gestures on the dashboard: tap a card to focus it, tap outside it (or swipe in from a
+side edge, or Android Back) to unfocus, swipe left or right to change dashboards, swipe
+in from the left edge for the drawer, long-press a card for its sheet (or use the corner
+menu icon).
+
+## What's new in v0.1
+
+- **Themes:** four built-in presets (Midnight, Daylight, Glass, High contrast), a
+  Material 3-style look, card styles (solid, tonal, outlined, glass) and a background
+  image layer (an album photo, a URL or a gradient, with dim and blur).
+- **Theme picker and live editor** in `/settings` → Appearance: preview tiles, "Edit a
+  copy", every variable with a human label, a live preview, and Save to push it to
+  every screen.
+- **Drawer and card sheet** replace the dialog menus; edge swipes and Back unfocus.
+- **Settings page** rebuilt from one registry (`spec/registry.json`, also
+  `GET /api/registry`): basic settings up front, the rest in Advanced folds, save on
+  change with Undo.
+- **World clock** card (`clock` view) and the `strftime`, `strftime_utc` and `tz`
+  template filters.
+- **`?fps=1`** on the dashboard (or the `debug.fpsOverlay` setting) shows a frame-rate
+  readout.
+
+Screenshots (written by `tests/e2e/run-all.sh`, not committed; each name ends in
+`-newest` or `-c106`, Chromium 106 being the K88's engine):
+`tests/e2e/out/dashboard-landscape-*.png`, `dashboard-work-*.png` (world clock),
+`preset-<midnight|daylight|glass|contrast>-*.png`, `preset-glass-photo-*.png`,
+`touch-drawer-*.png`, `touch-sheet-*.png`, `theme-picker-*.png`, `theme-editor-*.png`,
+`settings-*.png`. From the tablet: `tests/e2e/out/k88-*.png`.
 
 ## Pages
 
@@ -51,19 +77,19 @@ LAN discovery, then `http://localhost:8088`. With a PIN set, run `bin/deckwall l
 
 | File | What |
 |---|---|
-| `docs/config.md` | The config format: sources, cards, dashboards, themes, rules, gestures, settings, plugins |
+| `docs/config.md` | The config format: sources, cards, dashboards, themes, rules, gestures, settings, the registry, plugins |
 | `docs/api.md` | The HTTP/SSE API |
 | `docs/deploy.md` | `scripts/deploy`: adb + Termux, ssh, local |
 | `docs/satellites.md` | Running sources on another machine (e.g. a work laptop) |
 | `docs/claude-skill/SKILL.md` | A Claude Code skill for driving a deckwall from Claude |
-| `docs/plans/` | The design and the v0 implementation plan, with rationale |
+| `docs/plans/` | The design, and the v0 and v0.1 plans, with rationale |
 | `spec/expr.md` | The `when` expression language |
 
 ## Tests
 
 ```sh
 scripts/test                     # Python unittest (3.8.20) + node --test
-node tests/e2e/screenshot.mjs    # end-to-end browser run against the demo (not in scripts/test)
+tests/e2e/run-all.sh             # every e2e script on Chromium (newest) and 106 (not in scripts/test)
 ```
 
 The e2e harness needs Chromium and playwright-core; see `tests/e2e/README.md`.

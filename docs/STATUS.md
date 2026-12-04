@@ -1,6 +1,6 @@
-# deckwall v0 — build status
+# deckwall build status (v0, v0.1)
 
-Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
+Live board for the v0 overnight build (2026-12-03 → 04) and v0.1 (2026-12-04). Newest at top of "Log".
 
 ## Open items for Shaun
 - ✅ **On the K88 (2026-12-04 morning):** deployed and running from Termux under the Termux:Boot supervisor (cert matched; reboot untested). 3 photos in album `photos`. Paired with the laptop satellite `libre`, now on the LAN at 10.0.0.20:8090 (token required; unauthenticated gets 401), so the work dashboard shows live Jira and ADO data. Those cards go grey when the laptop is away or asleep. The `~/Pictures` copies from the speed test were deleted from the SD card at your request.
@@ -38,11 +38,22 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 17 | deploy K88 | A ✅ adb643d; device run waits for the tablet |
 | 18 | work satellite | ✅ A 6ce2b0e, B live run + fix b2b0588 |
 
-## Notes for U6 (docs/config.md updates)
-- the theme presets (midnight, daylight, glass, contrast), the 409 on editing or deleting a built-in, and overlay semantics for a same-id user theme;
-- the `{"theme": id}` action; the 3 new default gesture rules; `focus.margin`; the chrome style names drawer/sheet/scrim;
-- `cardStyleOf` reads only `:root` (per-selector `--card-style` in theme css isn't supported);
-- `docs/config.md`'s example user `midnight` theme now overlays the preset.
+## v0.1 task board
+| U | name | state |
+|---|---|---|
+| 1 | registry | ✅ 96f3239 |
+| 2 | visual system + presets | ✅ ba9de69 |
+| 3 | drawer, sheets, back gesture | ✅ 8010e24 |
+| 4 | settings page | ✅ bbcd715 |
+| 5 | theme picker + editor | ✅ 9885ecf |
+| — | world clock, strftime/tz, ticker | ✅ ae189c0, 5468edf |
+| — | config/api support (presets, overlays, focus margin) | ✅ 6b36c09 |
+| 6 | e2e, docs, fps overlay, K88 deploy | ✅ (uncommitted at time of writing) |
+
+## K88 findings (v0.1 deploy)
+- **Fully Kiosk takes left-edge swipes** for its own menu, at least 29 px in, so deckwall's left-edge swipe (drawer / Back) never reaches the page on the tablet. The right-edge swipe Back works, and so do the ☰ icon and Android Back. Fix on the device: turn off Fully's swipe-to-open-menu (it's a Fully setting, or Kiosk mode), or widen deckwall's edge zone. Not changed.
+- The `world` clock card was added to the tablet's `work` dashboard (landscape grid 5×3, world in column 5; portrait grid 2×8, world in rows 7–8). In portrait the big local time is clipped under the card title: the clock view overflows a 2-row slot when `showLocal` + `showDate` + 3 zones are all on.
+- The `iss` source times out on the tablet (its card shows `*, *`); the BTC unit is clipped (`US`) in a 1×1 portrait card; the Jira count chip sits under the ☰ icon.
 
 ## Before merging v0.1
 - Make commit ae189c0 self-contained: move the `nowTickOf`/`viewTick`/tick-slot part of card.js from 6b36c09 into it (fixup rebase while no agents are editing the tree), or squash-merge v0.1.
@@ -58,6 +69,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - Webhook pause/failure status and node-token management in the settings UI.
 
 ## Log
+- 10:20 v0.1 U6: `tests/e2e/run-all.sh` runs all four e2e scripts on Chromium (newest) and 106: all pass (screenshot now also checks the world clock's 3 rows and `?fps=1`). docs/config.md: presets, 409, overlays, `{"theme"}` action, default gestures, `focus.margin`, drawer/sheet/scrim, `--card-style` `:root` limit, registry, IANA/%Z server rules. `?fps=1` / `debug.fpsOverlay` added. Deployed to the K88 (`--worktree`); on-device rAF fps 60 for solid and glass on main/work/photos (glass main had one 22 and one 51 one-second sample among 18). Fully's left-edge swipe steals deckwall's drawer gesture (see K88 findings).
 - 07:30 Deployed to the K88; Termux:Boot installed; fixed the missing os.link on Android; 3 photos uploaded; tablet paired with the work satellite (satellite now listens on 0.0.0.0:8090, auth required).
 - 04:45 Final-review fixes committed (README + docs/config.md, demo on 127.0.0.1, serverUrl removed, 2 KB event values, cached settings, connection cap). 569 Python + 552 JS tests green; e2e passes on Chromium 158 and 106. 41 commits on `v0`, not merged to `main`. Both local nodes restarted on the final code.
 - 04:15 Final review: no Critical issues. Fixing README/config docs, demo binding to 127.0.0.1, the dead serverUrl setting, event-buffer memory and cached settings reads; the rest is listed as v0.1 follow-ups.

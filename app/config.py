@@ -112,6 +112,7 @@ DEFAULT_SETTINGS = {
     # 64 MB, not 200: uploads are held in memory at ~2x size on a 2 GB tablet.
     # allowedHosts: extra Host names to accept (IPs, localhost and the node name always are)
     "server": {"port": 8088, "maxBodyMB": 64, "allowedHosts": []},
+    "debug": {"fpsOverlay": False},  # corner fps readout (also ?fps=1 in the URL)
 }
 
 

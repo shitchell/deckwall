@@ -48,7 +48,7 @@ function newestChromium() {
 }
 
 function builds() {
-  if (process.env.CHROMIUM_PATH) return [['custom', process.env.CHROMIUM_PATH]];
+  if (process.env.CHROMIUM_PATH) return [[process.env.SHOT_TAG || 'custom', process.env.CHROMIUM_PATH]];
   const out = [['newest', newestChromium()]];
   const c106 = path.join(HOME, '.cache/deckwall/c106/chrome-linux/chrome');
   if (fs.existsSync(c106)) out.push(['c106', c106]);

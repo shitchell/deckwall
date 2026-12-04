@@ -302,6 +302,25 @@ async function main() {
     await sleep(1500);
     await shot(port_, 'dashboard-portrait');
 
+    // ---- work dashboard: the world clock (clock view + strftime) ---------------
+    await api('POST', '/api/screen', { dashboard: 'work' });
+    const world = await waitFor('world clock rows', () => land.$$eval('.card[data-card="world"] .clock-row', (rows) => {
+      const r = rows.map((x) => [x.querySelector('.clock-label')?.textContent, x.querySelector('.clock-time')?.textContent]);
+      return r.length === 3 && r.every(([, t]) => /\d/.test(t || '')) && r;
+    }), 10000).catch(() => null);
+    const bigClock = await land.$eval('.card[data-card="world"] .clock-big', (e) => e.textContent).catch(() => '');
+    check(!!world && /\d/.test(bigClock), `the world-clock card renders 3 zone rows (${JSON.stringify(world)}, local ${bigClock})`);
+    await shot(land, 'dashboard-work');
+    await api('POST', '/api/screen', { dashboard: 'main' });
+
+    // ---- ?fps=1: the debug fps overlay (off without the flag) ------------------
+    const fpsPage = await newPage({ width: 1280, height: 800 });
+    await fpsPage.goto(base + '/?fps=1');
+    const fpsText = await fpsPage.waitForFunction(() => /^\d+ fps$/.test(document.querySelector('.fps-overlay')?.textContent || '')
+      && document.querySelector('.fps-overlay').textContent, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => null);
+    check(!!fpsText && !(await land.$('.fps-overlay')), `?fps=1 shows the fps overlay (${fpsText}); without it there is none`);
+    await fpsPage.context().close();
+
     // ---- settings ---------------------------------------------------------------
     // Sections render async; data-state="ready" marks a finished render.
     const ready = (page, sec) => page.waitForSelector(`section[data-section="${sec}"][data-state="ready"]:not([hidden])`);

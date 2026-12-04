@@ -5,6 +5,7 @@ import { resolve_value } from './rules.js';
 import { computeLayout } from './layout.js';
 import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle, nowTickOf } from './card.js';
 import { createTicker } from './ticker.js';
+import { fpsWanted, createFpsOverlay } from './fps.js';
 
 const TICK_MS = 30000;
 const CONFIG_KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks'];
@@ -76,25 +77,30 @@ export function cardElement(id) {
 // (each second if a format shows seconds, else each minute); hidden cards and a
 // hidden page don't tick, and with no such card visible the timer is off.
 const ticker = createTicker({ onTick: redrawCards });
+const fps = createFpsOverlay(); // debug: ?fps=1 or settings.debug.fpsOverlay
 ticker.setActive(document.visibilityState === 'visible');
 
+/** Render one card -> {visible, ok}; ok is false when its render threw. */
 function drawCard(el, card) {
   const ctx = cardContext(card.id);
   const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
   let visible = true;
+  let ok = true;
   try {
     visible = renderCard(el, shown, ctx);
   } catch (e) {
+    ok = false;
     console.error(`card ${card.id} failed`, e);
     resetCard(el, `error: ${e.message}`);
   }
   ticker.set(card.id, visible ? nowTickOf(shown) : 0);
-  return visible;
+  return { visible, ok };
 }
 
+/** The ticker's onTick: redraw these cards; returns the ids whose render failed. */
 function redrawCards(ids) {
   const only = new Set(ids);
-  redraw((r) => only.has(r.id));
+  return redraw((r) => only.has(r.id));
 }
 
 function applyTheme(dash, ctx) {
@@ -129,6 +135,7 @@ function renderAll() {
   currentDashboard = dashId;
 
   applyTheme(dash, ctx);
+  fps.set(fpsWanted(location.search, settings()));
   document.body.classList.toggle('bare', !!dash?.bare);
   document.body.dataset.dashboard = dashId ?? '';
   document.body.dataset.focusMode = settings().focus?.mode || 'zoom';
@@ -154,7 +161,7 @@ function renderAll() {
     // Move only when out of order: moving an iframe reloads it.
     if (grid.children[pos] !== el) grid.insertBefore(el, grid.children[pos] || null);
     pos++;
-    next.push({ id: item.id, source: card.source ?? null, visible: drawCard(el, card) });
+    next.push({ id: item.id, source: card.source ?? null, visible: drawCard(el, card).visible });
   }
   for (const [id, el] of cardEls) {
     if (!keep.has(id)) {
@@ -181,20 +188,23 @@ function renderSources(only) {
   redraw((r, card) => only.has(card.source));
 }
 
-/** Redraw the rendered cards that pick(entry, card) selects. */
+/** Redraw the rendered cards that pick(entry, card) selects; returns the ids that failed. */
 function redraw(pick) {
   const cards = store.get('config.cards') || {};
+  const failed = [];
   let changed = false;
   const next = rendered.map((r) => {
     const card = cards[r.id];
     const el = cardEls.get(r.id);
     if (!card || !el || !pick(r, card)) return r;
-    const visible = drawCard(el, card);
+    const { visible, ok } = drawCard(el, card);
+    if (!ok) failed.push(r.id);
     if (visible !== r.visible) changed = true;
     return { ...r, visible };
   });
   if (changed) setRendered(next);
   else rendered = next;
+  return failed;
 }
 
 function visibleSources(list) {
