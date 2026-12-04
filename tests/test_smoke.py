@@ -23,11 +23,13 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn(app.VERSION, buf.getvalue())
 
-    def test_cli_serve_stub(self):
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            rc = cli.main(["serve"])
-        self.assertEqual(rc, 2)
+    def test_cli_serve_has_flags(self):
+        # `serve` really starts a server now (Task 11); only check its argument surface.
+        with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()) as buf:
+            cli.main(["serve", "--help"])
+        self.assertEqual(cm.exception.code, 0)
+        for flag in ("--data", "--port", "--role", "--host"):
+            self.assertIn(flag, buf.getvalue())
 
     def test_cli_no_command_shows_usage(self):
         with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()):
