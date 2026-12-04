@@ -2,15 +2,7 @@
 
 As of 2026-12-04. **v0.1** (version 0.2.0) is merged to `main`; the `v0` and `v0.1` branches were fast-forwarded into it and deleted.
 
-**Branches:**
-
-| Branch | State |
-|---|---|
-| `main` | Holds only the initial design commit |
-| `v0` | Ends at the v0.1 plan |
-| `v0.1` | Contains all of v0 |
-
-Merging `v0.1` to `main` is the orchestrator's wrap-up step. Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
+Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 
 ## Open items for Shaun
 
@@ -30,20 +22,9 @@ Merging `v0.1` to `main` is the orchestrator's wrap-up step. Decisions and their
 - **Turn off Fully Kiosk's left-edge swipe menu.** Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. (Decided 2026-12-04: change the Fully setting rather than widen deckwall's edge zone.)
 - **Set Fully's Start URL** to `http://localhost:8088/` (Fully settings → Web Content Settings → Start URL). Deploy only opens the page once.
 
-**⏭️ IMMINENT TODO: make the laptop servers permanent**
-- Turn the satellite (and, if still wanted, the home stand-in) into **systemd user services** (`~/.config/systemd/user/deckwall-satellite.service`, `Restart=on-failure`, `loginctl enable-linger guy` so they start at boot without a login), and log it in `/usr/share/CHANGELOG.md`. Until then the tablet's work cards go grey whenever the laptop reboots. Also tracked in `~/TODO.md`.
-- **Today they run under `nohup`**, so they won't survive a reboot:
-
-  | Role | Address | Data dir | PID |
-  |---|---|---|---|
-  | Satellite | `0.0.0.0:8090` | `~/.local/share/deckwall-satellite` | 1336887 (restarted on 0.2.0, 2026-12-04) |
-  | Home stand-in | `127.0.0.1:8088` | `~/.local/share/deckwall-home` | 1336889 (restarted on 0.2.0, 2026-12-04) |
-
-  Both run from the repo checkout:
-  ```sh
-  bin/deckwall serve [--role satellite] --data ~/.local/share/deckwall-{satellite,home} --port … --host …
-  ```
-  Their output goes to `serve.out` and `serve.err` in each data dir. The tablet's work cards go grey whenever the satellite is down or the laptop sleeps. The home stand-in is no longer needed now that the tablet is live.
+**Laptop servers**
+- *(Done 2026-12-04)* The work satellite runs as the systemd user service `deckwall-satellite` (`~/.config/systemd/user/deckwall-satellite.service`, `Restart=on-failure`, linger enabled), from the repo checkout. It starts at boot without a login. After changing satellite code: `systemctl --user restart deckwall-satellite`. Logs: `journalctl --user -u deckwall-satellite`, plus `logs/` in the data dir.
+- The home stand-in (`127.0.0.1:8088`, `~/.local/share/deckwall-home`) still runs under `nohup` and won't survive a reboot. It is no longer needed now the tablet is live.
 
 **Data**
 - **The ADO work items card is empty**, because nothing in ADO is assigned to you (you track work in Jira). To fill it, give the satellite's `ado-items` source a different `wiql`.

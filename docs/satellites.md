@@ -88,6 +88,11 @@ never contains a token:
    (`0.0.0.0` is also the default). Binding the LAN is safe here because a satellite
    requires auth on every route except `GET /api/health`. Bind `127.0.0.1` only when the
    home node runs on the same machine.
+   To keep it running across reboots, make it a systemd user service with
+   `Restart=on-failure`, and run `loginctl enable-linger $USER` so it starts without a
+   login. The `libre` satellite does this; its unit is
+   `~/.config/systemd/user/deckwall-satellite.service`, and it sets `PY=` to pick the
+   interpreter.
 3. Set the six secrets (see above). Test each source with
    `POST /api/sources/{id}/test` on the satellite before you pair it.
 4. The node token: a satellite without one generates it on first start and `serve`
