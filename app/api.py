@@ -1,0 +1,963 @@
+"""The JSON/SSE HTTP API (plan §1.9). ``build_router(app)`` returns an ``httpd.Router``.
+
+``app`` is a ``server.App``: it carries ``store``, ``bus``, ``albums``, ``plugins``,
+``scheduler``, ``screen``, ``auth``, ``nodes``, ``webhooks``, ``clients``,
+``source_ctx``, ``role``, ``log_path`` and ``run(fn, *args)`` (executor helper).
+
+Request guards (one ``before`` hook, in order):
+
+1. Host allowlist (DNS rebinding): IP literals, ``localhost``, the node name (and
+   ``<name>.local``) and ``settings.server.allowedHosts``; anything else -> 421.
+2. ``Origin: null`` (sandboxed frames, e.g. html cards) -> 403; a non-GET/HEAD request
+   whose ``Origin`` host:port differs from its ``Host`` -> 403 (CSRF).
+3. Non-GET/HEAD requests with a body or a Content-Type must be ``application/json``
+   (``multipart/form-data`` only on the photo upload route) -> 415.
+4. Auth (-> 401).
+   - Satellite: everything except ``GET /api/health`` needs ``Bearer <node token>``, an
+     API token or a PIN session.
+   - Home: ``/api/sources/{id}/run`` needs the node token (or a credential) whenever one
+     is set; ``POST/DELETE /api/auth/node-token`` always need a session or API token.
+     When a PIN is set, every other non-GET endpoint except login/logout and the
+     kiosk's ``POST /api/client/state`` / ``/api/client/event`` (strictly validated), plus
+     ``GET /api/secrets``, ``/api/logs`` and ``/api/auth/tokens``, needs the session
+     cookie or an API token.
+
+Blocking work (config files, secrets, PBKDF2, album files) runs in the executor.
+"""
+
+import asyncio
+import ipaddress
+import json
+import os
+import time
+import urllib.parse
+
+from app import VERSION, expr
+from app.albums import AlbumError, is_photo
+from app.auth import COOKIE
+from app.config import KINDS, ValidationError, validate
+from app.httpd import SSE, HTTPError, Response, Router, content_disposition
+from app.sources import SourceError, test_source
+from app.sources.actions import invoke
+
+LIVE_TYPES = (
+    "source.changed",
+    "source.error",
+    "screen.changed",
+    "config.changed",
+    "node.online",
+    "node.offline",
+)
+LIVE_WHEN = "type in [%s]" % ", ".join("'%s'" % t for t in LIVE_TYPES)
+RUN_MAX_AGE = 5.0  # seconds a cached value counts as fresh for /run
+ACTION_REFRESH_WAIT = 5.0  # seconds an action waits for its source to refresh
+MAX_LOG_LINES = 5000
+_UPLOAD_SUFFIX = "/photos"
+_SECRETISH = (("auth", "pin"), ("auth", "tokens"), ("node", "token"))
+
+
+# --------------------------------------------------------------------- helpers
+
+
+def ok(**extra):
+    return Response.json(dict({"ok": True}, **extra))
+
+
+def body_obj(req, required=False):
+    """The JSON body as a dict ({} when empty and not required)."""
+    if not req.body:
+        if required:
+            raise HTTPError(400, "a JSON object body is required")
+        return {}
+    data = req.json()
+    if not isinstance(data, dict):
+        raise HTTPError(400, "the JSON body must be an object")
+    return data
+
+
+def json_safe(value):
+    """``value`` if JSON-serialisable, else a copy with unknown types as strings."""
+    try:
+        json.dumps(value)
+        return value
+    except (TypeError, ValueError):
+        return json.loads(json.dumps(value, default=str))
+
+
+def parse_int(value, name):
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise HTTPError(400, "%s must be an integer" % name)
+
+
+def parse_when(req):
+    """``?when=`` validated up front (the bus would silently match nothing)."""
+    when = req.query.get("when") or None
+    if when:
+        try:
+            expr.parse(when)
+        except expr.ExprError as e:
+            raise HTTPError(400, "invalid when: %s" % e)
+    return when
+
+
+def last_event_id(req):
+    """``Last-Event-ID`` header, else ``?last_event_id=`` (header wins)."""
+    raw = req.headers.get("last-event-id")
+    if raw is None or raw.strip() == "":
+        raw = req.query.get("last_event_id")
+    return parse_int(raw, "last event id")
+
+
+def secretish_settings(obj):
+    """Paths of secret-ish values in a settings object (they belong in secrets)."""
+    found = []
+    if not isinstance(obj, dict):
+        return found
+    for section, key in _SECRETISH:
+        sect = obj.get(section)
+        if isinstance(sect, dict) and sect.get(key) is not None:
+            found.append("%s.%s" % (section, key))
+    nodes = obj.get("nodes")
+    if isinstance(nodes, dict):
+        for name, node in nodes.items():
+            if isinstance(node, dict) and node.get("token") is not None:
+                found.append("nodes.%s.token" % name)
+    return found
+
+
+async def with_pings(sub, every):
+    """Yield events from ``sub``, or None after ``every`` seconds without one."""
+    nxt = None
+    try:
+        while True:
+            if nxt is None:
+                nxt = asyncio.ensure_future(sub.__anext__())
+            done, _ = await asyncio.wait({nxt}, timeout=every)
+            if not done:
+                yield None
+                continue
+            fut, nxt = nxt, None
+            try:
+                event = fut.result()
+            except StopAsyncIteration:
+                return
+            yield event
+    finally:
+        if nxt is not None and not nxt.done():
+            nxt.cancel()
+        sub.close()
+
+
+def _is_upload(req):
+    p = req.path
+    return (
+        req.method == "POST"
+        and p.startswith("/api/albums/")
+        and p.endswith(_UPLOAD_SUFFIX)
+        and p.count("/") == 4
+    )
+
+
+def _is_run(req):
+    parts = req.path.split("/")
+    return (
+        req.method == "POST"
+        and len(parts) == 5
+        and parts[1:3] == ["api", "sources"]
+        and parts[4] == "run"
+    )
+
+
+_PUBLIC = {("POST", "/api/login"), ("POST", "/api/logout")}
+# Open even with a PIN on a home node, so a kiosk that never logged in still reports
+# what it shows (bodies are validated strictly). Satellites never exempt them.
+_CLIENT_REPORTS = {("POST", "/api/client/state"), ("POST", "/api/client/event")}
+_DEFAULT_PORTS = {"http": "80", "https": "443"}
+
+
+def _split_host(value):
+    """``(host, port)`` from a Host header value (``[v6]:port`` aware), lower-cased."""
+    v = value.strip().lower()
+    if v.startswith("["):
+        end = v.find("]")
+        if end < 0:
+            return v, None
+        rest = v[end + 1 :]
+        return v[1:end], rest[1:] if rest.startswith(":") else None
+    if v.count(":") == 1:
+        host, port = v.split(":")
+        return host, port
+    return v, None
+
+
+def _is_ip(host):
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+        return True
+    except ValueError:
+        return False
+
+
+def host_allowed(value, settings, node_name):
+    """Host allowlist (DNS-rebinding guard): IP literals, localhost, the node name
+    (and ``<name>.local``) and ``settings.server.allowedHosts``."""
+    host = _split_host(value)[0].rstrip(".")
+    if not host or _is_ip(host) or host == "localhost":
+        return True
+    name = (node_name(settings) or "").lower()
+    if name and host in (name, name + ".local"):
+        return True
+    extra = (settings.get("server") or {}).get("allowedHosts") or []
+    return host in {str(h).lower().rstrip(".") for h in extra if isinstance(h, str)}
+
+
+def same_origin(origin, host):
+    """True when ``origin``'s host:port is the request's Host (default ports implied)."""
+    if not host:
+        return False
+    parts = urllib.parse.urlsplit(origin.strip().lower())
+    if not parts.scheme or not parts.netloc:
+        return False
+    default = _DEFAULT_PORTS.get(parts.scheme)
+    o_host, o_port = _split_host(parts.netloc)
+    h_host, h_port = _split_host(host)
+    return o_host == h_host and (o_port or default) == (h_port or default)
+
+
+_PROTECTED_GETS = ("/api/secrets", "/api/logs", "/api/auth/tokens")
+
+
+# ---------------------------------------------------------------------- router
+
+
+def build_router(app):
+    r = Router()
+    run = app.run
+
+    # --- guards ---------------------------------------------------------
+
+    def deny(status, message):
+        return Response.json({"error": message}, status)
+
+    def guard(req):
+        safe = req.method in ("GET", "HEAD")
+        host = req.headers.get("host")
+        if host is not None and not host_allowed(host, app.settings(), app.nodes.name):
+            return deny(
+                421, "unknown Host %r (see settings.server.allowedHosts)" % host
+            )
+        origin = req.headers.get("origin")
+        if origin is not None and origin.strip().lower() == "null":
+            return deny(403, "requests from opaque origins are not allowed")
+        if not safe and origin is not None and not same_origin(origin, host):
+            return deny(403, "cross-origin request refused")
+        if not safe:
+            ctype = req.headers.get("content-type")
+            if req.body or ctype is not None:
+                mime = (ctype or "").split(";")[0].strip().lower()
+                if mime != "application/json" and not (
+                    mime == "multipart/form-data" and _is_upload(req)
+                ):
+                    return deny(415, "Content-Type must be application/json")
+
+        auth = app.auth
+        if app.role == "satellite":
+            # Everything but health needs a node token, an API token or a session.
+            if safe and req.path == "/api/health":
+                return None
+            if auth.node_authenticated(req) or auth.credentialed(req):
+                return None
+            return deny(401, "node token or API token required")
+        if _is_run(req) and auth.node_token_set():
+            if auth.node_authenticated(req) or auth.credentialed(req):
+                return None
+            return deny(401, "node token required")
+        if req.path == "/api/auth/node-token" and not safe:
+            # Always needs a real credential, PIN or not.
+            if auth.credentialed(req):
+                return None
+            return deny(401, "authentication required (session or API token)")
+        if (req.method, req.path) in _PUBLIC or (
+            req.method,
+            req.path,
+        ) in _CLIENT_REPORTS:
+            return None
+        needs = not safe or req.path in _PROTECTED_GETS
+        if needs and not auth.authenticated(req):
+            return deny(401, "authentication required")
+        return None
+
+    r.before(guard)
+
+    def route(method, pattern):
+        def deco(fn):
+            r.add(method, pattern, fn)
+            return fn
+
+        return deco
+
+    # --- health / auth --------------------------------------------------
+
+    @route("GET", "/api/health")
+    async def health(req):
+        name = await run(app.nodes.name)
+        return Response.json(
+            {
+                "ok": True,
+                "version": VERSION,
+                "role": app.role,
+                "node": name,
+                "uptime": round(time.time() - app.started, 1),
+                "auth": {
+                    "pin": app.auth.pin_set(),
+                    "authenticated": app.auth.authenticated(req),
+                },
+            }
+        )
+
+    def session_days():
+        days = (app.store.settings().get("auth") or {}).get("sessionDays", 365)
+        return days if isinstance(days, (int, float)) and days > 0 else 365
+
+    def with_session(resp, days):
+        resp.set_cookie(COOKIE, app.auth.new_session(days), max_age=int(days * 86400))
+        return resp
+
+    @route("POST", "/api/login")
+    async def login(req):
+        data = body_obj(req, required=True)
+        if not app.auth.pin_set():
+            return ok(pin=False)
+        ip = req.client[0] if req.client else "?"
+        wait = app.auth.begin_login(ip)  # reserved before hashing
+        if wait is not None:
+            resp = Response.json({"error": "too many wrong PINs; try again later"}, 429)
+            resp.set_header("Retry-After", str(int(wait) + 1))
+            return resp
+        good = False
+        try:
+            good = await run(app.auth.check_pin, data.get("pin"))
+        finally:
+            app.auth.end_login(ip, good)
+        if not good:
+            raise HTTPError(401, "wrong PIN")
+        days = await run(session_days)
+        return with_session(ok(pin=True), days)
+
+    @route("POST", "/api/logout")
+    async def logout(req):
+        resp = ok()
+        resp.set_cookie(COOKIE, "", max_age=0)
+        return resp
+
+    @route("POST", "/api/auth/pin")
+    async def set_pin(req):
+        data = body_obj(req, required=True)
+        if "pin" not in data:
+            raise HTTPError(400, "pin is required (a string, or null to clear)")
+        try:
+            await run(app.auth.set_pin, data["pin"])
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        resp = ok(pin=data["pin"] is not None)
+        if data["pin"] is not None:
+            # Keep the caller logged in under the new PIN.
+            with_session(resp, await run(session_days))
+        return resp
+
+    @route("GET", "/api/auth/tokens")
+    async def list_tokens(req):
+        return Response.json({"names": await run(app.auth.token_names)})
+
+    @route("POST", "/api/auth/tokens")
+    async def create_token(req):
+        name = body_obj(req, required=True).get("name")
+        try:
+            token = await run(app.auth.create_token, name)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json({"name": name, "token": token}, 201)
+
+    @route("DELETE", "/api/auth/tokens/{name}")
+    async def delete_token(req):
+        try:
+            await run(app.auth.delete_token, req.params["name"])
+        except KeyError:
+            raise HTTPError(404, "no such token")
+        return ok()
+
+    @route("POST", "/api/auth/node-token")
+    async def set_node_token(req):
+        token = body_obj(req).get("token")
+        try:
+            token = await run(app.auth.set_node_token, token)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json({"token": token}, 201)
+
+    @route("DELETE", "/api/auth/node-token")
+    async def clear_node_token(req):
+        await run(app.auth.clear_node_token)
+        return ok()
+
+    # --- config ---------------------------------------------------------
+
+    async def config_view(authed):
+        cfg = await run(app.store.all)
+        cfg["plugins"] = app.plugins.list()
+        if not authed and app.auth.pin_set():
+            cfg["settings"].pop("auth", None)
+        return cfg
+
+    @route("GET", "/api/config")
+    async def get_config(req):
+        return Response.json(await config_view(app.auth.authenticated(req)))
+
+    @route("GET", "/api/config/settings")
+    async def get_settings(req):
+        def read():
+            return {
+                "raw": app.store.raw_settings(),
+                "effective": app.store.settings(),
+                "problems": app.store.problems(),
+            }
+
+        out = await run(read)
+        if not app.auth.authenticated(req):
+            out["raw"].pop("auth", None)
+            out["effective"].pop("auth", None)
+        return Response.json(out)
+
+    async def write_settings(req, fn):
+        data = body_obj(req, required=True)
+        bad = secretish_settings(data)
+        if bad:
+            raise HTTPError(
+                422,
+                "secret values do not belong in settings",
+                ["%s: use the auth/nodes/secrets endpoints" % p for p in bad],
+            )
+        try:
+            result = await run(fn, data)
+        except ValidationError as e:
+            raise HTTPError(422, "validation failed", e.errors)
+        app.scheduler.context_changed()
+        return Response.json(result)
+
+    @route("PUT", "/api/config/settings")
+    async def put_settings(req):
+        return await write_settings(req, app.store.put_settings)
+
+    @route("PATCH", "/api/config/settings")
+    async def patch_settings(req):
+        return await write_settings(req, app.store.patch_settings)
+
+    @route("POST", "/api/config/undo")
+    async def undo(req):
+        result = await run(app.store.undo)
+        if result is None:
+            raise HTTPError(409, "nothing to undo")
+        return Response.json(result)
+
+    @route("GET", "/api/config/backups")
+    async def backups(req):
+        return Response.json(await run(app.store.backups))
+
+    def kind_of(req):
+        kind = req.params["kind"]
+        if kind not in KINDS:
+            raise HTTPError(404, "unknown config kind %r" % kind)
+        return kind
+
+    @route("GET", "/api/config/{kind}/{id}")
+    async def get_obj(req):
+        kind = kind_of(req)
+        try:
+            obj = await run(app.store.get, kind, req.params["id"])
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        if obj is None:
+            raise HTTPError(404, "%s/%s not found" % (kind, req.params["id"]))
+        return Response.json(obj)
+
+    @route("PUT", "/api/config/{kind}/{id}")
+    async def put_obj(req):
+        kind = kind_of(req)
+        data = req.json() if req.body else None
+        try:
+            result = await run(app.store.put, kind, req.params["id"], data)
+        except ValidationError as e:
+            raise HTTPError(422, "validation failed", e.errors)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json(result)
+
+    @route("DELETE", "/api/config/{kind}/{id}")
+    async def delete_obj(req):
+        kind = kind_of(req)
+        try:
+            await run(app.store.delete, kind, req.params["id"])
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        except KeyError:
+            raise HTTPError(404, "%s/%s not found" % (kind, req.params["id"]))
+        return ok()
+
+    # --- secrets --------------------------------------------------------
+
+    @route("GET", "/api/secrets")
+    async def secret_names(req):
+        return Response.json({"names": await run(app.store.secrets.names)})
+
+    @route("PUT", "/api/secrets/{name}")
+    async def put_secret(req):
+        value = body_obj(req, required=True).get("value")
+        if not isinstance(value, str):
+            raise HTTPError(400, "value must be a string")
+        try:
+            await run(app.store.secrets.set, req.params["name"], value)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return ok()
+
+    @route("DELETE", "/api/secrets/{name}")
+    async def delete_secret(req):
+        try:
+            await run(app.store.secrets.delete, req.params["name"])
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        except KeyError:
+            raise HTTPError(404, "no such secret")
+        return ok()
+
+    # --- sources --------------------------------------------------------
+
+    async def source_or_404(id):
+        try:
+            src = await run(app.store.get, "sources", id)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        if src is None:
+            raise HTTPError(404, "source %r not found" % id)
+        return src
+
+    @route("POST", "/api/sources/{id}/test")
+    async def test(req):
+        id = req.params["id"]
+        draft = body_obj(req)
+        if draft:
+            draft.setdefault("id", id)
+            errors = validate("sources", draft)
+            if errors:
+                raise HTTPError(422, "validation failed", errors)
+            src = draft
+        else:
+            src = await source_or_404(id)
+        return Response.json(json_safe(await test_source(src, app.source_ctx)))
+
+    async def refresh_entry(id):
+        try:
+            return await app.scheduler.refresh(id)
+        except KeyError:
+            raise HTTPError(404, "source %r not found" % id)
+        except RuntimeError as e:
+            raise HTTPError(503, str(e))
+
+    @route("POST", "/api/sources/{id}/refresh")
+    async def refresh(req):
+        return Response.json(json_safe(await refresh_entry(req.params["id"])))
+
+    @route("POST", "/api/sources/{id}/run")
+    async def run_source(req):
+        id = req.params["id"]
+        max_age = body_obj(req).get("max_age", RUN_MAX_AGE)
+        if not isinstance(max_age, (int, float)) or isinstance(max_age, bool):
+            raise HTTPError(400, "max_age must be a number of seconds")
+        entry = app.scheduler.snapshot().get(id)
+        fresh = (
+            entry is not None
+            and entry.get("checked") is not None
+            and time.time() - entry["checked"] <= max_age
+        )
+        if not fresh:
+            entry = await refresh_entry(id)
+        return Response.json(
+            json_safe({k: entry.get(k) for k in ("value", "at", "state", "error")})
+        )
+
+    @route("POST", "/api/sources/{id}/actions/{name}")
+    async def action(req):
+        id, name = req.params["id"], req.params["name"]
+        data = body_obj(req)
+        args = data.get("args") or {}
+        if not isinstance(args, dict):
+            raise HTTPError(400, "args must be an object")
+        src = await source_or_404(id)
+        if name not in (src.get("actions") or {}):
+            raise HTTPError(404, "source %r has no action %r" % (id, name))
+        try:
+            result = await invoke(
+                src, name, args, app.source_ctx, item=data.get("item")
+            )
+        except SourceError as e:
+            raise HTTPError(502, str(e))
+        # Let the UI see the effect: refresh the source, but don't hang on it.
+        task = asyncio.ensure_future(app.scheduler.refresh(id))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        await asyncio.wait({task}, timeout=ACTION_REFRESH_WAIT)
+        return ok(result=json_safe(result))
+
+    @route("GET", "/api/values")
+    async def values(req):
+        return Response.json(json_safe(app.scheduler.snapshot()))
+
+    # --- streams --------------------------------------------------------
+
+    @route("GET", "/api/live")
+    async def live(req):
+        last_event_id(req)  # validated; a fresh snapshot supersedes replay
+        authed = app.auth.authenticated(req)
+        sub = app.bus.subscribe(when=LIVE_WHEN)  # before the snapshot: nothing lost
+        try:
+            recent = app.bus.recent(limit=1)
+            snapshot = {
+                "config": await config_view(authed),
+                "values": json_safe(app.scheduler.snapshot()),
+                "screen": app.screen.state(),
+                "nodes": await run(app.nodes.status),
+            }
+        except BaseException:
+            sub.close()
+            raise
+        snap_id = recent[-1]["id"] if recent else None
+
+        async def frames():
+            yield ("snapshot", snap_id, snapshot)
+            async for ev in with_pings(sub, app.sse_ping):
+                if ev is None:
+                    yield ("ping", None, {})
+                    continue
+                if ev.get("id") is None:
+                    return  # dropped as slow: the client reconnects for a snapshot
+                for frame in await live_frames(ev):
+                    yield frame
+
+        return SSE(frames())
+
+    async def live_frames(ev):
+        """The SSE frames (``[(name, id, data)]``) a bus event becomes on /api/live."""
+        t, eid = ev["type"], ev["id"]
+        if t in ("source.changed", "source.error"):
+            entry = app.scheduler.snapshot().get(ev.get("source"))
+            if entry is None:
+                return []
+            return [("value", eid, json_safe(dict(entry, source=ev["source"])))]
+        if t == "screen.changed":
+            return [("screen", eid, ev["screen"])]
+        if t in ("node.online", "node.offline"):
+            return [("nodes", eid, await run(app.nodes.status))]
+        if t != "config.changed":
+            return []
+        kind, op = ev.get("kind"), ev.get("op")
+        data = {"kind": kind, "id": ev.get("config_id"), "op": op}
+        if kind == "settings":
+            # No obj: the UI refetches /api/config (redacted per caller). Settings
+            # also hold the paired nodes, so send a nodes frame too.
+            return [("config", eid, data), ("nodes", None, await run(app.nodes.status))]
+        if op == "put":
+            try:
+                obj = await run(app.store.get, kind, ev.get("config_id"))
+            except (ValueError, KeyError):
+                obj = None
+            if obj is not None:
+                data["obj"] = obj
+        return [("config", eid, data)]
+
+    @route("GET", "/api/events")
+    async def events(req):
+        when = parse_when(req)
+        since = last_event_id(req)
+        if since is None:
+            since = parse_int(req.query.get("since"), "since")
+        sub = app.bus.subscribe(when=when, since=since)
+
+        async def frames():
+            async for ev in with_pings(sub, app.sse_ping):
+                if ev is None:
+                    yield ("ping", None, {})
+                    continue
+                yield (None, ev.get("id"), json_safe(ev))
+                if ev.get("id") is None:
+                    return  # subscriber.dropped: resume with since=last_id
+
+        return SSE(frames())
+
+    @route("GET", "/api/events/recent")
+    async def events_recent(req):
+        when = parse_when(req)
+        since = parse_int(req.query.get("since"), "since")
+        limit = parse_int(req.query.get("limit"), "limit")
+        return Response.json(
+            json_safe(
+                app.bus.recent(
+                    since=since, when=when, limit=500 if limit is None else limit
+                )
+            )
+        )
+
+    # --- client ---------------------------------------------------------
+
+    @route("POST", "/api/client/state")
+    async def client_state(req):
+        data = body_obj(req, required=True)
+        try:
+            report = app.clients.clean(data)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        key = data.get("client")
+        key = key or "%s|%s" % (req.client[0], req.headers.get("user-agent", ""))
+        changed = app.clients.report(key, report)
+        ids = await app.update_in_use()
+        if changed:
+            app.bus.emit("client.state", **report)
+        app.screen.evaluate()
+        app.scheduler.context_changed()
+        return ok(in_use=sorted(ids))
+
+    @route("POST", "/api/client/event")
+    async def client_event(req):
+        try:
+            event = app.clients.clean_event(body_obj(req, required=True))
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        app.bus.emit("card.tap", **event)
+        return ok()
+
+    # --- screen / show / claude ------------------------------------------
+
+    @route("GET", "/api/screen")
+    async def get_screen(req):
+        return Response.json(app.screen.state())
+
+    @route("POST", "/api/screen")
+    async def post_screen(req):
+        data = body_obj(req, required=True)
+        fields = {k: data[k] for k in ("dashboard", "focus", "toast") if k in data}
+        dash = fields.get("dashboard")
+        if isinstance(dash, str) and dash != "auto":
+            try:
+                found = await run(app.store.get, "dashboards", dash)
+            except ValueError:
+                found = None
+            if found is None:
+                raise HTTPError(404, "dashboard %r not found" % dash)
+        try:
+            state = app.screen.set(**fields)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json(state)
+
+    @route("POST", "/api/show")
+    async def show(req):
+        try:
+            sid = app.screen.show(body_obj(req, required=True))
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json({"id": sid})
+
+    @route("DELETE", "/api/show")
+    async def dismiss(req):
+        sid = req.query.get("id") or None
+        return ok(dismissed=app.screen.dismiss(sid, reason="api"))
+
+    @route("GET", "/api/show/history")
+    async def show_history(req):
+        return Response.json(app.screen.history())
+
+    @route("PUT", "/api/claude/card")
+    async def put_claude(req):
+        try:
+            state = app.screen.set_claude_card(body_obj(req, required=True))
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json(state["claude"])
+
+    @route("DELETE", "/api/claude/card")
+    async def delete_claude(req):
+        app.screen.set_claude_card(None)
+        return ok()
+
+    # --- albums ---------------------------------------------------------
+
+    async def albums_call(fn, *args, **kwargs):
+        try:
+            return await run(fn, *args, **kwargs)
+        except AlbumError as e:
+            raise HTTPError(e.status, str(e))
+
+    @route("GET", "/api/albums")
+    async def list_albums(req):
+        return Response.json(await albums_call(app.albums.list_albums))
+
+    @route("POST", "/api/albums")
+    async def create_album(req):
+        name = body_obj(req, required=True).get("name")
+        if not isinstance(name, str):
+            raise HTTPError(400, "name must be a string")
+        await albums_call(app.albums.create, name)
+        return Response.json({"name": name}, 201)
+
+    @route("PATCH", "/api/albums/{a}")
+    async def rename_album(req):
+        name = body_obj(req, required=True).get("name")
+        if not isinstance(name, str):
+            raise HTTPError(400, "name must be a string")
+        await albums_call(app.albums.rename, req.params["a"], name)
+        return Response.json({"name": name})
+
+    @route("DELETE", "/api/albums/{a}")
+    async def delete_album(req):
+        force = req.query.get("force") in ("1", "true", "yes")
+        await albums_call(app.albums.delete, req.params["a"], force=force)
+        return ok()
+
+    @route("GET", "/api/albums/{a}/photos")
+    async def list_photos(req):
+        recursive = req.query.get("recursive") in ("1", "true", "yes")
+        return Response.json(
+            await albums_call(app.albums.list_photos, req.params["a"], recursive)
+        )
+
+    @route("POST", "/api/albums/{a}/photos")
+    async def upload(req):
+        album = req.params["a"]
+        files = [f for f in req.form()["files"] if f["field"] == "file"]
+        if not files:
+            raise HTTPError(400, "no 'file' fields in the upload")
+        added, rejected = [], []
+        for f in files:
+            name = f["filename"] or ""
+            if not is_photo(name):
+                rejected.append(
+                    {"filename": name, "error": "not a supported photo type"}
+                )
+                continue
+            try:
+                rel = await run(app.albums.add_photo, album, name, f["data"])
+            except AlbumError as e:
+                if e.status == 404:
+                    raise HTTPError(404, str(e))
+                rejected.append({"filename": name, "error": str(e)})
+                continue
+            added.append(rel)
+        if added:
+            await run(app.albums.scan)
+        status = 201 if added else 400
+        body = {"added": added, "rejected": rejected}
+        if not added:
+            body["error"] = "no photos were added"
+        return Response.json(body, status)
+
+    @route("DELETE", "/api/albums/{a}/photos/{path...}")
+    async def delete_photo(req):
+        await albums_call(app.albums.delete_photo, req.params["a"], req.params["path"])
+        await run(app.albums.scan)
+        return ok()
+
+    @route("GET", "/api/albums/{a}/zip")
+    async def zip_album(req):
+        album = req.params["a"]
+        gen = await albums_call(app.albums.zip_iter, album)
+        done = object()
+
+        async def chunks():
+            try:
+                while True:
+                    chunk = await run(next, gen, done)
+                    if chunk is done:
+                        return
+                    yield chunk
+            finally:
+                try:
+                    await run(gen.close)
+                except Exception:
+                    pass
+
+        return Response.stream(
+            chunks(),
+            "application/zip",
+            headers={"Content-Disposition": content_disposition(album + ".zip")},
+        )
+
+    @route("GET", "/media/{album}/{path...}")
+    async def media(req):
+        size = req.query.get("size") or "screen"
+        path = await albums_call(
+            app.albums.media_path, req.params["album"], req.params["path"], size
+        )
+        return Response.file(path)
+
+    # --- nodes / plugins / logs -----------------------------------------
+
+    @route("GET", "/api/nodes")
+    async def list_nodes(req):
+        return Response.json(await run(app.nodes.status))
+
+    @route("POST", "/api/nodes/pair")
+    async def pair(req):
+        data = body_obj(req, required=True)
+        try:
+            node = await run(
+                app.nodes.pair, data.get("name"), data.get("url"), data.get("token")
+            )
+        except ValueError as e:
+            raise HTTPError(400, str(e))
+        return Response.json(node, 201)
+
+    @route("DELETE", "/api/nodes/{name}")
+    async def unpair(req):
+        try:
+            await run(app.nodes.unpair, req.params["name"])
+        except KeyError:
+            raise HTTPError(404, "no such node")
+        return ok()
+
+    @route("GET", "/api/plugins")
+    async def plugins(req):
+        return Response.json(app.plugins.list())
+
+    @route("GET", "/api/logs")
+    async def logs(req):
+        n = parse_int(req.query.get("lines"), "lines")
+        n = 200 if n is None else max(0, min(n, MAX_LOG_LINES))
+
+        def tail():
+            try:
+                with open(app.log_path, encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+            except FileNotFoundError:
+                return []
+            return lines[-n:] if n else []
+
+        return Response.json({"lines": await run(tail)})
+
+    # --- UI pages -------------------------------------------------------
+
+    if app.role == "home":
+        ui = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+        for path, page in (
+            ("/", "index.html"),
+            ("/settings", "settings.html"),
+            ("/albums", "albums.html"),
+        ):
+
+            async def page_handler(req, page=page):
+                return Response.file(os.path.join(ui, page))
+
+            r.add("GET", path, page_handler)
+
+    return r

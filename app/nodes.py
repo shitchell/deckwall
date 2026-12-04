@@ -1,0 +1,374 @@
+"""Satellites: pairing, UDP discovery, online tracking and remote source runs.
+
+- **Pairing** stores ``settings.nodes.<name> = {"url": ...}`` and the node's token in the
+  reserved secret ``node_token_secret(name)``. Tokens never reach settings or responses.
+- **Discovery**: every ``settings.discovery.every`` this node broadcasts
+  ``{"app": DISCOVERY_TAG, "v": 1, "name", "role", "port"}`` to UDP
+  ``settings.discovery.port`` and listens on the same port (``SO_REUSEADDR`` and
+  ``SO_REUSEPORT``, so several nodes on one host all hear broadcasts). Heard nodes are
+  listed under ``discovered``; a heard *paired* node counts as seen.
+- **Online state**: a paired node is online after a successful ``run_remote`` or an
+  announcement, and offline after a connection failure or ``offline_after`` seconds of
+  silence. Transitions emit ``node.online`` / ``node.offline``.
+- ``run_remote(node, src_id)`` POSTs ``/api/sources/<id>/run`` with ``Authorization:
+  Bearer <token>`` (urllib in the executor) and returns the remote value.
+
+Store and secrets reads/writes are blocking: ``pair``/``unpair``/``status`` belong in an
+executor when called from the loop. ``start``/``stop``/``run_remote`` are async.
+"""
+
+import asyncio
+import concurrent.futures
+import json
+import logging
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from app.config import check_id, node_token_secret, parse_duration
+from app.sources import SourceError
+
+log = logging.getLogger(__name__)
+
+# The one wire identifier allowed to carry the product name: discovery must not
+# collide with other apps' broadcasts on the same port.
+DISCOVERY_TAG = "deckwall-node"
+DISCOVERY_VERSION = 1
+RUN_TIMEOUT = 60.0  # the scheduler applies the source's own (shorter) timeout
+MIN_OFFLINE_AFTER = 30.0
+MAX_DISCOVERED = 64  # discovered nodes remembered (oldest dropped first)
+RUN_WORKERS = 4  # threads for remote runs
+
+
+def _local_hostname():
+    return socket.gethostname().split(".")[0].lower() or "node"
+
+
+def _error_message(body):
+    try:
+        obj = json.loads(body.decode("utf-8", "replace"))
+        if isinstance(obj, dict) and isinstance(obj.get("error"), str):
+            return obj["error"]
+    except ValueError:
+        pass
+    return body[:300].decode("utf-8", "replace")
+
+
+class _Protocol(asyncio.DatagramProtocol):
+    def __init__(self, nodes):
+        self.nodes = nodes
+
+    def datagram_received(self, data, addr):
+        try:
+            self.nodes.on_packet(data, addr)
+        except Exception:
+            log.exception("bad discovery packet from %s", addr[0])
+
+    def error_received(self, exc):
+        log.debug("discovery socket error: %s", exc)
+
+
+class Nodes:
+    def __init__(
+        self, store, bus, role, port, clock=time.time, targets=None, settings=None
+    ):
+        """``targets``: where announcements go (default: broadcast on the discovery
+        port). ``settings``: a callable returning effective settings (default
+        ``store.settings``); the server passes a cached reader, so UDP packets don't
+        each re-read the settings file."""
+        self.store = store
+        self._read_settings = settings or store.settings
+        # Remote runs block on the network: keep them off the shared default pool.
+        self._pool = concurrent.futures.ThreadPoolExecutor(
+            RUN_WORKERS, thread_name_prefix="nodes"
+        )
+        self.bus = bus
+        self.role = role
+        self.port = port
+        self.clock = clock
+        self.targets = targets
+        self._lock = threading.Lock()
+        self._seen = {}  # paired name -> last seen epoch
+        self._online = {}  # paired name -> bool
+        self._discovered = {}  # (name, host, port) -> entry
+        self._transport = None
+        self._task = None
+        self._send_warned = False
+
+    # --- identity / settings -------------------------------------------
+
+    def _settings(self):
+        return self._read_settings()
+
+    def name(self, settings=None):
+        settings = settings or self._settings()
+        return (settings.get("node") or {}).get("name") or _local_hostname()
+
+    def _discovery(self, settings=None):
+        settings = settings or self._settings()
+        d = settings.get("discovery") or {}
+        try:
+            every = parse_duration(d.get("every", "10s"))
+        except ValueError:
+            every = 10.0
+        return bool(d.get("enabled", True)), int(d.get("port", 8089)), max(every, 0.05)
+
+    def offline_after(self, settings=None):
+        return max(MIN_OFFLINE_AFTER, 3 * self._discovery(settings)[2])
+
+    def paired(self, settings=None):
+        settings = settings or self._settings()
+        nodes = settings.get("nodes") or {}
+        return {n: v for n, v in nodes.items() if isinstance(v, dict) and v.get("url")}
+
+    # --- pairing (blocking) --------------------------------------------
+
+    def pair(self, name, url, token):
+        try:
+            check_id(name)
+        except ValueError:
+            raise ValueError("node name must match ^[a-z0-9][a-z0-9_-]{0,63}$")
+        parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
+            raise ValueError("url must be an http(s) URL")
+        if not isinstance(token, str) or not token:
+            raise ValueError("token must be a non-empty string")
+        self.store.secrets.set(node_token_secret(name), token, reserved=True)
+        self.store.patch_settings({"nodes": {name: {"url": url.rstrip("/")}}})
+        return {"name": name, "url": url.rstrip("/")}
+
+    def unpair(self, name):
+        if name not in self.paired():
+            raise KeyError(name)
+        self.store.patch_settings({"nodes": {name: None}})
+        try:
+            self.store.secrets.delete(node_token_secret(name), reserved=True)
+        except KeyError:
+            pass
+        with self._lock:
+            self._seen.pop(name, None)
+            self._online.pop(name, None)
+
+    # --- status ---------------------------------------------------------
+
+    def status(self):
+        """``{paired: [{name, url, online, last_seen}], discovered: [...]}``."""
+        settings = self._settings()
+        paired = self.paired(settings)
+        cutoff = self.clock() - self.offline_after(settings)
+        with self._lock:
+            out = [
+                {
+                    "name": n,
+                    "url": paired[n]["url"],
+                    "online": bool(self._online.get(n)),
+                    "last_seen": self._seen.get(n),
+                }
+                for n in sorted(paired)
+            ]
+            disc = [
+                dict(e, paired=e["name"] in paired)
+                for e in self._discovered.values()
+                if e["last_seen"] >= cutoff
+            ]
+        disc.sort(key=lambda e: (e["name"], e["host"], e["port"]))
+        return {"paired": out, "discovered": disc}
+
+    def online_map(self):
+        """``{name: bool}`` for paired nodes seen this run (for ``when`` contexts)."""
+        with self._lock:
+            return dict(self._online)
+
+    def mark_seen(self, name):
+        with self._lock:
+            self._seen[name] = self.clock()
+            came_online = not self._online.get(name)
+            self._online[name] = True
+        if came_online:
+            self.bus.emit("node.online", node=name)
+
+    def mark_failed(self, name):
+        with self._lock:
+            went_offline = self._online.get(name, False)
+            self._online[name] = False
+        if went_offline:
+            self.bus.emit("node.offline", node=name)
+
+    def check(self):
+        """Mark silent paired nodes offline; forget stale discoveries."""
+        settings = self._settings()
+        cutoff = self.clock() - self.offline_after(settings)
+        paired = self.paired(settings)
+        with self._lock:
+            stale = [
+                n
+                for n, on in self._online.items()
+                if on and (n not in paired or self._seen.get(n, 0) < cutoff)
+            ]
+            for key in [
+                k for k, e in self._discovered.items() if e["last_seen"] < cutoff
+            ]:
+                del self._discovered[key]
+        for n in stale:
+            self.mark_failed(n)
+
+    # --- discovery ------------------------------------------------------
+
+    def packet(self, settings=None):
+        settings = settings or self._settings()
+        return {
+            "app": DISCOVERY_TAG,
+            "v": DISCOVERY_VERSION,
+            "name": self.name(settings),
+            "role": self.role,
+            "port": self.port,
+        }
+
+    def on_packet(self, data, addr):
+        try:
+            msg = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return
+        if not isinstance(msg, dict) or msg.get("app") != DISCOVERY_TAG:
+            return
+        name, port = msg.get("name"), msg.get("port")
+        if not isinstance(name, str) or not isinstance(port, int):
+            return
+        settings = self._settings()
+        if name == self.name(settings) and port == self.port:
+            return  # our own announcement
+        host = addr[0]
+        entry = {
+            "name": name,
+            "role": msg.get("role") if isinstance(msg.get("role"), str) else None,
+            "host": host,
+            "port": port,
+            "url": "http://%s:%d" % (host, port),
+            "last_seen": self.clock(),
+        }
+        with self._lock:
+            self._discovered[(name, host, port)] = entry
+            while len(self._discovered) > MAX_DISCOVERED:
+                oldest = min(
+                    self._discovered, key=lambda k: self._discovered[k]["last_seen"]
+                )
+                del self._discovered[oldest]
+        if name in self.paired(settings):
+            self.mark_seen(name)
+
+    async def start(self, host="0.0.0.0"):
+        """Start announcing/listening (if discovery is enabled) and online checks.
+        Discovery binds to ``host`` unless it is the wildcard."""
+        loop = asyncio.get_running_loop()
+        settings = await loop.run_in_executor(None, self._settings)
+        enabled, port, _every = self._discovery(settings)
+        if enabled:
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if hasattr(socket, "SO_REUSEPORT"):
+                    try:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                    except OSError:
+                        pass
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                sock.bind(("" if host in ("", "0.0.0.0", "::") else host, port))
+                sock.setblocking(False)
+                self._transport, _ = await loop.create_datagram_endpoint(
+                    lambda: _Protocol(self), sock=sock
+                )
+            except OSError as e:
+                log.warning("discovery disabled: cannot use UDP port %d: %s", port, e)
+                self._transport = None
+        self._task = loop.create_task(self._periodic())
+
+    async def stop(self):
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+        if self._transport is not None:
+            self._transport.close()
+            self._transport = None
+        self._pool.shutdown(wait=False)
+
+    def _announce(self, settings):
+        if self._transport is None:
+            return
+        _enabled, port, _every = self._discovery(settings)
+        data = json.dumps(self.packet(settings)).encode("utf-8")
+        for target in self.targets or [("<broadcast>", port)]:
+            try:
+                self._transport.sendto(data, target)
+            except OSError as e:
+                if not self._send_warned:
+                    self._send_warned = True
+                    log.warning("discovery announce to %s failed: %s", target, e)
+
+    async def _periodic(self):
+        loop = asyncio.get_running_loop()
+        while True:
+            every = 10.0
+            try:
+                settings = await loop.run_in_executor(None, self._settings)
+                every = self._discovery(settings)[2]
+                self._announce(settings)
+                await loop.run_in_executor(None, self.check)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("node discovery iteration failed")
+            await asyncio.sleep(every)
+
+    # --- remote runs ----------------------------------------------------
+
+    def _run_blocking(self, node, src_id):
+        info = self.paired().get(node)
+        if info is None:
+            raise SourceError("unknown node %r (not paired)" % node)
+        token = self.store.secrets.get(node_token_secret(node))
+        url = "%s/api/sources/%s/run" % (
+            info["url"].rstrip("/"),
+            urllib.parse.quote(src_id, safe=""),
+        )
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=RUN_TIMEOUT) as resp:
+                body = resp.read()
+        except urllib.error.HTTPError as e:
+            return "http", (e.code, _error_message(e.read()))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            reason = getattr(e, "reason", e)
+            return "down", "node %s unreachable: %s" % (node, reason)
+        try:
+            return "ok", json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return "http", (200, "node %s sent an invalid response" % node)
+
+    async def run_remote(self, node, src_id):
+        """Run source ``src_id`` on paired node ``node``; returns its value."""
+        loop = asyncio.get_running_loop()
+        kind, result = await loop.run_in_executor(
+            self._pool, self._run_blocking, node, src_id
+        )
+        if kind == "down":
+            self.mark_failed(node)
+            raise SourceError(result)
+        self.mark_seen(node)
+        if kind == "http":
+            status, message = result
+            raise SourceError("node %s: HTTP %d: %s" % (node, status, message))
+        if not isinstance(result, dict):
+            raise SourceError("node %s sent an invalid response" % node)
+        if result.get("state") == "error":
+            raise SourceError("node %s: %s" % (node, result.get("error")))
+        return result.get("value")

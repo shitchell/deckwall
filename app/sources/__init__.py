@@ -31,6 +31,18 @@ class SourceError(Exception):
     """A source or action failed; the message is safe to show and log."""
 
 
+def public_secrets(get):
+    """Wrap a secrets callable so reserved (``_``-prefixed) names resolve to None:
+    templates must never reach the PIN hash, API tokens or node tokens."""
+
+    def lookup(name):
+        if not isinstance(name, str) or name.startswith("_"):
+            return None
+        return get(name)
+
+    return lookup
+
+
 class SourceContext:
     """What a source kind, action or plugin may use."""
 
@@ -46,7 +58,7 @@ class SourceContext:
     ):
         if secrets is None:
             secrets = store.secrets.get if store is not None else (lambda name: None)
-        self.secrets = secrets
+        self.secrets = public_secrets(secrets)
         self.log = log or logging.getLogger("app.sources")
         self.emit = emit or (lambda type, **data: None)
         self.store = store

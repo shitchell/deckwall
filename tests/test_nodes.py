@@ -1,0 +1,257 @@
+"""Tests for app.nodes: pairing, status, remote runs, discovery and online tracking."""
+
+import asyncio
+import http.server
+import json
+import shutil
+import socket
+import tempfile
+import threading
+import unittest
+
+from app import nodes as nodes_mod
+from app.config import Store, node_token_secret
+from app.events import Bus
+from app.nodes import DISCOVERY_TAG, Nodes
+from app.sources import SourceError
+
+
+class StubSatellite:
+    """A tiny HTTP server answering POST /api/sources/<id>/run."""
+
+    def __init__(self):
+        self.calls = []
+        self.reply = (200, {"value": 7, "at": 1.0, "state": "ok", "error": None})
+        stub = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(n)
+                stub.calls.append((self.path, self.headers.get("Authorization")))
+                status, body = stub.reply
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def free_udp_port():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class NodesTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.store = Store(self.dir)
+        self.store.put_settings({"node": {"name": "home1"}})
+        self.bus = Bus()
+        self.clock = Clock()
+        self.nodes = Nodes(self.store, self.bus, "home", 8088, clock=self.clock)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def events(self):
+        return [(e["type"], e["node"]) for e in self.bus.recent(limit=None)]
+
+    def test_pair_and_unpair(self):
+        self.nodes.pair("libre", "http://10.0.0.5:8090/", "tok-123456")
+        settings = self.store.raw_settings()
+        self.assertEqual(settings["nodes"], {"libre": {"url": "http://10.0.0.5:8090"}})
+        self.assertNotIn("tok-123456", json.dumps(settings))
+        self.assertEqual(
+            self.store.secrets.get(node_token_secret("libre")), "tok-123456"
+        )
+        self.assertNotIn(node_token_secret("libre"), self.store.secrets.names())
+        st = self.nodes.status()
+        self.assertEqual(
+            st["paired"],
+            [
+                {
+                    "name": "libre",
+                    "url": "http://10.0.0.5:8090",
+                    "online": False,
+                    "last_seen": None,
+                }
+            ],
+        )
+        self.assertNotIn("tok-123456", json.dumps(st))
+        self.nodes.unpair("libre")
+        self.assertEqual(self.nodes.status()["paired"], [])
+        self.assertIsNone(self.store.secrets.get(node_token_secret("libre")))
+        with self.assertRaises(KeyError):
+            self.nodes.unpair("libre")
+
+    def test_pair_validation(self):
+        for args in (
+            ("Bad Name", "http://x", "t"),
+            ("ok", "ftp://x", "t"),
+            ("ok", "nope", "t"),
+            ("ok", "http://x", ""),
+        ):
+            with self.assertRaises(ValueError):
+                self.nodes.pair(*args)
+
+    def test_name_defaults_to_hostname(self):
+        self.store.put_settings({})
+        self.assertTrue(self.nodes.name())
+
+    def test_run_remote(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "secret-token")
+        value = asyncio.run(self.nodes.run_remote("libre", "jira mine"))
+        self.assertEqual(value, 7)
+        self.assertEqual(
+            stub.calls, [("/api/sources/jira%20mine/run", "Bearer secret-token")]
+        )
+        self.assertTrue(self.nodes.status()["paired"][0]["online"])
+        self.assertEqual(self.events(), [("node.online", "libre")])
+
+        stub.reply = (200, {"value": None, "state": "error", "error": "boom"})
+        with self.assertRaisesRegex(SourceError, "boom"):
+            asyncio.run(self.nodes.run_remote("libre", "x"))
+        stub.reply = (401, {"error": "node token required"})
+        with self.assertRaisesRegex(SourceError, "401.*node token required"):
+            asyncio.run(self.nodes.run_remote("libre", "x"))
+        self.assertEqual(len(self.events()), 1)  # still online: it answered
+
+        stub.close()
+        with self.assertRaisesRegex(SourceError, "unreachable"):
+            asyncio.run(self.nodes.run_remote("libre", "x"))
+        self.assertEqual(self.events()[-1], ("node.offline", "libre"))
+        self.assertNotIn("secret-token", json.dumps(self.bus.recent(limit=None)))
+
+    def test_run_remote_unknown_node(self):
+        with self.assertRaisesRegex(SourceError, "not paired"):
+            asyncio.run(self.nodes.run_remote("ghost", "x"))
+
+    def test_packet_handling_and_silence_goes_offline(self):
+        self.nodes.pair("libre", "http://10.0.0.5:8090", "t")
+        pkt = {
+            "app": DISCOVERY_TAG,
+            "v": 1,
+            "name": "libre",
+            "role": "satellite",
+            "port": 8090,
+        }
+        self.nodes.on_packet(json.dumps(pkt).encode(), ("10.0.0.5", 5555))
+        self.nodes.on_packet(b"not json", ("10.0.0.9", 1))
+        self.nodes.on_packet(json.dumps(dict(pkt, app="other")).encode(), ("x", 1))
+        own = dict(pkt, name="home1", port=8088)
+        self.nodes.on_packet(json.dumps(own).encode(), ("127.0.0.1", 1))
+        st = self.nodes.status()
+        self.assertEqual(len(st["discovered"]), 1)
+        d = st["discovered"][0]
+        self.assertEqual(
+            (d["name"], d["host"], d["port"], d["url"], d["role"], d["paired"]),
+            ("libre", "10.0.0.5", 8090, "http://10.0.0.5:8090", "satellite", True),
+        )
+        self.assertTrue(st["paired"][0]["online"])
+        self.clock.t += nodes_mod.MIN_OFFLINE_AFTER + 1
+        self.nodes.check()
+        st = self.nodes.status()
+        self.assertFalse(st["paired"][0]["online"])
+        self.assertEqual(st["discovered"], [])
+        self.assertEqual(
+            self.events(), [("node.online", "libre"), ("node.offline", "libre")]
+        )
+
+    def test_discovered_is_capped(self):
+        for i in range(nodes_mod.MAX_DISCOVERED + 10):
+            self.clock.t += 0.001
+            pkt = {"app": DISCOVERY_TAG, "v": 1, "name": "n%d" % i, "port": 1}
+            self.nodes.on_packet(json.dumps(pkt).encode(), ("10.0.0.%d" % (i % 250), 1))
+        names = {d["name"] for d in self.nodes.status()["discovered"]}
+        self.assertEqual(len(names), nodes_mod.MAX_DISCOVERED)
+        self.assertNotIn("n0", names)  # oldest dropped
+        self.assertIn("n%d" % (nodes_mod.MAX_DISCOVERED + 9), names)
+
+    def test_packets_use_the_settings_callable(self):
+        calls = []
+
+        def settings():
+            calls.append(1)
+            return {"node": {"name": "home1"}, "nodes": {}}
+
+        n = Nodes(self.store, self.bus, "home", 8088, settings=settings)
+        pkt = {"app": DISCOVERY_TAG, "v": 1, "name": "x", "port": 1}
+        n.on_packet(json.dumps(pkt).encode(), ("10.0.0.1", 1))
+        self.assertTrue(calls)
+
+    def test_discovery_binds_to_given_host(self):
+        port = free_udp_port()
+        self.store.put_settings(
+            {"node": {"name": "home1"}, "discovery": {"port": port, "every": "1s"}}
+        )
+        n = Nodes(self.store, self.bus, "home", 8088)
+
+        async def go():
+            await n.start("127.0.0.1")
+            addr = n._transport.get_extra_info("sockname")
+            await n.stop()
+            return addr
+
+        self.assertEqual(asyncio.run(go()), ("127.0.0.1", port))
+
+    def test_udp_discovery_end_to_end(self):
+        port = free_udp_port()
+        settings = {
+            "node": {"name": "home1"},
+            "discovery": {"enabled": True, "port": port, "every": "50ms"},
+        }
+        self.store.put_settings(settings)
+        other_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other_dir)
+        other_store = Store(other_dir)
+        other_store.put_settings(dict(settings, node={"name": "libre"}))
+        listener = Nodes(self.store, self.bus, "home", 8088)
+        announcer = Nodes(
+            other_store, Bus(), "satellite", 8090, targets=[("127.0.0.1", port)]
+        )
+
+        async def go():
+            await listener.start()
+            # The announcer must not bind the same port (unicast goes to one socket).
+            announcer._discovery = lambda s=None: (True, free_udp_port(), 0.05)
+            await announcer.start()
+            for _ in range(60):
+                await asyncio.sleep(0.05)
+                if listener.status()["discovered"]:
+                    break
+            await announcer.stop()
+            await listener.stop()
+            return listener.status()["discovered"]
+
+        found = asyncio.run(go())
+        self.assertEqual([(d["name"], d["port"]) for d in found], [("libre", 8090)])
+
+
+if __name__ == "__main__":
+    unittest.main()

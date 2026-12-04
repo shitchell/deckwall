@@ -81,7 +81,9 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(d["node"], {"role": "home", "name": None})
         self.assertEqual(d["node"]["role"], "home")
         self.assertEqual(d["discovery"]["port"], 8089)
-        self.assertEqual(d["server"], {"port": 8088, "maxBodyMB": 64})
+        self.assertEqual(
+            d["server"], {"port": 8088, "maxBodyMB": 64, "allowedHosts": []}
+        )
         self.assertEqual(d["show"], {"defaultTtl": "15m", "history": 20})
         self.assertEqual(d["screen"], {"manualHold": "30m"})
 

@@ -1,0 +1,842 @@
+"""End-to-end API tests: a real server on a temp data dir and an ephemeral port."""
+
+import io
+import json
+import os
+import subprocess
+import threading
+import time
+import unittest
+import zipfile
+
+from app.albums import find_tool
+from app.config import SECRET_PIN
+from tests.server_helper import TestServer
+
+TODO = "# todo\n- [ ] milk\n- [x] eggs\nnot an item\n- [ ] bread\n"
+
+
+def jpeg_bytes():
+    """A small real JPEG (ImageMagick) or, without it, a JPEG-ish stub."""
+    tool = find_tool()
+    if tool:
+        out = subprocess.run(
+            tool + ["-size", "64x48", "xc:red", "jpg:-"], stdout=subprocess.PIPE
+        )
+        if out.returncode == 0 and out.stdout:
+            return out.stdout
+    return b"\xff\xd8\xff\xe0fakejpeg\xff\xd9"
+
+
+class ApiTestBase(unittest.TestCase):
+    settings = None
+    files = None
+
+    def setUp(self):
+        self.srv = TestServer(settings=self.settings, files=self.files)
+        self.addCleanup(self.srv.close)
+
+    def req(self, *a, **kw):
+        return self.srv.request(*a, **kw)
+
+    def put(self, kind, id, obj):
+        status, _, body = self.req("PUT", "/api/config/%s/%s" % (kind, id), obj)
+        self.assertEqual(status, 200, body)
+        return body
+
+    def wait(self, pred, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pred():
+                return True
+            time.sleep(0.05)
+        return False
+
+
+class BasicsTest(ApiTestBase):
+    def test_health(self):
+        status, _, body = self.req("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["role"], "home")
+        self.assertEqual(body["auth"], {"pin": False, "authenticated": True})
+        for k in ("version", "node", "uptime"):
+            self.assertIn(k, body)
+
+    def test_reserved_claude_objects_exist_without_undo_entries(self):
+        for kind in ("sources", "cards", "dashboards"):
+            status, _, body = self.req("GET", "/api/config/%s/claude" % kind)
+            self.assertEqual(status, 200, kind)
+        self.assertEqual(
+            self.req("GET", "/api/config/cards/claude")[2]["view"], "claude"
+        )
+        status, _, body = self.req("POST", "/api/config/undo")
+        self.assertEqual(status, 409)
+        self.assertEqual(body["error"], "nothing to undo")
+
+    def test_ui_pages_and_static(self):
+        status, headers, _ = self.req("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"))
+        status, headers, _ = self.req("GET", "/ui/js/api.js")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/javascript"))
+
+    def test_content_type_guard(self):
+        status, _, body = self.req(
+            "POST",
+            "/api/show",
+            raw=b'{"data":"x"}',
+            headers={"Content-Type": "text/plain"},
+        )
+        self.assertEqual(status, 415)
+        status, _, _ = self.req("POST", "/api/show", raw=b'{"data":"x"}')
+        self.assertEqual(status, 415)  # no Content-Type at all
+        status, _, _ = self.req(
+            "PUT",
+            "/api/config/sources/x",
+            raw=b"--b--",
+            headers={"Content-Type": "multipart/form-data; boundary=b"},
+        )
+        self.assertEqual(status, 415)  # multipart only on the upload route
+        # An empty body without Content-Type is fine (e.g. undo, logout).
+        self.assertEqual(self.req("POST", "/api/logout")[0], 200)
+        self.assertEqual(self.req("POST", "/api/show", {"data": "x"})[0], 200)
+
+    def test_null_origin_rejected(self):
+        status, _, _ = self.req(
+            "POST", "/api/config/undo", raw=b"", headers={"Origin": "null"}
+        )
+        self.assertEqual(status, 403)
+        status, _, _ = self.req("GET", "/api/config", headers={"Origin": "null"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.req(
+            "POST", "/api/show", {"data": "x"}, headers={"Origin": self.srv.url}
+        )
+        self.assertEqual(status, 200)
+
+    def test_unknown_route_and_bad_json(self):
+        self.assertEqual(self.req("GET", "/api/nope")[0], 404)
+        status, _, _ = self.req(
+            "POST",
+            "/api/show",
+            raw=b"{bad",
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 400)
+
+    def test_logs(self):
+        status, _, body = self.req("GET", "/api/logs?lines=50")
+        self.assertEqual(status, 200)
+        self.assertTrue(any("listening" in line for line in body["lines"]))
+        self.assertTrue(
+            os.path.exists(os.path.join(self.srv.data_dir, "logs", "server.log"))
+        )
+
+
+class ConfigTest(ApiTestBase):
+    def test_crud_validation_undo(self):
+        src = {"id": "greeting", "kind": "static", "value": "hi"}
+        body = self.put("sources", "greeting", src)
+        self.assertEqual(body, {"obj": src, "warnings": []})
+        self.assertEqual(self.req("GET", "/api/config/sources/greeting")[2], src)
+        cfg = self.req("GET", "/api/config")[2]
+        self.assertIn("greeting", cfg["sources"])
+        self.assertIn("plugins", cfg)
+        self.assertNotIn("secrets", cfg)
+
+        status, _, body = self.req("PUT", "/api/config/sources/bad", {"kind": "nope"})
+        self.assertEqual(status, 422)
+        self.assertTrue(body["details"])
+
+        card = self.put("cards", "c1", {"view": "text", "source": "missing"})
+        self.assertEqual(card["warnings"], ["unknown source 'missing'"])
+
+        self.assertEqual(self.req("PUT", "/api/config/widgets/x", {})[0], 404)
+        self.assertEqual(self.req("PUT", "/api/config/sources/Bad%20Id", {})[0], 400)
+        self.assertEqual(self.req("GET", "/api/config/sources/absent")[0], 404)
+
+        self.assertEqual(self.req("DELETE", "/api/config/sources/greeting")[0], 200)
+        self.assertEqual(self.req("GET", "/api/config/sources/greeting")[0], 404)
+        self.assertEqual(self.req("DELETE", "/api/config/sources/greeting")[0], 404)
+
+        backups = self.req("GET", "/api/config/backups")[2]
+        self.assertEqual(backups[0]["op"], "delete")
+        status, _, body = self.req("POST", "/api/config/undo")
+        self.assertEqual((status, body["id"], body["op"]), (200, "greeting", "delete"))
+        self.assertEqual(self.req("GET", "/api/config/sources/greeting")[2], src)
+
+    def test_settings(self):
+        status, _, body = self.req("GET", "/api/config/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(body), {"raw", "effective", "problems"})
+        status, _, body = self.req(
+            "PATCH", "/api/config/settings", {"theme": "daylight"}
+        )
+        self.assertEqual(status, 200, body)
+        eff = self.req("GET", "/api/config/settings")[2]["effective"]
+        self.assertEqual(eff["theme"], "daylight")
+        self.assertFalse(eff["discovery"]["enabled"])  # merged, not replaced
+        for bad in (
+            {"auth": {"pin": "1234"}},
+            {"node": {"token": "x"}},
+            {"nodes": {"libre": {"url": "http://x", "token": "t"}}},
+        ):
+            status, _, body = self.req("PUT", "/api/config/settings", bad)
+            self.assertEqual(status, 422, bad)
+        self.assertEqual(
+            self.req("PUT", "/api/config/settings", {"theme": "x"})[0], 200
+        )
+        raw = self.req("GET", "/api/config/settings")[2]["raw"]
+        self.assertEqual(raw, {"theme": "x"})
+
+
+class SecretsAndAuthTest(ApiTestBase):
+    def test_secrets_write_only(self):
+        self.assertEqual(
+            self.req("PUT", "/api/secrets/jira_token", {"value": "s3cret"})[0], 200
+        )
+        status, _, body = self.req("GET", "/api/secrets")
+        self.assertEqual(body, {"names": ["jira_token"]})
+        self.assertEqual(self.req("GET", "/api/secrets/jira_token")[0], 405)
+        for path in ("/api/config", "/api/config/settings", "/api/health"):
+            self.assertNotIn("s3cret", json.dumps(self.req("GET", path)[2]))
+        self.assertEqual(
+            self.req("PUT", "/api/secrets/_auth.pin", {"value": "x"})[0], 400
+        )
+        self.assertEqual(self.req("PUT", "/api/secrets/x", {"value": 5})[0], 400)
+        self.assertEqual(self.req("DELETE", "/api/secrets/jira_token")[0], 200)
+        self.assertEqual(self.req("DELETE", "/api/secrets/jira_token")[0], 404)
+
+    def test_pin_cookie_and_token(self):
+        # Use cheap hashing so the test is quick; the API path is unchanged.
+        self.srv.app.auth.iterations = 1000
+        status, _, body = self.req("POST", "/api/auth/pin", {"pin": "2468"})
+        self.assertEqual((status, body["pin"]), (200, True))
+        self.assertIn("session", self.srv.cookies)  # the setter stays logged in
+        self.assertNotIn("_auth.pin", self.req("GET", "/api/secrets")[2]["names"])
+        stored = self.srv.app.store.secrets.get(SECRET_PIN)
+        self.assertNotIn("2468", stored)
+        session = self.srv.cookies.pop("session")
+
+        # Unauthenticated: mutations 401; protected GETs 401; public GETs fine.
+        self.assertEqual(self.req("POST", "/api/show", {"data": "x"})[0], 401)
+        self.assertEqual(self.req("GET", "/api/secrets")[0], 401)
+        self.assertEqual(self.req("GET", "/api/logs")[0], 401)
+        self.assertEqual(self.req("GET", "/api/screen")[0], 200)
+        cfg = self.req("GET", "/api/config")[2]
+        self.assertNotIn("auth", cfg["settings"])
+        health = self.req("GET", "/api/health")[2]
+        self.assertEqual(health["auth"], {"pin": True, "authenticated": False})
+
+        # Wrong PIN, then right PIN (cookie).
+        self.assertEqual(self.req("POST", "/api/login", {"pin": "0000"})[0], 401)
+        status, headers, _ = self.req("POST", "/api/login", {"pin": "2468"})
+        self.assertEqual(status, 200)
+        self.assertIn("HttpOnly", headers["set-cookie"])
+        self.assertEqual(self.req("POST", "/api/show", {"data": "x"})[0], 200)
+        self.assertIn("auth", self.req("GET", "/api/config")[2]["settings"])
+        self.assertEqual(
+            self.req(
+                "POST",
+                "/api/show",
+                {"data": "x"},
+                headers={"Cookie": "session=" + session},
+            )[0],
+            200,
+        )
+
+        # API token.
+        status, _, body = self.req("POST", "/api/auth/tokens", {"name": "cli-test"})
+        self.assertEqual(status, 201)
+        token = body["token"]
+        self.assertEqual(
+            self.req("GET", "/api/auth/tokens")[2], {"names": ["cli-test"]}
+        )
+        self.req("POST", "/api/logout")
+        self.assertNotIn("session", self.srv.cookies)
+        bearer = {"Authorization": "Bearer " + token}
+        self.assertEqual(
+            self.req("POST", "/api/show", {"data": "x"}, headers=bearer)[0], 200
+        )
+        self.assertEqual(
+            self.req(
+                "POST",
+                "/api/show",
+                {"data": "x"},
+                headers={"Authorization": "Bearer no"},
+            )[0],
+            401,
+        )
+        self.assertEqual(
+            self.req("DELETE", "/api/auth/tokens/cli-test", headers=bearer)[0], 200
+        )
+        self.assertEqual(
+            self.req("POST", "/api/show", {"data": "x"}, headers=bearer)[0], 401
+        )
+
+    def test_login_throttle(self):
+        self.srv.app.auth.iterations = 1000
+        self.req("POST", "/api/auth/pin", {"pin": "1357"})
+        self.srv.cookies.clear()
+        for _ in range(5):
+            self.assertEqual(self.req("POST", "/api/login", {"pin": "0"})[0], 401)
+        status, headers, _ = self.req("POST", "/api/login", {"pin": "1357"})
+        self.assertEqual(status, 429)
+        self.assertIn("retry-after", headers)
+
+    def test_login_without_pin(self):
+        status, _, body = self.req("POST", "/api/login", {"pin": "x"})
+        self.assertEqual((status, body), (200, {"ok": True, "pin": False}))
+
+
+class LiveTest(ApiTestBase):
+    def test_snapshot_then_value_and_config_deltas(self):
+        self.put("sources", "greet", {"id": "greet", "kind": "static", "value": "hi"})
+        status, _, entry = self.req("POST", "/api/sources/greet/refresh")
+        self.assertEqual((status, entry["value"], entry["state"]), (200, "hi", "ok"))
+
+        def trigger(_events):
+            self.put(
+                "sources", "greet", {"id": "greet", "kind": "static", "value": "yo"}
+            )
+            self.req("POST", "/api/sources/greet/refresh")
+
+        events = self.srv.sse("/api/live", count=3, after=trigger)
+        snap = events[0]
+        self.assertEqual(snap["event"], "snapshot")
+        self.assertEqual(set(snap["data"]), {"config", "values", "screen", "nodes"})
+        self.assertEqual(snap["data"]["values"]["greet"]["value"], "hi")
+        self.assertEqual(snap["data"]["screen"]["dashboard"], "main")
+        self.assertEqual(snap["data"]["nodes"], {"paired": [], "discovered": []})
+        self.assertIn("plugins", snap["data"]["config"])
+        by_type = {e["event"]: e for e in events[1:]}
+        cfg = by_type["config"]["data"]
+        self.assertEqual(
+            (cfg["kind"], cfg["id"], cfg["op"], cfg["obj"]["value"]),
+            ("sources", "greet", "put", "yo"),
+        )
+        val = by_type["value"]["data"]
+        self.assertEqual(
+            (val["source"], val["value"], val["state"]), ("greet", "yo", "ok")
+        )
+        for k in ("at", "error", "ms"):
+            self.assertIn(k, val)
+        self.assertTrue(by_type["value"]["id"].isdigit())
+
+    def test_screen_delta_on_focus(self):
+        def trigger(_events):
+            self.req("POST", "/api/screen", {"focus": "c1"})
+
+        events = self.srv.sse("/api/live", count=2, after=trigger)
+        self.assertEqual(events[1]["event"], "screen")
+        self.assertEqual(events[1]["data"]["focus"], "c1")
+
+    def test_named_ping_events(self):
+        self.srv.app.sse_ping = 0.1
+        events = self.srv.sse("/api/live", count=3, skip_pings=False, timeout=5)
+        self.assertEqual(events[0]["event"], "snapshot")
+        self.assertEqual([e["event"] for e in events[1:]], ["ping", "ping"])
+        self.assertEqual(events[1]["data"], {})
+        self.assertNotIn("id", events[1])
+
+    def test_last_event_id_query_accepted(self):
+        events = self.srv.sse("/api/live?last_event_id=3", count=1)
+        self.assertEqual(events[0]["event"], "snapshot")
+        status, _, _ = self.req("GET", "/api/live?last_event_id=abc")
+        self.assertEqual(status, 400)
+
+
+class ScreenShowTest(ApiTestBase):
+    def test_screen_control(self):
+        self.assertEqual(
+            self.req("POST", "/api/screen", {"dashboard": "ghost"})[0], 404
+        )
+        self.put("dashboards", "work", {"id": "work", "cards": []})
+        status, _, st = self.req(
+            "POST", "/api/screen", {"dashboard": "work", "toast": "hey"}
+        )
+        self.assertEqual((status, st["dashboard"], st["manual"]), (200, "work", True))
+        self.assertEqual(st["toast"]["text"], "hey")
+        st = self.req("POST", "/api/screen", {"dashboard": "auto"})[2]
+        self.assertEqual((st["dashboard"], st["manual"]), ("main", False))
+        self.assertEqual(self.req("POST", "/api/screen", {"focus": 5})[0], 400)
+        self.assertEqual(self.req("GET", "/api/screen")[2]["dashboard"], "main")
+
+    def test_show_dismiss_history(self):
+        status, _, body = self.req(
+            "POST", "/api/show", {"title": "Hi", "md": "**x**", "ttl": "1m"}
+        )
+        self.assertEqual(status, 200)
+        sid = body["id"]
+        show = self.req("GET", "/api/screen")[2]["show"]
+        self.assertEqual(
+            (show["id"], show["view"], show["md"]), (sid, "markdown", "**x**")
+        )
+        self.assertAlmostEqual(show["expires"] - show["at"], 60, places=3)
+        self.assertEqual(self.req("POST", "/api/show", {"js": "x"})[0], 400)
+        self.assertEqual(
+            self.req("DELETE", "/api/show?id=other")[2]["dismissed"], False
+        )
+        self.assertEqual(
+            self.req("DELETE", "/api/show?id=" + sid)[2]["dismissed"], True
+        )
+        self.assertIsNone(self.req("GET", "/api/screen")[2]["show"])
+        hist = self.req("GET", "/api/show/history")[2]
+        self.assertEqual((hist[0]["id"], hist[0]["reason"]), (sid, "api"))
+        recent = self.req(
+            "GET", "/api/events/recent?when=type%20==%20'show.dismissed'"
+        )[2]
+        self.assertEqual(recent[-1]["show_id"], sid)
+
+    def test_claude_card(self):
+        status, _, body = self.req(
+            "PUT", "/api/claude/card", {"view": "bignum", "data": 7}
+        )
+        self.assertEqual((status, body["view"], body["data"]), (200, "bignum", 7))
+        self.assertEqual(self.req("GET", "/api/screen")[2]["claude"]["data"], 7)
+        self.assertEqual(self.req("PUT", "/api/claude/card", {"ttl": "1m"})[0], 400)
+        self.assertEqual(self.req("DELETE", "/api/claude/card")[0], 200)
+        self.assertIsNone(self.req("GET", "/api/screen")[2]["claude"])
+
+    def test_client_event(self):
+        self.assertEqual(
+            self.req("POST", "/api/client/event", {"type": "other"})[0], 400
+        )
+        status, _, _ = self.req(
+            "POST",
+            "/api/client/event",
+            {"type": "card.tap", "card": "todo", "dashboard": "main", "item": 2},
+        )
+        self.assertEqual(status, 200)
+        ev = self.req("GET", "/api/events/recent?limit=1")[2][0]
+        self.assertEqual((ev["type"], ev["card"], ev["item"]), ("card.tap", "todo", 2))
+
+
+class EventsAndActionsTest(ApiTestBase):
+    files = {"todo.md": TODO}
+
+    def test_checklist_action_emits_action_done(self):
+        self.put(
+            "sources",
+            "todo",
+            {
+                "id": "todo",
+                "kind": "file",
+                "path": "todo.md",
+                "format": "md-checklist",
+                "actions": {"toggle": {"builtin": "checklist.toggle"}},
+            },
+        )
+        items = self.req("POST", "/api/sources/todo/refresh")[2]["value"]
+        milk = items[0]
+
+        def trigger(_events):
+            status, _, body = self.req(
+                "POST",
+                "/api/sources/todo/actions/toggle",
+                {"args": {"id": milk["id"], "text": milk["text"]}, "item": 0},
+            )
+            self.assertEqual(status, 200, body)
+
+        t = threading.Timer(0.3, trigger, args=([],))
+        t.start()
+        events = self.srv.sse("/api/events?when=type%20==%20'action.done'", count=1)
+        t.join()
+        ev = events[0]["data"]
+        self.assertEqual(
+            (ev["type"], ev["source"], ev["action"], ev["item"]),
+            ("action.done", "todo", "toggle", 0),
+        )
+        self.assertEqual(events[0]["id"], str(ev["id"]))
+        with open(os.path.join(self.srv.data_dir, "todo.md")) as f:
+            self.assertIn("- [x] milk", f.read())
+        values = self.req("GET", "/api/values")[2]
+        self.assertTrue(values["todo"]["value"][0]["done"])
+
+        # since / Last-Event-ID replay
+        replay = self.srv.sse("/api/events?since=%d" % (ev["id"] - 1), count=1)
+        self.assertEqual(replay[0]["data"]["id"], ev["id"])
+        replay = self.srv.sse(
+            "/api/events?since=0&when=type%20==%20'action.done'",
+            count=1,
+            headers={"Last-Event-ID": str(ev["id"] - 1)},
+        )
+        self.assertEqual(replay[0]["data"]["id"], ev["id"])
+
+        self.assertEqual(self.req("POST", "/api/sources/todo/actions/nope", {})[0], 404)
+        self.assertEqual(
+            self.req("POST", "/api/sources/ghost/actions/toggle", {})[0], 404
+        )
+        status, _, body = self.req(
+            "POST",
+            "/api/sources/todo/actions/toggle",
+            {"args": {"id": "99", "text": "zzz"}},
+        )
+        self.assertEqual(status, 502)
+        self.assertIn("error", body)
+
+    def test_bad_when_is_400(self):
+        self.assertEqual(self.req("GET", "/api/events?when=type%20==")[0], 400)
+        self.assertEqual(self.req("GET", "/api/events/recent?when=((")[0], 400)
+        self.assertEqual(self.req("GET", "/api/events?since=x")[0], 400)
+
+    def test_source_test_endpoint(self):
+        status, _, body = self.req(
+            "POST",
+            "/api/sources/draft/test",
+            {"kind": "static", "value": {"a": [1, 2]}, "pick": "$.a[1]"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            (body["raw"], body["picked"], body["error"]), ({"a": [1, 2]}, 2, None)
+        )
+        self.assertEqual(
+            self.req("POST", "/api/sources/draft/test", {"kind": "zzz"})[0], 422
+        )
+        self.assertEqual(self.req("POST", "/api/sources/ghost/test")[0], 404)
+
+    def test_client_state_marks_sources_in_use(self):
+        self.put("sources", "greet", {"id": "greet", "kind": "static", "value": "hi"})
+        self.put("sources", "other", {"id": "other", "kind": "static", "value": 1})
+        self.put(
+            "cards",
+            "greet-card",
+            {"id": "greet-card", "view": "text", "source": "other"},
+        )
+        status, _, body = self.req(
+            "POST",
+            "/api/client/state",
+            {
+                "orientation": "portrait",
+                "screen_on": True,
+                "battery": 80,
+                "charging": False,
+                "online": True,
+                "dashboard": "main",
+                "visible_cards": ["greet", "greet-card", "nonexistent"],
+            },
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["in_use"], ["greet", "other"])
+        self.assertTrue(
+            self.wait(
+                lambda: set(self.req("GET", "/api/values")[2]) >= {"greet", "other"}
+            )
+        )
+        ev = self.req("GET", "/api/events/recent?when=type%20==%20'client.state'")[2][
+            -1
+        ]
+        self.assertEqual((ev["orientation"], ev["battery"]), ("portrait", 80))
+        ctx = self.srv.on_loop(self.srv.app.context)
+        self.assertEqual(
+            (ctx["orientation"], ctx["screen"]["on"], ctx["battery"]),
+            ("portrait", True, 80),
+        )
+
+
+class AlbumsTest(ApiTestBase):
+    def test_upload_media_zip(self):
+        self.assertEqual(self.req("POST", "/api/albums", {"name": "trip"})[0], 201)
+        self.assertEqual(self.req("POST", "/api/albums", {"name": "trip"})[0], 409)
+        self.assertEqual(self.req("POST", "/api/albums", {"name": "../x"})[0], 400)
+        jpg = jpeg_bytes()
+        status, _, body = self.srv.multipart(
+            "/api/albums/trip/photos",
+            [("a.jpg", jpg), ("b.jpg", jpg), ("evil.sh", b"#!")],
+        )
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["added"], ["a.jpg", "b.jpg"])
+        self.assertEqual(body["rejected"][0]["filename"], "evil.sh")
+        photos = self.req("GET", "/api/albums/trip/photos")[2]
+        self.assertEqual([p["path"] for p in photos], ["a.jpg", "b.jpg"])
+        self.assertEqual(self.req("GET", "/api/albums")[2][0]["count"], 2)
+        ev = self.req("GET", "/api/events/recent?when=type%20==%20'album.added'")[2]
+        self.assertEqual(sorted(e["path"] for e in ev), ["a.jpg", "b.jpg"])
+
+        status, headers, data = self.req("GET", "/media/trip/a.jpg?size=orig")
+        self.assertEqual((status, data), (200, jpg))
+        self.assertTrue(headers["content-type"].startswith("image/jpeg"))
+        self.assertEqual(self.req("GET", "/media/trip/a.jpg")[0], 200)
+        self.assertEqual(self.req("GET", "/media/trip/a.jpg?size=huge")[0], 400)
+        self.assertEqual(self.req("GET", "/media/trip/zzz.jpg")[0], 404)
+
+        status, headers, data = self.req("GET", "/api/albums/trip/zip")
+        self.assertEqual(status, 200)
+        self.assertIn("trip.zip", headers["content-disposition"])
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            self.assertEqual(sorted(zf.namelist()), ["a.jpg", "b.jpg"])
+            self.assertEqual(zf.read("a.jpg"), jpg)
+        self.assertEqual(self.req("GET", "/api/albums/ghost/zip")[0], 404)
+
+        self.assertEqual(self.req("DELETE", "/api/albums/trip/photos/b.jpg")[0], 200)
+        self.assertEqual(
+            self.req("PATCH", "/api/albums/trip", {"name": "trip2"})[0], 200
+        )
+        self.assertEqual(self.req("DELETE", "/api/albums/trip2")[0], 409)
+        self.assertEqual(self.req("DELETE", "/api/albums/trip2?force=1")[0], 200)
+        self.assertEqual(self.req("GET", "/api/albums")[2], [])
+
+
+def route_paths(router):
+    """``[(method, concrete_path)]`` for every route, with params filled in."""
+    out = []
+    for method, compiled, _handler in router.routes:
+        segs = []
+        for kind, val in compiled:
+            segs.append({"lit": val, "param": "x", "rest": "x/y.jpg"}[kind])
+        out.append((method, "/" + "/".join(segs)))
+    return out
+
+
+class SatelliteTest(unittest.TestCase):
+    def test_pairing_and_remote_source(self):
+        sat = TestServer(role="satellite", settings={"node": {"name": "libre"}})
+        self.addCleanup(sat.close)
+        # First start generated a node token (serve() prints it once to stderr).
+        token = sat.app.generated_node_token
+        self.assertTrue(token)
+        with open(sat.app.log_path) as f:
+            self.assertNotIn(token, f.read())
+        bearer = {"Authorization": "Bearer " + token}
+        self.assertEqual(sat.request("GET", "/api/health")[0], 200)
+        self.assertEqual(sat.request("GET", "/", headers=bearer)[0], 404)  # no UI
+        self.assertEqual(sat.request("GET", "/api/config")[0], 401)
+        status, _, _ = sat.request(
+            "PUT",
+            "/api/config/sources/jira",
+            {"id": "jira", "kind": "static", "value": [1, 2]},
+            headers=bearer,
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(sat.request("POST", "/api/sources/jira/run")[0], 401)
+        ok = sat.request("POST", "/api/sources/jira/run", headers=bearer)
+        self.assertEqual(ok[0], 200)
+        self.assertEqual(
+            ok[2], {"value": [1, 2], "at": ok[2]["at"], "state": "ok", "error": None}
+        )
+        self.assertEqual(
+            sat.request("POST", "/api/sources/ghost/run", headers=bearer)[0], 404
+        )
+
+        home = TestServer()
+        self.addCleanup(home.close)
+        status, _, body = home.request(
+            "POST", "/api/nodes/pair", {"name": "libre", "url": sat.url, "token": token}
+        )
+        self.assertEqual(status, 201, body)
+        self.assertNotIn(token, json.dumps(home.request("GET", "/api/config")[2]))
+        home.request(
+            "PUT",
+            "/api/config/sources/jira",
+            {"id": "jira", "kind": "static", "value": None, "node": "libre"},
+        )
+        entry = home.request("POST", "/api/sources/jira/refresh")[2]
+        self.assertEqual((entry["state"], entry["value"]), ("ok", [1, 2]))
+        nodes = home.request("GET", "/api/nodes")[2]
+        self.assertEqual(nodes["paired"][0]["name"], "libre")
+        self.assertTrue(nodes["paired"][0]["online"])
+        self.assertEqual(home.request("DELETE", "/api/nodes/libre")[0], 200)
+        self.assertEqual(home.request("DELETE", "/api/nodes/libre")[0], 404)
+        self.assertEqual(home.request("GET", "/api/nodes")[2]["paired"], [])
+
+    def test_existing_node_token_is_kept(self):
+        sat = TestServer(role="satellite")
+        self.addCleanup(sat.close)
+        token = sat.app.generated_node_token
+        sat2 = TestServer(role="satellite", data_dir=sat.data_dir)
+        self.addCleanup(sat2.close)
+        self.assertIsNone(sat2.app.generated_node_token)
+        self.assertTrue(
+            sat2.app.auth.node_authenticated(
+                _FakeReq({"authorization": "Bearer " + token})
+            )
+        )
+
+    def test_every_route_but_health_needs_auth_on_a_satellite(self):
+        sat = TestServer(role="satellite")
+        self.addCleanup(sat.close)
+        checked = 0
+        for method, path in route_paths(sat.app.router):
+            if (method, path) == ("GET", "/api/health"):
+                continue
+            body = None if method in ("GET", "DELETE") else {}
+            status = sat.request(method, path, body)[0]
+            self.assertEqual(status, 401, "%s %s" % (method, path))
+            checked += 1
+        self.assertGreater(checked, 40)
+
+
+class _FakeReq:
+    def __init__(self, headers):
+        self.headers = headers
+        self.cookies = {}
+
+
+class RouteAuthTableTest(ApiTestBase):
+    def test_pin_protects_every_mutation_and_the_protected_gets(self):
+        self.srv.app.auth.iterations = 1000
+        self.req("POST", "/api/auth/pin", {"pin": "9999"})
+        self.srv.cookies.clear()
+        public = {
+            ("POST", "/api/login"),
+            ("POST", "/api/logout"),
+            # Exempt on a home node so a kiosk that never logged in keeps reporting:
+            ("POST", "/api/client/state"),
+            ("POST", "/api/client/event"),
+        }
+        protected_gets = {"/api/secrets", "/api/logs", "/api/auth/tokens"}
+        checked = 0
+        for method, path in route_paths(self.srv.app.router):
+            if (method, path) in public:
+                continue
+            if method == "GET" and path not in protected_gets:
+                continue
+            body = None if method in ("GET", "DELETE") else {}
+            status = self.req(method, path, body)[0]
+            self.assertEqual(status, 401, "%s %s" % (method, path))
+            checked += 1
+        self.assertGreater(checked, 30)
+
+
+class HostOriginTest(ApiTestBase):
+    def test_host_allowlist(self):
+        name = self.srv.on_loop(self.srv.app.nodes.name)
+        for host in (
+            "127.0.0.1:1",
+            "[::1]:8088",
+            "10.1.2.3",
+            "localhost:9",
+            name,
+            name + ".local:80",
+        ):
+            self.assertEqual(
+                self.req("GET", "/api/health", headers={"Host": host})[0], 200, host
+            )
+        status, _, body = self.req(
+            "GET", "/api/health", headers={"Host": "evil.example"}
+        )
+        self.assertEqual(status, 421)
+        self.assertIn("error", body)
+        self.req(
+            "PATCH", "/api/config/settings", {"server": {"allowedHosts": ["Wall.Lan"]}}
+        )
+        self.assertEqual(
+            self.req("GET", "/api/health", headers={"Host": "wall.lan:8088"})[0], 200
+        )
+
+    def test_cross_origin_mutations_refused(self):
+        evil = {"Origin": "http://evil.example"}
+        self.assertEqual(self.req("POST", "/api/config/undo", headers=evil)[0], 403)
+        self.assertEqual(
+            self.req("POST", "/api/show", {"data": "x"}, headers=evil)[0], 403
+        )
+        self.req("POST", "/api/albums", {"name": "a"})
+        status, _, _ = self.srv.request(
+            "POST",
+            "/api/albums/a/photos",
+            raw=b"--b--\r\n",
+            headers=dict(evil, **{"Content-Type": "multipart/form-data; boundary=b"}),
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(
+            self.req("GET", "/api/screen", headers=evil)[0], 200
+        )  # reads ok
+        same = {"Origin": self.srv.url}
+        self.assertEqual(
+            self.req("POST", "/api/show", {"data": "x"}, headers=same)[0], 200
+        )
+        port = self.srv.port
+        other_port = {"Origin": "http://127.0.0.1:%d" % (port + 1)}
+        self.assertEqual(
+            self.req("POST", "/api/show", {"data": "x"}, headers=other_port)[0], 403
+        )
+
+    def test_node_token_endpoints_need_a_credential(self):
+        self.assertEqual(self.req("POST", "/api/auth/node-token")[0], 401)
+        self.assertEqual(self.req("DELETE", "/api/auth/node-token")[0], 401)
+        token = self.req("POST", "/api/auth/tokens", {"name": "admin"})[2]["token"]
+        bearer = {"Authorization": "Bearer " + token}
+        self.assertEqual(
+            self.req("POST", "/api/auth/node-token", headers=bearer)[0], 201
+        )
+        self.assertEqual(
+            self.req("DELETE", "/api/auth/node-token", headers=bearer)[0], 200
+        )
+
+
+class MiscHardeningTest(ApiTestBase):
+    def test_reserved_secrets_unreachable_from_source_templates(self):
+        self.srv.app.auth.iterations = 1000
+        self.req("PUT", "/api/secrets/visible", {"value": "VIS"})
+        self.req("POST", "/api/auth/tokens", {"name": "t"})
+        status, _, body = self.req(
+            "POST",
+            "/api/sources/probe/test",
+            {
+                "kind": "command",
+                "cmd": "echo '{{secret:_auth.tokens}}|{{secret:visible}}'",
+            },
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["raw"].strip(), "|[secret]")
+
+    def test_settings_auth_redacted_when_unauthenticated(self):
+        self.srv.app.auth.iterations = 1000
+        self.req("PATCH", "/api/config/settings", {"auth": {"sessionDays": 30}})
+        self.req("POST", "/api/auth/pin", {"pin": "1234"})
+        self.assertIn("auth", self.req("GET", "/api/config/settings")[2]["raw"])
+        self.srv.cookies.clear()
+        body = self.req("GET", "/api/config/settings")[2]
+        self.assertNotIn("auth", body["raw"])
+        self.assertNotIn("auth", body["effective"])
+
+    def test_client_bodies_strictly_validated(self):
+        bad_states = (
+            {"battery": 250},
+            {"battery": True},
+            {"orientation": "sideways"},
+            {"screen_on": "yes"},
+            {"visible_cards": ["x"] * 201},
+            {"visible_cards": ["x" * 65]},
+            {"visible_cards": [1]},
+            {"dashboard": "d" * 65},
+            {"evil": 1},
+        )
+        for body in bad_states:
+            self.assertEqual(self.req("POST", "/api/client/state", body)[0], 400, body)
+        self.assertEqual(
+            self.req("POST", "/api/client/state", {"battery": 55.5})[0], 200
+        )
+        self.assertEqual(self.srv.on_loop(self.srv.app.context)["battery"], 55.5)
+        bad_events = (
+            {"type": "card.tap"},
+            {"type": "card.tap", "card": "c", "extra": 1},
+            {"type": "card.tap", "card": "c" * 65},
+            {"type": "card.tap", "card": "c", "item": "x" * 3000},
+            {"type": "other", "card": "c"},
+        )
+        for body in bad_events:
+            self.assertEqual(self.req("POST", "/api/client/event", body)[0], 400, body)
+
+    def test_client_reports_open_with_pin_on_home_only(self):
+        self.srv.app.auth.iterations = 1000
+        self.req("POST", "/api/auth/pin", {"pin": "1234"})
+        self.srv.cookies.clear()
+        self.assertEqual(self.req("POST", "/api/show", {"data": "x"})[0], 401)
+        self.assertEqual(
+            self.req("POST", "/api/client/state", {"screen_on": True})[0], 200
+        )
+        tap = {"type": "card.tap", "card": "todo", "item": {"id": "1"}}
+        self.assertEqual(self.req("POST", "/api/client/event", tap)[0], 200)
+        evil = {"Origin": "http://evil.example"}
+        self.assertEqual(
+            self.req("POST", "/api/client/state", {}, headers=evil)[0], 403
+        )
+        sat = TestServer(role="satellite")
+        self.addCleanup(sat.close)
+        self.assertEqual(sat.request("POST", "/api/client/state", {})[0], 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

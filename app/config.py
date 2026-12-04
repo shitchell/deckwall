@@ -90,7 +90,8 @@ DEFAULT_SETTINGS = {
     "nodes": {},  # name -> {"url": ...}; token: secret _nodes.<name>.token
     "discovery": {"enabled": True, "port": 8089, "every": "10s"},
     # 64 MB, not 200: uploads are held in memory at ~2x size on a 2 GB tablet.
-    "server": {"port": 8088, "maxBodyMB": 64},
+    # allowedHosts: extra Host names to accept (IPs, localhost and the node name always are)
+    "server": {"port": 8088, "maxBodyMB": 64, "allowedHosts": []},
 }
 
 

@@ -1,0 +1,316 @@
+# deckwall HTTP API
+
+Every endpoint is JSON unless noted. Errors look like `{"error": "message", "details"?: ...}`
+with a 4xx/5xx status. Examples use `$S` for the server (`http://tablet:8088`).
+
+## Request rules
+
+Checked in this order:
+
+1. **Host allowlist** (DNS-rebinding guard): the `Host` header must be an IP literal (v4
+   or v6, any port), `localhost`, the node name or `<name>.local`, or a name listed in
+   `settings.server.allowedHosts`. Anything else gets **421**.
+2. **Origin:** `Origin: null` (sandboxed iframes such as html cards) gets **403**. A
+   non-GET/HEAD request whose `Origin` host:port differs from its `Host` gets **403**
+   (CSRF). Requests without an `Origin` (CLI, curl) are unaffected.
+3. **Content-Type:** a non-GET/HEAD request that has a body (or any `Content-Type`) must
+   send `Content-Type: application/json`. `multipart/form-data` is accepted only by
+   `POST /api/albums/{a}/photos`. Anything else gets **415**. A body-less POST/DELETE
+   without a `Content-Type` is fine.
+4. **Auth** (**401**):
+   - **Satellite:** every route except `GET /api/health` needs `Authorization: Bearer
+     <node token>`, an API token or a PIN session. On first start a satellite without a
+     node token generates one and `serve` prints it once to stderr (never to the log),
+     with a ready-made `deckwall nodes pair ...` line.
+   - **Home:** `POST /api/sources/{id}/run` needs the node token (or a session/API token)
+     whenever a node token is set. `POST`/`DELETE /api/auth/node-token` always need a
+     session or an API token, PIN or not. Without a PIN, everything else is open. With a
+     PIN, every non-GET endpoint (except `POST /api/login`, `POST /api/logout` and the
+     kiosk's `POST /api/client/state` and `POST /api/client/event`, whose bodies are
+     validated strictly), plus
+     `GET /api/secrets`, `GET /api/logs` and `GET /api/auth/tokens`, needs the `session`
+     cookie or `Authorization: Bearer <api token>`. `GET /api/config` and
+     `GET /api/config/settings` stay open but leave out `auth` when unauthenticated.
+- **Login throttling** is per client IP. Attempts are reserved before the PIN is hashed
+  (attempts still in flight count). Every 5 wrong PINs lock that IP out for 30 s, then
+  60 s, 120 s and so on, capped at 15 min; only a correct PIN resets it. Locked-out
+  logins get **429** with `Retry-After`.
+- Templates (sources, actions, webhooks) can never read reserved `_…` secrets.
+
+## Health and auth
+
+`GET /api/health`
+```json
+{"ok": true, "version": "0.1.0", "role": "home", "node": "k88", "uptime": 12.3,
+ "auth": {"pin": false, "authenticated": true}}
+```
+
+`POST /api/login` `{"pin": "2468"}` → `{"ok": true, "pin": true}` plus
+`Set-Cookie: session=...; HttpOnly; SameSite=Lax; Max-Age=<settings.auth.sessionDays>`.
+Wrong PIN → 401. Without a PIN set → `{"ok": true, "pin": false}` (no cookie).
+
+`POST /api/logout` → `{"ok": true}` and clears the cookie.
+
+`POST /api/auth/pin` `{"pin": "2468"}` or `{"pin": null}` → `{"ok": true, "pin": true|false}`.
+PBKDF2-HMAC-SHA256, 200k iterations; stored in the reserved secret `_auth.pin`. Setting a
+PIN also returns a fresh session cookie, so the caller stays logged in. Sessions are
+signed with a random key (reserved secret `_auth.session_key`) that is regenerated on
+every PIN change, which logs out every other session.
+
+`GET /api/auth/tokens` → `{"names": ["cli-laptop"]}`
+
+`POST /api/auth/tokens` `{"name": "cli-laptop"}` → **201** `{"name": "cli-laptop", "token":
+"…"}`. The token is shown once; only its SHA-256 is stored. Re-using a name replaces the
+old token. Names match `^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$`.
+
+`DELETE /api/auth/tokens/{name}` → `{"ok": true}` (404 if unknown).
+
+`POST /api/auth/node-token` `{}` or `{"token": "…"}` → **201** `{"token": "…"}`: sets this
+node's token (generated when not given), which a home node must present to `/run`.
+`DELETE /api/auth/node-token` → `{"ok": true}`.
+
+## Config
+
+`GET /api/config` → `store.all()` plus the plugin list (no secrets):
+```json
+{"settings": {...effective...}, "sources": {"btc": {...}}, "cards": {...},
+ "dashboards": {...}, "themes": {...}, "webhooks": {...},
+ "plugins": [{"kind": "hackernews", "options": {...}, "actions": [], "file": "...", "error": null}]}
+```
+
+`GET /api/config/{kind}/{id}` → the object (404 if absent; 404 for an unknown kind; 400
+for an invalid id). Kinds: `sources`, `cards`, `dashboards`, `themes`, `webhooks`.
+
+`PUT /api/config/{kind}/{id}` `{...object...}` → `{"obj": {...}, "warnings": []}`. A
+missing `id` is filled in from the path. Invalid → **422**
+`{"error": "validation failed", "details": ["kind must be one of ..."]}`.
+```sh
+curl -X PUT $S/api/config/sources/greet -H 'Content-Type: application/json' \
+     -d '{"kind": "static", "value": "hi"}'
+```
+
+`DELETE /api/config/{kind}/{id}` → `{"ok": true}` (404 if absent).
+
+`GET /api/config/settings` → `{"raw": {...stored...}, "effective": {...merged over the
+defaults...}, "problems": [{"file": "cards/x.json", "error": "invalid JSON: ..."}]}`
+
+`PUT /api/config/settings` `{...}` replaces the stored settings; `PATCH` deep-merges a
+partial (`null` deletes a key, reverting it to the default). Both → `{"obj": {...raw...},
+"warnings": [...]}`. Secret-ish keys (`auth.pin`, `auth.tokens`, `node.token`,
+`nodes.<n>.token`) → **422**: use the auth, nodes and secrets endpoints instead.
+
+`POST /api/config/undo` → `{"kind": "sources", "id": "greet", "op": "delete"}` (the entry
+undone); **409** `{"error": "nothing to undo"}` when empty.
+
+`GET /api/config/backups` → newest first:
+`[{"seq": 4, "kind": "sources", "id": "greet", "op": "delete", "file": "...", "at": 1764800000.1}]`
+
+## Secrets (write-only)
+
+`GET /api/secrets` → `{"names": ["jira_token"]}` (reserved `_…` names are hidden).
+`PUT /api/secrets/{name}` `{"value": "…"}` → `{"ok": true}` (400 for a reserved name or a
+non-string value). `DELETE /api/secrets/{name}` → `{"ok": true}` (404 if absent).
+Values are never returned by any endpoint.
+
+## Sources
+
+`POST /api/sources/{id}/test` with no body tests the saved source; with a body tests that
+unsaved draft (`id` defaults to the path id; an invalid draft → 422):
+```json
+{"raw": {"a": [1, 2]}, "picked": 2, "error": null, "ms": 0.4, "truncated": false}
+```
+Secrets resolved during the test are scrubbed from the result. Tests run locally, even
+for a source whose `node` is a satellite.
+
+`POST /api/sources/{id}/refresh` → runs it now (joining an in-flight run) and returns the
+cache entry `{"value", "at", "checked", "state": "ok"|"error", "error", "ms"}` (404 if
+unknown).
+
+`POST /api/sources/{id}/run` `{"max_age"?: seconds}` (satellite endpoint) → `{"value",
+"at", "state", "error"}`. A cached run newer than `max_age` (default 5 s) is returned as
+is; otherwise the source runs now.
+
+`POST /api/sources/{id}/actions/{name}` `{"args": {...}, "item"?: any}` →
+`{"ok": true, "result": ...}`. 404 for an unknown source or action, **502**
+`{"error": "..."}` when the action fails. Emits `action.done` / `action.failed`, then
+refreshes the source (waiting up to 5 s) so `/api/values` and `/api/live` show the effect.
+```sh
+curl -X POST $S/api/sources/todo/actions/toggle -H 'Content-Type: application/json' \
+     -d '{"args": {"id": "2", "text": "milk"}, "item": 0}'
+```
+
+`GET /api/values` → `{"btc": {"value": ..., "at": ..., "checked": ..., "state": "ok",
+"error": null, "ms": 212.0}}` (the scheduler snapshot).
+
+## Streams (SSE)
+
+Both streams send a named `event: ping` with `data: {}` (no `id:`) every 15 s, besides the
+transport's `: ping` comments, so EventSource clients can run a watchdog.
+
+`GET /api/live` — the UI stream. First:
+```
+id: 41
+event: snapshot
+data: {"config": {...as GET /api/config...}, "values": {...}, "screen": {...}, "nodes": {...}}
+```
+then deltas, each with the bus event id:
+
+| event | data |
+|---|---|
+| `value` | `{"source", "value", "at", "checked", "state", "error", "ms"}` (one source) |
+| `screen` | the full screen state |
+| `config` | `{"kind", "id", "op"}` plus `"obj"` (the new object) for a `put` on an object kind; no `obj` for settings (refetch `/api/config`) |
+| `nodes` | the `GET /api/nodes` body (on node online/offline and settings changes) |
+| `ping` | `{}` |
+
+`Last-Event-ID` (or `?last_event_id=N`; the header wins) is accepted and validated, but a
+reconnect always starts with a fresh snapshot, which supersedes replay. A client dropped
+as too slow sees the stream end and reconnects.
+
+`GET /api/events?when=EXPR&since=ID` — the event bus. Each event is
+`id: <event id>` + `data: {"id", "type", "at", ...}` (default `message` event name).
+`since`, `?last_event_id=` or the `Last-Event-ID` header (in increasing priority) replay
+buffered events after that id first. A bad `when` → **400**. If the stream falls too far
+behind it gets a final `data: {"type": "subscriber.dropped", "last_id": N}` (no `id:`)
+and ends; reconnect with `since=N`.
+```sh
+curl -N "$S/api/events?when=type%20==%20'action.done'"
+```
+
+`GET /api/events/recent?when=&since=&limit=500` → `[{"id", "type", "at", ...}]`, oldest
+first.
+
+### Event types
+
+`source.changed` `{source, state, value | value_omitted+size}`, `source.error` `{source,
+error}`, `action.done`/`action.failed` `{source, action, args, result|error, item?}`,
+`card.tap` `{card, dashboard, item}`, `screen.changed` `{screen}`, `show.dismissed`
+`{show_id, reason: timeout|tap|api|replaced}`, `config.changed` `{kind, config_id, op}`,
+`album.added`/`album.removed` `{album, path}`, `node.online`/`node.offline` `{node}`,
+`client.state` (the client's report), plus plugin-defined types.
+
+## Client
+
+`POST /api/client/state`
+```json
+{"orientation": "landscape", "screen_on": true, "battery": 80, "charging": false,
+ "online": true, "dashboard": "main", "visible_cards": ["btc", "todo"]}
+```
+→ `{"ok": true, "in_use": ["btc", "todo"]}`. Open without auth on a home node (a kiosk
+need not log in), so the body is strict: only these keys (plus an optional `client`
+string of at most 128 characters), `orientation` is `landscape` or `portrait`, `battery`
+is a 0–100 number, ids are strings of at most 64 characters, and `visible_cards` holds
+at most 200 of them. Anything else → 400.
+`visible_cards` entries may be source ids or card ids (mapped to their source). The
+scheduler polls the union over clients that reported in the last 60 s. A client is keyed
+by an optional `"client"` string, else by address + User-Agent. At most 64 clients are tracked. The newest report feeds
+the server's `when` context (`orientation`, `screen.on`, `battery`, `charging`, `online`,
+`time.*`, `dashboard.id`, `node.<name>.online`). Emits `client.state` when a client's
+report changes.
+
+`POST /api/client/event` `{"type": "card.tap", "card": "todo", "dashboard": "main",
+"item": 2}` → `{"ok": true}`; emits `card.tap`. Also open on a home node and strict: no
+other keys, `type` must be `card.tap`, ids of at most 64 characters, and `item` at most
+2 KB of JSON. Anything else → 400.
+
+## Screen, show and the claude card
+
+`GET /api/screen`
+```json
+{"dashboard": "main", "manual": false, "focus": null, "show": null, "toast": null, "claude": null}
+```
+
+`POST /api/screen` `{"dashboard"?: id | "auto", "focus"?: cardId | null, "toast"?: text |
+{"text", "ttl"}}` → the new state. A dashboard starts the manual hold
+(`settings.screen.manualHold`); `"auto"` ends it; an unknown dashboard → 404. A dashboard
+change clears focus. Toasts become `{"id", "text", "expires"}` and clear after `ttl`
+(default 5 s).
+
+`POST /api/show` `{"title"?, "view"?, "data"?, "md"?, "html"?, "options"?, "ttl"?, "pin"?,
+"canvas"?}` → `{"id": "3f9c0a1b2c4d"}`. `view` defaults to `markdown` (with `md`), `html`
+(with `html`) or `text`. Other keys → 400. While active, `screen.show` is the payload plus
+`{"id", "at", "expires", "pin", "canvas"}` (`expires` is epoch seconds, `null` when
+pinned). A new show replaces the old one (`show.dismissed` reason `replaced`); expiry
+emits reason `timeout`. **`canvas: true`** puts the payload on the claude card and
+switches to the `claude` dashboard instead of overlaying (`screen.show` stays `null`);
+ending it restores the previous claude card and dashboard. An explicit
+`POST /api/screen {"dashboard": ...}` ends an active canvas show (reason `replaced`).
+```sh
+curl -X POST $S/api/show -H 'Content-Type: application/json' \
+     -d '{"title": "Build", "md": "**green**", "ttl": "2m"}'
+```
+
+`DELETE /api/show` (optionally `?id=`) → `{"ok": true, "dismissed": true|false}`.
+
+`GET /api/show/history` → newest first (`settings.show.history` entries); dismissed ones
+carry `reason` and `dismissed_at`.
+
+`PUT /api/claude/card` `{"title"?, "view"?, "data"?, "md"?, "html"?, "options"?}` → the
+stored payload (plus `at`). `DELETE /api/claude/card` → `{"ok": true}`.
+
+## Albums and media
+
+`GET /api/albums` → `[{"name": "photos", "count": 3, "mtime": 1764800000.0}]`
+`POST /api/albums` `{"name": "trip"}` → **201** `{"name": "trip"}` (409 if it exists, 400
+for a bad name). `PATCH /api/albums/{a}` `{"name": "new"}` → `{"name": "new"}`.
+`DELETE /api/albums/{a}` (`?force=1` when non-empty, else 409) → `{"ok": true}`.
+
+`GET /api/albums/{a}/photos` (`?recursive=1`) → `[{"path", "name", "size", "mtime"}]`.
+
+`POST /api/albums/{a}/photos` — multipart, one or more `file` fields:
+```sh
+curl -F file=@a.jpg -F file=@b.jpg $S/api/albums/trip/photos
+```
+→ **201** `{"added": ["a.jpg", "b.jpg"], "rejected": [{"filename": "x.sh", "error": "not
+a supported photo type"}]}` (400 with `error` when nothing was added). Clashing names get a
+` (2)` suffix. Emits `album.added`.
+
+`DELETE /api/albums/{a}/photos/{path...}` → `{"ok": true}`.
+
+`GET /api/albums/{a}/zip` → `application/zip`, chunked, with `Content-Disposition:
+attachment; filename="trip.zip"`.
+
+`GET /media/{album}/{path...}?size=screen|thumb|orig` → the image (default `screen`,
+resized and cached with ImageMagick when available; otherwise the original).
+
+## Nodes
+
+`GET /api/nodes`
+```json
+{"paired": [{"name": "libre", "url": "http://10.0.0.5:8090", "online": true, "last_seen": 1764800000.0}],
+ "discovered": [{"name": "libre", "role": "satellite", "host": "10.0.0.5", "port": 8090,
+                 "url": "http://10.0.0.5:8090", "last_seen": 1764800000.0, "paired": true}]}
+```
+`POST /api/nodes/pair` `{"name": "libre", "url": "http://10.0.0.5:8090", "token": "…"}` →
+**201** `{"name", "url"}`. The token goes to the reserved secret `_nodes.libre.token`.
+`DELETE /api/nodes/{name}` → `{"ok": true}` (404 if unknown).
+
+Sources with `"node": "<name>"` run on that satellite via its `/run`. Discovery: UDP
+broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "name",
+"role", "port"}` every `settings.discovery.every`. The discovery socket binds to
+`serve --host` when that isn't `0.0.0.0`. At most 64 discovered nodes are listed.
+
+## Plugins and logs
+
+`GET /api/plugins` → `[{"kind", "options", "actions", "file", "error"}]`.
+
+`GET /api/logs?lines=200` → `{"lines": ["2026-12-04 00:01:01,924 INFO app.server: ..."]}`
+(at most 5000 lines, from `DIR/logs/server.log`).
+
+## UI
+
+`GET /` (dashboard), `GET /settings`, `GET /albums`, and static files under `/ui/…`. A
+satellite serves no UI.
+
+## Webhooks (config kind)
+
+`PUT /api/config/webhooks/ntfy`
+```json
+{"url": "https://ntfy.example/{{ event.source }}", "when": "type == 'action.done'",
+ "headers": {"Authorization": "Bearer {{secret:ntfy_token}}"},
+ "body": "checked {{ event.args.text }}"}
+```
+`url`, `headers` and `body` (default `{"event": event}`) are rendered with `{event}` and
+secrets. Object bodies go out as JSON, string bodies as `text/plain`. No retries in v0.
+After consecutive failures a webhook pauses (1 s, 2 s, 4 s... capped at 10 min); if it
+falls too far behind it skips ahead to new events.
