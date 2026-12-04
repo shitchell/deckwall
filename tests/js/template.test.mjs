@@ -63,3 +63,61 @@ test('nowInterval: 0 without now, 1000 with %S/%s, else 60000', () => {
   // several texts: the fastest wins
   assert.equal(nowInterval('x', "{{ now | strftime:'%M' }}", "{{ now | strftime:'%S' }}"), 1000);
 });
+
+// Runs `fn` with the process-local zone set to `zone` (Node re-reads TZ on change).
+function inZone(zone, fn) {
+  process.env.TZ = zone;
+  try {
+    fn();
+  } finally {
+    process.env.TZ = 'UTC';
+  }
+}
+
+test('naive local ISO: built in its own year, so DST of other years does not leak in', () => {
+  inZone('America/New_York', () => {
+    const utc = (t) => render("{{ t | strftime_utc:'%Y-%m-%d %H:%M' }}", { t });
+    // 2000-04-02 was a DST start date; 2024-04-02 is plain EDT (-4).
+    assert.equal(utc('2024-04-02T02:30'), '2024-04-02 06:30');
+    assert.equal(utc('2024-01-15T12:00'), '2024-01-15 17:00');
+    // a real gap time takes the offset before the gap (as Python does)
+    assert.equal(utc('2024-03-10T02:30'), '2024-03-10 07:30');
+    // years < 100 are still that year, not 19xx
+    assert.equal(render("{{ t | strftime:'%Y-%m-%d %H:%M' }}", { t: '0050-06-01T10:00' }), '0050-06-01 10:00');
+  });
+});
+
+test('local %Z: "UTC" at +0, else GMT+h[:mm] (the same rule as Python)', () => {
+  const cases = {
+    UTC: 'UTC +0000',
+    'Asia/Manila': 'GMT+8 +0800',
+    'America/New_York': 'GMT-5 -0500',
+    'Asia/Kolkata': 'GMT+5:30 +0530',
+    'America/St_Johns': 'GMT-3:30 -0330',
+  };
+  for (const [zone, want] of Object.entries(cases)) {
+    inZone(zone, () => assert.equal(render("{{ t | strftime:'%Z %z' }}", { t: 1700000000 }), want, zone));
+  }
+});
+
+test('local strftime: the zone changing at runtime is picked up', () => {
+  const tpl = "{{ t | strftime:'%H:%M %Z' }}";
+  inZone('Asia/Manila', () => assert.equal(render(tpl, { t: 1700000000 }), '06:13 GMT+8'));
+  inZone('America/New_York', () => assert.equal(render(tpl, { t: 1700000000 }), '17:13 GMT-5'));
+});
+
+test('local strftime without %Z does not touch Intl', () => {
+  const saved = Intl.DateTimeFormat;
+  let calls = 0;
+  Intl.DateTimeFormat = function (...a) {
+    calls++;
+    return new saved(...a);
+  };
+  try {
+    render("{{ t | strftime:'%H:%M' }}", { t: 1700000000 });
+    render("{{ t | strftime:'%Z' }}", { t: 1700000000 });
+  } finally {
+    Intl.DateTimeFormat = saved;
+  }
+  assert.equal(calls, 0);
+});

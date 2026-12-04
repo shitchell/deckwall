@@ -7,7 +7,9 @@
 // insertion order in Python. Avoid integer-like keys where order matters.
 //
 // Known divergence (vectors marked js_only): the `tz` filter resolves IANA zone
-// names here (Intl); Python 3.8 has no zone data and renders them in UTC.
+// names here (Intl); Python 3.8 has no zone data, so there they render "" (never a
+// guessed zone). Local-time %Z uses one rule on both sides ("UTC", "GMT+8",
+// "GMT+5:30"), not the platform's abbreviations, so it matches.
 
 const TAG = '\\{\\{((?:(?!\\}\\})[\\s\\S])*)\\}\\}';
 const TAG_RE = new RegExp(TAG, 'g');
@@ -105,8 +107,10 @@ function parseISO(s) {
   const tz = m[8];
   let ms;
   if (tz === undefined) {
-    const dt = new Date(2000, mo - 1, d, h, mi, sec);
-    dt.setFullYear(y, mo - 1, d); // years 0-99 would otherwise map to 19xx
+    // Build in year y itself: building in another year and moving it would apply
+    // that year's DST transitions. Years 0-99 map to 19xx, so only they move.
+    const dt = new Date(y < 100 ? 2000 : y, mo - 1, d, h, mi, sec);
+    if (y < 100) dt.setFullYear(y, mo - 1, d);
     ms = dt.getTime();
   } else {
     const dt = new Date(Date.UTC(2000, mo - 1, d, h, mi, sec));
@@ -222,12 +226,15 @@ export function tz(v, name) {
   return new Zoned(secs, off, zname);
 }
 
-// One formatter for %Z in local time; built lazily so nothing touches Intl/Date at load.
-let zoneFmt = null;
-function localZoneName(dt) {
-  zoneFmt ??= new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' });
-  const part = zoneFmt.formatToParts(dt).find((p) => p.type === 'timeZoneName');
-  return part ? part.value : '';
+/**
+ * %Z for local time: "UTC" at +0, else "GMT+8", "GMT-5", "GMT+5:30". Derived from the
+ * offset (Python uses the same rule), so it needs no Intl and follows the device's
+ * zone changing at runtime.
+ */
+function gmtName(off) {
+  if (!off) return 'UTC';
+  const a = Math.abs(off);
+  return 'GMT' + (off < 0 ? '-' : '+') + Math.floor(a / 60) + (a % 60 ? ':' + pad(a % 60) : '');
 }
 
 /** Calendar fields of `secs` at `off` minutes east of UTC, with %Z's `zone`. */
@@ -277,14 +284,14 @@ const DIRECTIVES = {
 export function strftime(v, fmt, utc = false) {
   const secs = toEpoch(v);
   if (secs === null) return '';
+  const format = fmt ?? DEFAULT_FORMAT;
   let f;
   if (utc) f = fields(secs, 0, 'UTC');
   else if (v instanceof Zoned) f = fields(secs, v.off, v.name);
   else {
-    const dt = new Date(secs * 1000);
-    f = fields(secs, -dt.getTimezoneOffset(), localZoneName(dt));
+    const off = -new Date(secs * 1000).getTimezoneOffset();
+    f = fields(secs, off, format.includes('%Z') ? gmtName(off) : '');
   }
-  const format = fmt ?? DEFAULT_FORMAT;
   let out = '';
   for (let i = 0; i < format.length; i++) {
     const c = format[i];
@@ -494,7 +501,9 @@ export function render(tpl, ctx) {
 export function render_value(tpl, ctx) {
   if (typeof tpl !== 'string') return tpl;
   const m = SINGLE_TAG_RE.exec(tpl);
-  return m ? evalTag(m[1], ctx) : render(tpl, ctx);
+  if (!m) return render(tpl, ctx);
+  const value = evalTag(m[1], ctx);
+  return value instanceof Zoned ? value.toString() : value;
 }
 
 export function render_obj(obj, ctx) {

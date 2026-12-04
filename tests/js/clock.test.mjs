@@ -68,3 +68,28 @@ test('tick: per second only when the format shows seconds', () => {
   assert.equal(clock.tick(card({ format: '%I:%M %p' })), 60000);
   assert.equal(clock.tick(card({ format: '%H:%M:%S' })), 1000);
 });
+
+test('hints: accepts an already resolved Zoned (no second zone lookup)', async () => {
+  const { tz } = await import('../../app/ui/js/template.js');
+  assert.deepEqual(hints(NOW, tz(NOW, 'Asia/Manila')), { offset: '+8h', day: 'tomorrow' });
+  assert.equal(hints(NOW, null), null);
+});
+
+test('opts: a card without options gets one shared frozen object', async () => {
+  const { opts } = await import('../../app/ui/js/views/util.js');
+  const a = opts({ id: 'a' });
+  assert.equal(a, opts({ id: 'b' }));
+  assert.equal(a, opts(null));
+  assert.ok(Object.isFrozen(a));
+  assert.deepEqual(a, {});
+  const o = { format: '%H' };
+  assert.equal(opts({ options: o }), o);
+});
+
+test('render: a card without options keeps its DOM across ticks', () => {
+  const el = doc.createElement('div');
+  clock.render(el, null, { id: 'bare', view: 'clock' }, { now: NOW });
+  const root = el.querySelector('.view-clock');
+  clock.update(el, null, { id: 'bare', view: 'clock' }, { now: NOW + 60 });
+  assert.equal(el.querySelector('.view-clock'), root);
+});

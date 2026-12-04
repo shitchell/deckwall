@@ -5,7 +5,7 @@
 //   "tomorrow"/"yesterday").
 // The DOM is built once per options object; ticks only rewrite textContent. Ticks come
 // from the shared timer in app.js (card.nowTickOf reads this module's tick()).
-import { tz, strftime } from '../template.js';
+import { tz, strftime, Zoned } from '../template.js';
 import { h, opts } from './util.js';
 
 const DEFAULT_FORMAT = '%H:%M';
@@ -20,9 +20,12 @@ export function offsetHint(diff) {
   return (diff < 0 ? '-' : '+') + Math.floor(a / 60) + 'h' + (m ? String(m).padStart(2, '0') : '');
 }
 
-/** -> {offset, day} hints for zone `name` vs local time at `now` (epoch s), or null. */
-export function hints(now, name) {
-  const z = tz(now, name);
+/**
+ * -> {offset, day} hints for a zone vs local time at `now` (epoch s), or null. `zone` is
+ * a Zoned already resolved for `now` (what render passes) or a zone name.
+ */
+export function hints(now, zone) {
+  const z = zone instanceof Zoned ? zone : tz(now, zone);
   if (!z) return null;
   const local = -new Date(z.secs * 1000).getTimezoneOffset();
   const here = strftime(z.secs, DAY_FORMAT);
@@ -74,7 +77,7 @@ function render(el, data, card, ctx) {
     const parts = [];
     if (z && o.showDate) parts.push(strftime(z, DATE_FORMAT));
     if (z && o.hint !== false) {
-      const hi = hints(now, r.zone.tz);
+      const hi = hints(now, z);
       if (hi.offset) parts.push(hi.offset);
       if (hi.day) parts.push(hi.day);
     }

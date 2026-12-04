@@ -64,13 +64,92 @@ class TemplateVectorTest(unittest.TestCase):
 
 
 class TemplateBehaviourTest(unittest.TestCase):
-    def test_tz_iana_name_renders_utc_and_warns_once(self):
-        tpl = "{{ t | tz:'Asia/Manila' | strftime:'%H:%M %Z' }}"
+    def test_tz_unresolvable_name_renders_empty_and_warns_once(self):
+        # Never a confident wrong answer: a zone we can't resolve renders "", so
+        # `default:` applies, rather than silently using UTC.
+        tpl = "{{ t | tz:'Mars/Olympus' | strftime:'%H:%M %Z' | default:'?' }}"
         with self.assertLogs("app.template", level="WARNING") as cm:
-            self.assertEqual(template.render(tpl, {"t": 1700000000}), "22:13 UTC")
-            self.assertEqual(template.render(tpl, {"t": 1700000001}), "22:13 UTC")
+            self.assertEqual(template.render(tpl, {"t": 1700000000}), "?")
+            self.assertEqual(template.render(tpl, {"t": 1700000001}), "?")
         self.assertEqual(len(cm.output), 1)
-        self.assertIn("Asia/Manila", cm.output[0])
+        self.assertIn("Mars/Olympus", cm.output[0])
+
+    def test_tz_iana_name_without_zoneinfo_renders_empty(self):
+        saved = template._ZoneInfo
+        template._ZoneInfo = None
+        template._zone_for.cache_clear()
+        try:
+            with self.assertLogs("app.template", level="WARNING") as cm:
+                tpl = "[{{ t | tz:'America/New_York' | strftime:'%H:%M' }}]"
+                self.assertEqual(template.render(tpl, {"t": 1700000000}), "[]")
+                tpl = "{{ t | tz:'America/New_York' }}"
+                self.assertIsNone(template.render_value(tpl, {"t": 1700000000}))
+            self.assertIn("America/New_York", "\n".join(cm.output))
+        finally:
+            template._ZoneInfo = saved
+            template._zone_for.cache_clear()
+
+    @unittest.skipIf(template._ZoneInfo is None, "no zoneinfo on this Python")
+    def test_tz_iana_name_with_zoneinfo(self):
+        tpl = "{{ t | tz:'America/New_York' | strftime:'%Y-%m-%d %H:%M %Z %z' }}"
+        self.assertEqual(
+            template.render(tpl, {"t": 1700000000}), "2023-11-14 17:13 EST -0500"
+        )
+        self.assertEqual(
+            template.render(tpl, {"t": "2024-07-04T18:30:15Z"}),
+            "2024-07-04 14:30 EDT -0400",
+        )
+        self.assertEqual(template.render("[{{ t | tz:'Mars/Arsia' }}]", {"t": 1}), "[]")
+
+    def test_huge_numbers_render_empty_not_crash(self):
+        for tpl in (
+            "[{{ t | strftime:'%Y' }}]",
+            "[{{ t | strftime_utc:'%Y' }}]",
+            "[{{ t | tz:'+08:00' }}]",
+        ):
+            with self.subTest(tpl):
+                self.assertEqual(template.render(tpl, {"t": 10**400}), "[]")
+                self.assertEqual(template.render(tpl, {"t": -(10**400)}), "[]")
+
+    def test_render_value_of_a_tz_tag_is_a_string(self):
+        got = template.render_value("{{ t | tz:'+08:00' }}", {"t": 1700000000})
+        self.assertEqual(got, "2023-11-15T06:13:20+08:00")
+        self.assertIs(type(got), str)
+        got = template.render_obj({"a": ["{{ t | tz:'-05:00' }}"]}, {"t": 1700000000})
+        self.assertEqual(got, {"a": ["2023-11-14T17:13:20-05:00"]})
+
+    def test_local_percent_z_is_gmt_offset_form(self):
+        # Matches the browser (template.js): "UTC" at +0, else GMT+h[:mm].
+        cases = {
+            "UTC": "UTC +0000",
+            "Asia/Manila": "GMT+8 +0800",
+            "America/New_York": "GMT-5 -0500",
+            "Asia/Kolkata": "GMT+5:30 +0530",
+            "America/St_Johns": "GMT-3:30 -0330",
+        }
+        try:
+            for zone, want in cases.items():
+                with self.subTest(zone):
+                    os.environ["TZ"] = zone
+                    time.tzset()
+                    got = template.render(
+                        "{{ t | strftime:'%Z %z' }}", {"t": 1700000000}
+                    )
+                    self.assertEqual(got, want)
+        finally:
+            os.environ["TZ"] = "UTC"
+            time.tzset()
+
+    def test_naive_local_time_in_a_dst_gap_uses_the_offset_before_it(self):
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        try:
+            utc = "{{ t | strftime_utc:'%H:%M' }}"
+            self.assertEqual(template.render(utc, {"t": "2024-04-02T02:30"}), "06:30")
+            self.assertEqual(template.render(utc, {"t": "2024-03-10T02:30"}), "07:30")
+        finally:
+            os.environ["TZ"] = "UTC"
+            time.tzset()
 
     def test_tz_invalid_zone_warns(self):
         with self.assertLogs("app.template", level="WARNING") as cm:

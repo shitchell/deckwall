@@ -21,6 +21,14 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from urllib.parse import quote
 
+try:  # Python 3.9+; Python 3.8 (the target) has neither, so IANA names render ""
+    from zoneinfo import ZoneInfo as _ZoneInfo
+except ImportError:  # pragma: no cover - depends on the interpreter
+    try:
+        from backports.zoneinfo import ZoneInfo as _ZoneInfo
+    except ImportError:
+        _ZoneInfo = None
+
 log = logging.getLogger(__name__)
 
 # A tag's content may not contain "}}", so "{{a}}{{b}}" is two tags.
@@ -224,11 +232,16 @@ def _to_epoch(v):
     if isinstance(v, Zoned):
         return v.secs
     secs = None
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        secs = v / 1000 if v > _MS_THRESHOLD else v
-    elif isinstance(v, str):
-        secs = _parse_iso(v)
-    if secs is None or not math.isfinite(secs) or not _MIN_SECS <= secs <= _MAX_SECS:
+    try:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            secs = v / 1000 if v > _MS_THRESHOLD else v
+        elif isinstance(v, str):
+            secs = _parse_iso(v)
+        if secs is None or not math.isfinite(secs):
+            return None
+    except OverflowError:  # an int too big for a float, e.g. 10**400
+        return None
+    if not _MIN_SECS <= secs <= _MAX_SECS:
         return None
     return math.floor(secs)
 
@@ -241,6 +254,23 @@ def _offset_text(off, sep=""):
     """``off`` minutes east of UTC as +HHMM (or +HH:MM with sep=":")."""
     sign = "-" if off < 0 else "+"
     return sign + _pad(abs(off) // 60) + sep + _pad(abs(off) % 60)
+
+
+def _gmt_name(off):
+    """%Z for local time: "UTC" at +0, else "GMT+8", "GMT-5", "GMT+5:30".
+
+    The browser (template.js) uses the same rule, so local %Z matches on both sides
+    whatever abbreviations the platform has.
+    """
+    if not off:
+        return "UTC"
+    a = abs(off)
+    return (
+        "GMT"
+        + ("-" if off < 0 else "+")
+        + str(a // 60)
+        + (":" + _pad(a % 60) if a % 60 else "")
+    )
 
 
 class Zoned(object):
@@ -268,20 +298,37 @@ class Zoned(object):
     __repr__ = __str__
 
 
-# Zones: "UTC"/"Z", a fixed offset (+08:00, -0530, +08), or an IANA name. Python 3.8
-# has no zoneinfo, so IANA names render in UTC (with one warning); the browser
-# resolves them properly.
+# Zones: "UTC"/"Z", a fixed offset (+08:00, -0530, +08), or an IANA name. IANA names
+# need zoneinfo (Python 3.9+ or backports.zoneinfo); without it (Python 3.8) they are
+# unresolvable: tz returns None, so the tag renders "" and `default:` applies (one
+# warning per name). Never a guessed zone. The browser resolves them via Intl.
 _FIXED_TZ_RE = re.compile(r"([+-])([0-9]{2})(?::?([0-9]{2}))?")
 _IANA_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*")
 
 
 def _fixed_zone(off):
-    return (off, "UTC" if off == 0 else "UTC" + _offset_text(off, ":"))
+    zone = (off, "UTC" if off == 0 else "UTC" + _offset_text(off, ":"))
+    return lambda secs: zone
+
+
+def _iana_zone(name):
+    if _ZoneInfo is None:
+        return None
+    try:
+        info = _ZoneInfo(name)
+    except Exception:  # ZoneInfoNotFoundError, ValueError, IsADirectoryError, ...
+        return None
+
+    def resolve(secs):
+        dt = datetime.fromtimestamp(secs, info)
+        return (int(dt.utcoffset().total_seconds()) // 60, dt.tzname() or name)
+
+    return resolve
 
 
 @lru_cache(maxsize=256)
 def _zone_for(name):
-    """-> (offset minutes, %Z name), or None for an invalid zone."""
+    """-> resolver (secs -> (offset minutes, %Z name)), or None if unresolvable."""
     if name in ("UTC", "Z"):
         return _fixed_zone(0)
     m = _FIXED_TZ_RE.fullmatch(name)
@@ -291,12 +338,7 @@ def _zone_for(name):
             return None
         return _fixed_zone((-1 if m.group(1) == "-" else 1) * (h * 60 + mi))
     if _IANA_RE.fullmatch(name):
-        _warn_once(
-            ("iana", name),
-            "template: time zone %r needs IANA data (not on Python 3.8); using UTC",
-            name,
-        )
-        return _fixed_zone(0)
+        return _iana_zone(name)
     return None
 
 
@@ -304,12 +346,20 @@ def tz(v, name):
     """The ``tz`` filter: ``v`` pinned to zone ``name`` as a Zoned, or None."""
     zone = _zone_for(name) if isinstance(name, str) else None
     if zone is None:
-        _warn_once(("tz", name), "template: unknown time zone %r", name)
+        if _ZoneInfo is None and isinstance(name, str) and _IANA_RE.fullmatch(name):
+            msg = "template: time zone %r needs zoneinfo (not on Python 3.8); rendering ''"
+        else:
+            msg = "template: unknown time zone %r"
+        _warn_once(("tz", name), msg, name)
         return None
     secs = _to_epoch(v)
     if secs is None:
         return None
-    return Zoned(secs, zone[0], zone[1])
+    try:
+        off, zname = zone(secs)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return Zoned(secs, off, zname)
 
 
 _DIRECTIVES = {
@@ -356,7 +406,8 @@ def strftime(v, fmt=None, utc=False):
         elif isinstance(v, Zoned):
             t = _shifted(secs, v.off, v.name)
         else:
-            t = time.localtime(secs)
+            off = time.localtime(secs).tm_gmtoff // 60
+            t = _shifted(secs, off, _gmt_name(off))
     except (ValueError, OverflowError, OSError):
         return ""
     fmt = _DEFAULT_FORMAT if fmt is None else fmt
@@ -581,7 +632,8 @@ def render_value(tpl, ctx, secrets=None):
         return tpl
     m = SINGLE_TAG_RE.fullmatch(tpl)
     if m:
-        return _eval_tag(m.group(1), ctx, secrets)
+        value = _eval_tag(m.group(1), ctx, secrets)
+        return str(value) if isinstance(value, Zoned) else value
     return render(tpl, ctx, secrets)
 
 

@@ -41,5 +41,8 @@ export function getPath(obj, path) {
   return cur;
 }
 
-export const opts = (card) => (card && card.options) || {};
+// A card without options gets one shared frozen {}, so identity checks on the
+// options object (e.g. the clock view's DOM cache) hold from render to render.
+const NO_OPTIONS = Object.freeze({});
+export const opts = (card) => (card && card.options) || NO_OPTIONS;
 export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
