@@ -1,0 +1,9 @@
+{
+  "id": "photos",
+  "kind": "album",
+  "albums": [
+    "photos"
+  ],
+  "order": "random",
+  "every": "5m"
+}

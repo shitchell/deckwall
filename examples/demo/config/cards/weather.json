@@ -1,0 +1,22 @@
+{
+  "id": "weather",
+  "source": "weather",
+  "view": "template",
+  "title": "Atlanta",
+  "options": {
+    "format": "markdown",
+    "template": "# {{data.temp|round:0}}°F\n\nwind {{data.wind|round:0}} mph"
+  },
+  "chips": [
+    {
+      "corner": "tr",
+      "text": "now"
+    }
+  ],
+  "style": [
+    {
+      "when": "data.temp < 50",
+      "--card-bg": "#1d3a6b"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "joke",
+  "kind": "http",
+  "request": {
+    "url": "https://icanhazdadjoke.com/",
+    "headers": {
+      "Accept": "application/json",
+      "User-Agent": "deckwall demo"
+    }
+  },
+  "every": "30m",
+  "pick": "$.joke"
+}

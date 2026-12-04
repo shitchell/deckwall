@@ -1,0 +1,26 @@
+{
+  "id": "hn",
+  "source": "hn",
+  "view": "template",
+  "title": "Hacker News",
+  "size": "w",
+  "options": {
+    "format": "markdown",
+    "template": "**{{data.title}}**\n\n{{data.score}} points by {{data.by}}, {{data.comments}} comments"
+  },
+  "chips": [
+    {
+      "corner": "tr",
+      "text": "top"
+    }
+  ],
+  "on": [
+    {
+      "gesture": "tap",
+      "when": "card.focused",
+      "do": {
+        "open": "{{data.link}}"
+      }
+    }
+  ]
+}

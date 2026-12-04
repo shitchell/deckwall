@@ -1,0 +1,12 @@
+{
+  "id": "daylight",
+  "vars": {
+    "--bg": "#e9edf3",
+    "--fg": "#1b2230",
+    "--muted": "#5d6678",
+    "--accent": "#1f6fd1",
+    "--card-bg": "#ffffff",
+    "--chip-bg": "rgba(0, 0, 0, 0.08)",
+    "--shadow": "0 1px 6px rgba(0, 0, 0, 0.12)"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "id": "load",
+  "kind": "command",
+  "cmd": "cat /proc/loadavg",
+  "parse": "text",
+  "every": "15s"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "btc",
+  "source": "btc",
+  "view": "bignum",
+  "title": "Bitcoin",
+  "chips": [
+    {
+      "corner": "tr",
+      "text": "spot"
+    }
+  ],
+  "style": [
+    {
+      "when": "source.state == 'error'",
+      "--card-bg": "#4a1d1d"
+    }
+  ]
+}

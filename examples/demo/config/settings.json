@@ -1,0 +1,16 @@
+{
+  "theme": [
+    "midnight",
+    {
+      "when": "time.hour in 7..18",
+      "value": "daylight"
+    }
+  ],
+  "dashboard": [
+    "main",
+    {
+      "when": "time.hour >= 23 || time.hour < 6",
+      "value": "photos"
+    }
+  ]
+}

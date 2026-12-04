@@ -1,0 +1,364 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { installFakeDOM } from './fakedom.mjs';
+import { readFileSync } from 'node:fs';
+import { parseDuration, durationSeconds } from '../../app/ui/js/views/util.js';
+import { sparkPoints, sparkPath } from '../../app/ui/js/views/sparkline.js';
+import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js';
+import { tailLines } from '../../app/ui/js/views/logtail.js';
+import { buildSrcdoc, THEME_VARS, CSP } from '../../app/ui/js/views/html.js';
+import { normalizeItems } from '../../app/ui/js/views/list.js';
+import { columnsFor } from '../../app/ui/js/views/table.js';
+import { entriesOf } from '../../app/ui/js/views/kv.js';
+import { parseBignum } from '../../app/ui/js/views/bignum.js';
+
+const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template'];
+const views = {};
+for (const n of NAMES) views[n] = (await import(`../../app/ui/js/views/${n}.js`)).default;
+
+test('every view module exports {render, update?, destroy?}', () => {
+  for (const n of NAMES) {
+    assert.equal(typeof views[n].render, 'function', n);
+    for (const k of ['update', 'destroy']) if (k in views[n]) assert.equal(typeof views[n][k], 'function', `${n}.${k}`);
+  }
+});
+
+test('durationSeconds matches spec/duration-vectors.json (shared with app/config.py)', () => {
+  const vectors = JSON.parse(readFileSync(new URL('../../spec/duration-vectors.json', import.meta.url), 'utf8'));
+  assert.ok(vectors.length >= 30);
+  for (const v of vectors) {
+    const got = durationSeconds(v.in);
+    if (v.error) assert.equal(got, null, JSON.stringify(v.in));
+    else assert.ok(got !== null && Math.abs(got - v.seconds) < 1e-9, `${JSON.stringify(v.in)} -> ${got}`);
+  }
+});
+
+test('parseDuration returns milliseconds, default on invalid', () => {
+  assert.equal(parseDuration('20s'), 20000);
+  assert.equal(parseDuration('1.2s'), 1200);
+  assert.equal(parseDuration('.5s'), 500);
+  assert.equal(parseDuration('500ms'), 500);
+  assert.equal(parseDuration(20), 20000); // a number is seconds
+  assert.equal(parseDuration('750', 42), 42); // a string needs a unit
+  assert.equal(parseDuration(undefined, 42), 42);
+  assert.equal(parseDuration(-5, 42), 42);
+});
+
+test('sparkPoints: numbers and {t, v}', () => {
+  assert.deepEqual(sparkPoints([1, 2, 3]), [[0, 1], [1, 2], [2, 3]]);
+  assert.deepEqual(sparkPoints([{ t: 10, v: 1 }, { t: 30, v: 5 }]), [[10, 1], [30, 5]]);
+  // no t on some points -> index on x
+  assert.deepEqual(sparkPoints([{ v: 1 }, { t: 3, v: 2 }]), [[0, 1], [1, 2]]);
+  // non-numeric values are dropped
+  assert.deepEqual(sparkPoints([1, 'x', null, '4']), [[0, 1], [3, 4]]);
+  assert.deepEqual(sparkPoints('nope'), []);
+});
+
+test('sparkPath maps into the box (y up)', () => {
+  const r = sparkPath([0, 10, 5], 100, 20, 0);
+  assert.equal(r.d, 'M0,20L50,0L100,10');
+  assert.equal(r.min, 0);
+  assert.equal(r.max, 10);
+  assert.equal(r.last, 5);
+});
+
+test('sparkPath: flat line sits mid-height, single point is a dot, empty is empty', () => {
+  assert.equal(sparkPath([3, 3], 100, 20, 0).d, 'M0,10L100,10');
+  assert.equal(sparkPath([7], 100, 20, 0).d, 'M0,10L100,10');
+  assert.equal(sparkPath([], 100, 20, 0).d, '');
+  assert.equal(sparkPath([1, 2], 100, 20, 2).d, 'M2,18L98,2');
+});
+
+test('Sequencer sequential wraps', () => {
+  const s = new Sequencer(3, 'sequential');
+  assert.deepEqual([s.next(), s.next(), s.next(), s.next()], [0, 1, 2, 0]);
+  assert.equal(s.peek(), 1);
+});
+
+test('Sequencer shuffle visits every item once per cycle', () => {
+  let x = 0.123;
+  const rand = () => ((x = (x * 9301 + 0.49297) % 1), x);
+  const s = new Sequencer(5, 'shuffle', rand);
+  const cycle1 = [0, 1, 2, 3, 4].map(() => s.next());
+  const cycle2 = [0, 1, 2, 3, 4].map(() => s.next());
+  assert.deepEqual([...cycle1].sort(), [0, 1, 2, 3, 4]);
+  assert.deepEqual([...cycle2].sort(), [0, 1, 2, 3, 4]);
+});
+
+test('Sequencer random never repeats the current item', () => {
+  const s = new Sequencer(2, 'random', () => 0);
+  const seen = [s.next(), s.next(), s.next(), s.next()];
+  for (let k = 1; k < seen.length; k++) assert.notEqual(seen[k], seen[k - 1]);
+});
+
+test('Sequencer peek matches next, and resize keeps it in range', () => {
+  for (const order of ['sequential', 'shuffle', 'random']) {
+    const s = new Sequencer(4, order);
+    for (let k = 0; k < 10; k++) {
+      const p = s.peek();
+      assert.equal(s.next(), p, order);
+    }
+    s.resize(2);
+    for (let k = 0; k < 5; k++) assert.ok(s.next() < 2, order);
+  }
+  const one = new Sequencer(1, 'random');
+  assert.deepEqual([one.next(), one.next()], [0, 0]);
+  const none = new Sequencer(0, 'sequential');
+  assert.equal(none.next(), -1);
+});
+
+test('screenUrl appends ?size=screen (or &size=screen)', () => {
+  assert.equal(screenUrl({ url: '/media/a/b.jpg' }), '/media/a/b.jpg?size=screen');
+  assert.equal(screenUrl({ url: '/media/a/b.jpg?v=1' }), '/media/a/b.jpg?v=1&size=screen');
+  assert.equal(screenUrl('/x.png'), '/x.png?size=screen');
+  assert.equal(screenUrl({}), '');
+});
+
+test('tailLines', () => {
+  assert.deepEqual(tailLines('a\nb\nc', 2), ['b', 'c']);
+  assert.deepEqual(tailLines(['a', 'b'], 10), ['a', 'b']);
+  assert.deepEqual(tailLines('a\nb\n', 10), ['a', 'b']);
+  assert.deepEqual(tailLines(null, 10), []);
+  assert.deepEqual(tailLines([1, { x: 1 }], 10), ['1', '{"x":1}']);
+});
+
+test('buildSrcdoc injects theme vars and neutralises </style> breakouts', () => {
+  const doc = buildSrcdoc('<p>hi</p>', { '--bg': '#000', '--fg': 'red</style><script>x()</script>' });
+  assert.ok(doc.includes(':root{--bg:#000;'), doc);
+  assert.ok(doc.includes('<p>hi</p>'));
+  assert.ok(!doc.includes('</style><script>'), doc);
+  assert.ok(THEME_VARS.includes('--card-bg'));
+  assert.equal(buildSrcdoc(null, {}).includes('null'), false);
+});
+
+test('normalizeItems', () => {
+  assert.deepEqual(normalizeItems(['a', 2]), [
+    { text: 'a', sub: '', id: null, done: undefined, url: null },
+    { text: '2', sub: '', id: null, done: undefined, url: null },
+  ]);
+  assert.deepEqual(normalizeItems([{ title: 'T', sub: 's', id: 7, done: true, url: 'u' }]), [
+    { text: 'T', sub: 's', id: 7, done: true, url: 'u' },
+  ]);
+  assert.deepEqual(normalizeItems('nope'), []);
+});
+
+test('columnsFor', () => {
+  assert.deepEqual(columnsFor([{ a: 1, b: 2 }, { c: 3 }], {}), [
+    { key: 'a', label: 'a' },
+    { key: 'b', label: 'b' },
+    { key: 'c', label: 'c' },
+  ]);
+  assert.deepEqual(columnsFor([], { columns: ['x', { key: 'y.z', label: 'Y' }] }), [
+    { key: 'x', label: 'x' },
+    { key: 'y.z', label: 'Y' },
+  ]);
+});
+
+test('entriesOf', () => {
+  assert.deepEqual(entriesOf({ a: 1, b: 'x' }), [['a', '1'], ['b', 'x']]);
+  assert.deepEqual(entriesOf([['k', true], ['n', null]]), [['k', 'true'], ['n', '']]);
+  assert.deepEqual(entriesOf('x'), []);
+});
+
+test('parseBignum', () => {
+  assert.deepEqual(parseBignum(42), { value: '42', label: '', unit: '' });
+  assert.deepEqual(parseBignum({ value: 3.5, label: 'Load', unit: '%' }), { value: '3.5', label: 'Load', unit: '%' });
+  assert.deepEqual(parseBignum(null), { value: '', label: '', unit: '' });
+});
+
+// ------------------------------------------------- rendering (fake DOM)
+
+const card = (view, options = {}) => ({ id: 'c1', view, options });
+
+test('list renders data-item indices, checklist state and text via textContent', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.list.render(el, [{ text: '<b>x</b>', done: true }, { text: 'y', sub: 'sub' }], card('list'), {});
+  const lis = el.querySelectorAll('li');
+  assert.equal(lis.length, 2);
+  assert.deepEqual(lis.map((li) => li.getAttribute('data-item')), ['0', '1']);
+  assert.ok(el.querySelector('ul').classList.contains('checklist'));
+  assert.ok(lis[0].classList.contains('done'));
+  assert.ok(el.innerHTML.includes('&lt;b&gt;x&lt;/b&gt;'));
+  views.list.update(el, ['only'], card('list'), {});
+  assert.equal(el.querySelectorAll('li').length, 1);
+  assert.ok(!el.querySelector('ul').classList.contains('checklist'));
+});
+
+test('table rows carry data-item and dotted column keys', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.table.render(el, [{ a: { b: 1 } }, { a: { b: 2 } }], card('table', { columns: [{ key: 'a.b', label: 'AB' }] }), {});
+  assert.equal(el.querySelector('th').textContent, 'AB');
+  const rows = el.querySelector('tbody').querySelectorAll('tr');
+  assert.deepEqual(rows.map((r) => [r.getAttribute('data-item'), r.textContent]), [['0', '1'], ['1', '2']]);
+});
+
+test('html view uses a sandboxed iframe without allow-same-origin', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.html.render(el, '<b>hi</b>', card('html'), {});
+  const f = el.querySelector('iframe');
+  assert.equal(f.getAttribute('sandbox'), 'allow-scripts');
+  assert.ok(f.srcdoc.includes('<b>hi</b>'));
+});
+
+test('text view: plain and markdown; template view renders options.template', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.text.render(el, '# <x>', card('text'), {});
+  assert.equal(el.textContent, '# <x>');
+  views.text.render(el, '# hi', card('text', { format: 'markdown' }), {});
+  assert.ok(el.innerHTML.includes('<h1>hi</h1>'));
+  views.template.render(el, { n: 3 }, card('template', { template: '{{ data.n }} of {{ card.id }}' }), {});
+  assert.equal(el.textContent, '3 of c1');
+});
+
+// A controllable Image + timers harness for the slideshow.
+function slideshowHarness({ broken = () => false, hang = () => false } = {}) {
+  const doc = installFakeDOM();
+  const timers = new Set();
+  const images = [];
+  const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  globalThis.setTimeout = (fn, ms) => {
+    const t = { fn, ms };
+    timers.add(t);
+    return t;
+  };
+  globalThis.clearTimeout = (t) => timers.delete(t);
+  globalThis.Image = class {
+    constructor() {
+      images.push(this);
+      this.decodes = 0;
+    }
+    set src(v) {
+      this._src = v;
+    }
+    get src() {
+      return this._src;
+    }
+    decode() {
+      this.decodes += 1;
+      if (hang(this._src)) return new Promise(() => {});
+      return broken(this._src) ? Promise.reject(new Error('broken')) : Promise.resolve();
+    }
+  };
+  const flush = () => new Promise((r) => real.setTimeout(r, 0));
+  const fire = async (ms) => {
+    const t = [...timers].find((x) => x.ms === ms);
+    assert.ok(t, `no ${ms}ms timer among ${[...timers].map((x) => x.ms)}`);
+    timers.delete(t);
+    t.fn();
+    await flush();
+  };
+  const restore = () => {
+    Object.assign(globalThis, real);
+    delete globalThis.Image;
+  };
+  return { doc, timers, images, flush, fire, restore };
+}
+
+const shown = (el) => el.querySelectorAll('.slide').find((l) => l.style.opacity === '1')?.style.backgroundImage;
+const items3 = [{ url: '/m/1.jpg' }, { url: '/m/2.jpg' }, { url: '/m/3.jpg' }];
+
+test('slideshow: screen-size URLs, decode before fade, preloaded Image reused, caption', async () => {
+  const H = slideshowHarness();
+  try {
+    const el = H.doc.createElement('div'); // detached on the first advance: still starts
+    views.slideshow.render(el, items3, card('slideshow', { interval: '5s', caption: '{{ item.url }}' }), {});
+    await H.flush();
+    assert.equal(shown(el), 'url("/m/1.jpg?size=screen")');
+    assert.equal(el.querySelector('.caption').textContent, '/m/1.jpg');
+    assert.deepEqual(H.images.map((i) => i.src), ['/m/1.jpg?size=screen', '/m/2.jpg?size=screen']);
+    assert.equal(H.images[0].decodes, 1);
+    assert.deepEqual([...H.timers].map((t) => t.ms), [5000]); // watchdog cleared
+    H.doc.body.appendChild(el);
+    await H.fire(5000);
+    assert.equal(shown(el), 'url("/m/2.jpg?size=screen")');
+    assert.equal(H.images[1].decodes, 1); // the preloaded Image was the one decoded
+    assert.equal(H.images.length, 3); // ...and not re-created; #3 is the new preload
+    views.slideshow.destroy(el);
+    assert.equal(H.timers.size, 0);
+  } finally {
+    H.restore();
+  }
+});
+
+test('slideshow: a root detached from the DOM stops at the next tick', async () => {
+  const H = slideshowHarness();
+  try {
+    const el = H.doc.createElement('div');
+    H.doc.body.appendChild(el);
+    views.slideshow.render(el, items3, card('slideshow', { interval: '5s' }), {});
+    await H.flush();
+    H.doc.body.removeChild(el);
+    await H.fire(5000);
+    assert.equal(shown(el), 'url("/m/1.jpg?size=screen")');
+    assert.equal(H.timers.size, 0);
+  } finally {
+    H.restore();
+  }
+});
+
+test('slideshow: broken photos are skipped; all broken waits an interval, no loop', async () => {
+  const H = slideshowHarness({ broken: (u) => u.includes('/2.jpg') });
+  try {
+    const el = H.doc.createElement('div');
+    H.doc.body.appendChild(el);
+    views.slideshow.render(el, items3, card('slideshow', { interval: '5s' }), {});
+    await H.flush();
+    await H.fire(5000);
+    await H.flush();
+    assert.equal(shown(el), 'url("/m/3.jpg?size=screen")');
+    views.slideshow.destroy(el);
+  } finally {
+    H.restore();
+  }
+  const H2 = slideshowHarness({ broken: () => true });
+  try {
+    const el = H2.doc.createElement('div');
+    views.slideshow.render(el, items3, card('slideshow', { interval: '5s' }), {});
+    for (let k = 0; k < 5; k++) await H2.flush();
+    assert.equal(H2.images.length, 3); // each tried once, then it waits
+    assert.deepEqual([...H2.timers].map((t) => t.ms), [5000]);
+    views.slideshow.destroy(el);
+  } finally {
+    H2.restore();
+  }
+});
+
+test('slideshow: stall watchdog max(interval, 30s) moves past a hung load', async () => {
+  const H = slideshowHarness({ hang: (u) => u.includes('/1.jpg') });
+  try {
+    const el = H.doc.createElement('div');
+    views.slideshow.render(el, items3, card('slideshow', { interval: '5s' }), {});
+    await H.flush();
+    assert.equal(shown(el), undefined);
+    await H.fire(30000);
+    await H.flush();
+    assert.equal(shown(el), 'url("/m/2.jpg?size=screen")');
+    views.slideshow.destroy(el);
+    assert.equal(H.timers.size, 0);
+  } finally {
+    H.restore();
+  }
+});
+
+test('cssUrl escapes quotes, backslashes and CSS newlines', () => {
+  assert.equal(cssUrl('/a"b\\c\nd\re\ff'), 'url("/a\\22 b\\5c c\\a d\\d e\\c f")');
+});
+
+test('html srcdoc starts <head> with the CSP meta', () => {
+  const doc = buildSrcdoc('<p>x</p>', {});
+  assert.ok(doc.startsWith(`<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${CSP}">`), doc);
+  for (const d of ["default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'", 'img-src data: https: http:', 'font-src data:', "connect-src 'none'", "form-action 'none'"]) {
+    assert.ok(CSP.includes(d), d);
+  }
+});
+
+test('sparkPath handles 200k points (no spread stack overflow)', () => {
+  const big = Array.from({ length: 200000 }, (_, i) => i % 7);
+  const r = sparkPath(big, 100, 20, 0);
+  assert.equal(r.min, 0);
+  assert.equal(r.max, 6);
+});

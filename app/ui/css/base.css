@@ -1,0 +1,299 @@
+/* Base styles. Every theme variable has a default here; a theme's `vars` override
+   them on :root, dashboard theme overrides settings theme, card `style` overrides both.
+   Chromium 106: no nesting, no color-mix(), no dvh/svh/lvh. */
+
+:root {
+  --bg: #0f1420;
+  --fg: #e6e9ef;
+  --muted: #8a93a6;
+  --accent: #5aa9ff;
+  --ok: #4cc38a;
+  --warn: #f2b84b;
+  --bad: #ef5b5b;
+  --card-bg: #1a2130;
+  --card-fg: var(--fg);
+  --card-radius: 14px;
+  --card-pad: 14px;
+  --gap: 10px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --title-size: 0.85rem;
+  --chip-size: 0.75rem;
+  --chip-bg: rgba(0, 0, 0, 0.35);
+  --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --transition: 0.3s ease;
+  /* Autoflow (dashboards without a layout for the current orientation). */
+  --auto-cols: 4;
+  --auto-row: 30vh;
+}
+
+@media (orientation: portrait) {
+  :root {
+    --auto-cols: 2;
+    --auto-row: 22vh;
+  }
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ---- grid ---- */
+
+#grid {
+  display: grid;
+  width: 100vw;
+  height: 100vh;
+  padding: var(--gap);
+  gap: var(--gap);
+  overflow: hidden;
+}
+
+#grid.autoflow {
+  grid-template-columns: repeat(var(--auto-cols), minmax(0, 1fr));
+  grid-auto-rows: minmax(var(--auto-row), 1fr);
+  grid-auto-flow: row;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+#grid.autoflow::-webkit-scrollbar {
+  display: none;
+}
+
+#grid-empty {
+  grid-column: 1 / -1;
+  align-self: center;
+  justify-self: center;
+  color: var(--muted);
+}
+
+body.bare #grid {
+  padding: 0;
+  gap: 0;
+}
+
+/* ---- cards ---- */
+
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--card-pad);
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+  color: var(--card-fg);
+  box-shadow: var(--shadow);
+  transition: background var(--transition), color var(--transition);
+}
+
+body.bare .card {
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.card-title {
+  flex: none;
+  margin-bottom: 0.4em;
+  font-size: var(--title-size);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.bare .card-title {
+  display: none;
+}
+
+.card-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.chips {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.chips:empty {
+  display: none;
+}
+
+.chips-tl { top: 6px; left: 6px; }
+.chips-tr { top: 6px; right: 6px; }
+.chips-bl { bottom: 6px; left: 6px; }
+.chips-br { bottom: 6px; right: 6px; }
+
+.chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: var(--chip-size);
+  background: var(--chip-bg);
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+/* ---- focus (zoom by default; settings.focus.mode = fullscreen) ---- */
+
+.card.focused {
+  position: fixed;
+  top: 5vh;
+  left: 5vw;
+  width: 90vw;
+  height: 90vh;
+  z-index: 50;
+}
+
+body[data-focus-mode="fullscreen"] .card.focused {
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+}
+
+/* ---- views (class names emitted by js/views/*.js) ---- */
+
+.view-bignum {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+}
+
+.bn-value {
+  font-size: 3rem;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.bn-unit {
+  margin-left: 0.2em;
+  font-size: 0.45em;
+  color: var(--muted);
+}
+
+.bn-label,
+.sl-value,
+.view-list .sub {
+  color: var(--muted);
+}
+
+.view-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.view-list .item {
+  display: flex;
+  gap: 0.5em;
+  padding: 0.3em 0;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.15);
+}
+
+.view-list .body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.view-list .sub {
+  font-size: 0.85em;
+}
+
+.view-list .done .text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.view-list .empty {
+  color: var(--muted);
+}
+
+.view-table,
+.view-kv {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.view-table th,
+.view-table td,
+.view-kv th,
+.view-kv td {
+  padding: 0.25em 0.4em;
+  text-align: left;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.15);
+}
+
+.view-table th,
+.view-kv .k {
+  color: var(--muted);
+  font-weight: normal;
+}
+
+.view-logtail {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.markdown code,
+.markdown pre {
+  font-family: var(--font-mono);
+}
+
+.markdown a {
+  color: var(--accent);
+}
+
+.view-sparkline {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.view-image,
+.view-html {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.view-slideshow .caption {
+  padding: 0.5em 0.8em;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+  color: #fff;
+}

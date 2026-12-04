@@ -1,0 +1,342 @@
+// Dashboard shell: live connection -> store -> theme + layout + cards; client state reports.
+import * as api from './api.js';
+import { store } from './store.js';
+import { resolve_value } from './rules.js';
+import { computeLayout } from './layout.js';
+import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle } from './card.js';
+
+const TICK_MS = 30000;
+const CONFIG_KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks'];
+// Note: store.set keeps the identity of deep-equal parts (store.reuse), so freshly
+// parsed but unchanged deltas/snapshots don't re-render card bodies or iframes.
+
+const grid = document.getElementById('grid');
+const cardEls = new Map(); // card id -> element currently in the grid
+let rendered = []; // [{id, source, visible}]
+let currentDashboard = null;
+
+// ---------------------------------------------------------------- render loop
+
+let fullDirty = true;
+const dirtySources = new Set();
+let frame = null;
+
+function schedule() {
+  if (frame === null) frame = requestAnimationFrame(flush);
+}
+
+function flush() {
+  frame = null;
+  if (fullDirty) {
+    fullDirty = false;
+    dirtySources.clear();
+    renderAll();
+  } else if (dirtySources.size) {
+    const only = new Set(dirtySources);
+    dirtySources.clear();
+    renderSources(only);
+  }
+}
+
+export function rerender() {
+  fullDirty = true;
+  schedule();
+}
+
+store.subscribe((path) => {
+  const m = /^values\.([^.]+)/.exec(path);
+  if (m) dirtySources.add(m[1]);
+  else fullDirty = true;
+  schedule();
+});
+
+function settings() {
+  return store.get('config.settings') || {};
+}
+
+function effectiveDashboardId(ctx) {
+  return ctx.dashboard.id; // store.context: screen.dashboard, else the settings rule
+}
+
+/** Card-scoped `when` context; the claude card gets its payload as `data`. */
+export function cardContext(id, extra = {}) {
+  const card = store.get(`config.cards.${id}`);
+  if (!card) return store.context(extra);
+  const ctx = store.cardContext(card, extra);
+  if (card.view === 'claude') ctx.data = resolveClaude(card, store.get('screen.claude')).data;
+  return ctx;
+}
+
+export function cardElement(id) {
+  return cardEls.get(id) || null;
+}
+
+function drawCard(el, card) {
+  const ctx = cardContext(card.id);
+  const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
+  try {
+    return renderCard(el, shown, ctx);
+  } catch (e) {
+    console.error(`card ${card.id} failed`, e);
+    resetCard(el, `error: ${e.message}`);
+    return true;
+  }
+}
+
+function applyTheme(dash, ctx) {
+  const id = resolve_value(dash?.theme, ctx, null) ?? resolve_value(settings().theme, ctx, 'midnight');
+  const theme = store.get(`config.themes.${id}`) || {};
+  const vars = {};
+  for (const [k, v] of Object.entries(theme.vars || {})) if (k.startsWith('--')) vars[k] = v;
+  const root = document.documentElement;
+  applyStyle(root, vars, '__dwTheme');
+  root.dataset.theme = id ?? '';
+  const css = document.getElementById('theme-css');
+  const text = typeof theme.css === 'string' ? theme.css : '';
+  if (css.textContent !== text) css.textContent = text;
+}
+
+function placeEl(el, item) {
+  if (item.col === null) {
+    el.style.gridColumn = `span ${item.colspan}`;
+    el.style.gridRow = `span ${item.rowspan}`;
+  } else {
+    el.style.gridColumn = `${item.col + 1} / span ${item.colspan}`;
+    el.style.gridRow = `${item.row + 1} / span ${item.rowspan}`;
+  }
+}
+
+function renderAll() {
+  const ctx = store.context();
+  const cards = store.get('config.cards') || {};
+  const dashId = effectiveDashboardId(ctx);
+  const dash = store.get(`config.dashboards.${dashId}`) || null;
+  const orientation = ctx.orientation;
+  currentDashboard = dashId;
+
+  applyTheme(dash, ctx);
+  document.body.classList.toggle('bare', !!dash?.bare);
+  document.body.dataset.dashboard = dashId ?? '';
+  document.body.dataset.focusMode = settings().focus?.mode || 'zoom';
+
+  const layout = computeLayout(dash, orientation, cards);
+  grid.classList.toggle('autoflow', layout.autoflow);
+  grid.style.gridTemplateColumns = layout.grid ? `repeat(${layout.grid[0]}, minmax(0, 1fr))` : '';
+  grid.style.gridTemplateRows = layout.grid ? `repeat(${layout.grid[1]}, minmax(0, 1fr))` : '';
+
+  const keep = new Set();
+  const next = [];
+  let pos = 0;
+  for (const item of layout.items) {
+    const card = cards[item.id];
+    if (!card) continue;
+    let el = cardEls.get(item.id);
+    if (!el) {
+      el = document.createElement('div');
+      cardEls.set(item.id, el);
+    }
+    keep.add(item.id);
+    placeEl(el, item);
+    // Move only when out of order: moving an iframe reloads it.
+    if (grid.children[pos] !== el) grid.insertBefore(el, grid.children[pos] || null);
+    pos++;
+    next.push({ id: item.id, source: card.source ?? null, visible: drawCard(el, card) });
+  }
+  for (const [id, el] of cardEls) {
+    if (!keep.has(id)) {
+      disposeCard(el);
+      cardEls.delete(id);
+    }
+  }
+  let empty = document.getElementById('grid-empty');
+  if (!next.length) {
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.id = 'grid-empty';
+      grid.append(empty);
+    }
+    empty.textContent = dash ? 'No cards on this dashboard.' : (dashId ? `No dashboard "${dashId}".` : 'Connecting…');
+  } else if (empty) {
+    empty.remove();
+  }
+  setRendered(next);
+}
+
+function renderSources(only) {
+  const cards = store.get('config.cards') || {};
+  let changed = false;
+  const next = rendered.map((r) => {
+    const card = cards[r.id];
+    if (!card || !only.has(card.source)) return r;
+    const visible = drawCard(cardEls.get(r.id), card);
+    if (visible !== r.visible) changed = true;
+    return { ...r, visible };
+  });
+  if (changed) setRendered(next);
+  else rendered = next;
+}
+
+function visibleSources(list) {
+  return [...new Set(list.filter((r) => r.visible && r.source).map((r) => r.source))].sort();
+}
+
+function setRendered(next) {
+  const before = visibleSources(rendered).join('\n');
+  rendered = next;
+  if (visibleSources(next).join('\n') !== before) reportSoon();
+}
+
+// ---------------------------------------------------------------- live updates
+
+function setConfig(cfg) {
+  store.set('config', cfg);
+}
+
+async function refetchConfig() {
+  try {
+    setConfig(await api.getJSON('/api/config'));
+  } catch (e) {
+    console.error('config refetch failed', e);
+  }
+}
+
+function setValue(id, entry) {
+  const { source, ...rest } = entry;
+  store.set(`values.${id}`, rest);
+}
+
+// Delta shapes accepted (the §1.9 table names the events, not their payloads):
+//   value:  {source, value, at, state, error, ms}  or  {source_id: {value, ...}, ...}
+//   screen: the full screen state, or {screen: state}
+//   config: a full store.all(), or {kind, id, op, obj?} (no obj -> refetch /api/config)
+//   nodes:  the GET /api/nodes body
+function onLive(type, data) {
+  if (type === 'snapshot') {
+    if (data.config) setConfig(data.config);
+    if (data.values) store.set('values', data.values);
+    if (data.screen) store.set('screen', data.screen);
+    if (data.nodes) store.set('nodes', data.nodes);
+    reportSoon();
+  } else if (type === 'value') {
+    if (typeof data.source === 'string') setValue(data.source, data);
+    else for (const [id, entry] of Object.entries(data || {})) setValue(id, entry || {});
+  } else if (type === 'screen') {
+    store.set('screen', data.screen ?? data);
+  } else if (type === 'config') {
+    if (data.kind && data.id && CONFIG_KINDS.includes(data.kind)) {
+      const map = { ...(store.get(`config.${data.kind}`) || {}) };
+      if (data.op === 'delete') delete map[data.id];
+      else if (data.obj) map[data.id] = data.obj;
+      else return void refetchConfig();
+      store.set(`config.${data.kind}`, map);
+    } else if (data.settings || data.cards || data.dashboards) {
+      setConfig(data);
+    } else {
+      refetchConfig();
+    }
+  } else if (type === 'nodes') {
+    store.set('nodes', data);
+  }
+}
+
+// ---------------------------------------------------------------- client state
+
+const portrait = matchMedia('(orientation: portrait)');
+
+function readClient() {
+  const prev = store.get('client') || {};
+  return {
+    ...prev,
+    orientation: portrait.matches ? 'portrait' : 'landscape',
+    screen_on: document.visibilityState === 'visible',
+    online: navigator.onLine,
+  };
+}
+
+function updateClient(extra = {}) {
+  const prev = store.get('client') || {};
+  const next = { ...readClient(), ...extra };
+  if (JSON.stringify(prev) !== JSON.stringify(next)) store.set('client', next);
+}
+
+let reportTimer = null;
+function reportSoon() {
+  if (reportTimer === null) reportTimer = setTimeout(report, 250);
+}
+
+async function report() {
+  reportTimer = null;
+  const c = store.get('client') || {};
+  try {
+    await api.send('POST', '/api/client/state', {
+      orientation: c.orientation,
+      screen_on: c.screen_on,
+      battery: c.battery ?? null,
+      charging: c.charging ?? null,
+      online: c.online,
+      dashboard: currentDashboard,
+      visible_cards: visibleSources(rendered),
+    });
+  } catch (e) {
+    console.warn('client/state report failed', e.message);
+  }
+}
+
+function onDeviceChange() {
+  updateClient();
+  reportSoon();
+}
+
+portrait.addEventListener('change', onDeviceChange);
+window.addEventListener('resize', onDeviceChange);
+document.addEventListener('visibilitychange', () => {
+  onDeviceChange();
+  if (document.visibilityState === 'visible') rerender();
+});
+window.addEventListener('online', onDeviceChange);
+window.addEventListener('offline', onDeviceChange);
+
+if (navigator.getBattery) {
+  navigator.getBattery().then((b) => {
+    const read = () => {
+      updateClient({ battery: Math.round(b.level * 100), charging: b.charging });
+      reportSoon();
+    };
+    b.addEventListener('levelchange', read);
+    b.addEventListener('chargingchange', read);
+    read();
+  }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- start
+
+updateClient({ connected: false });
+api.live(onLive, { onStatus: (s) => store.set('client.connected', s === 'open') });
+reportSoon();
+// Time-based rules re-evaluate, and the server hears from us, every 30 s.
+setInterval(() => {
+  rerender();
+  reportSoon();
+}, TICK_MS);
+rerender();
+
+// ---- T15 wiring (gestures, actions, chrome): keep additions below this line ----
+import { bindGestures } from './gestures.js';
+import { createActions } from './actions.js';
+import { createChrome } from './chrome.js';
+
+// Actions and chrome reference each other; the closures resolve at call time.
+let chrome = null;
+const actions = createActions({
+  store,
+  api,
+  chrome: {
+    toast: (t) => chrome.toast(t),
+    openMenu: (kind, ctx) => chrome.openMenu(kind, ctx),
+    closeMenu: () => chrome.closeMenu(),
+  },
+});
+chrome = createChrome({ store, run: actions.run });
+bindGestures({ store, cardContext, run: actions.run, openUrl: actions.open, onCardTap: actions.reportTap });
+// Android Back arrives as popstate (focus pushes a history entry): close a menu, else unfocus.
+window.addEventListener('popstate', () => actions.back());

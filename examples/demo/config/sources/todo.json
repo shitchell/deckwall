@@ -1,0 +1,12 @@
+{
+  "id": "todo",
+  "kind": "file",
+  "path": "todo.md",
+  "format": "md-checklist",
+  "every": "30s",
+  "actions": {
+    "toggle": {
+      "builtin": "checklist.toggle"
+    }
+  }
+}

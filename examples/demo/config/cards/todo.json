@@ -1,0 +1,30 @@
+{
+  "id": "todo",
+  "source": "todo",
+  "view": "list",
+  "title": "Todo",
+  "options": {
+    "checklist": true,
+    "empty": "Nothing to do"
+  },
+  "size": "t",
+  "chips": [
+    {
+      "corner": "tr",
+      "text": "{{data|count}}"
+    }
+  ],
+  "on": [
+    {
+      "gesture": "tap",
+      "when": "card.focused && item",
+      "do": {
+        "action": "toggle",
+        "args": {
+          "id": "{{item.id}}",
+          "text": "{{item.text}}"
+        }
+      }
+    }
+  ]
+}

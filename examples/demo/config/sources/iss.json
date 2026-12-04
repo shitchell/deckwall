@@ -1,0 +1,9 @@
+{
+  "id": "iss",
+  "kind": "http",
+  "request": {
+    "url": "https://api.wheretheiss.at/v1/satellites/25544"
+  },
+  "every": "30s",
+  "pick": "$.{lat: latitude, lon: longitude, alt_km: altitude, kmh: velocity}"
+}

@@ -1,0 +1,292 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createStore } from '../../app/ui/js/store.js';
+import { createActions, uiPath } from '../../app/ui/js/actions.js';
+
+function fakeTimers() {
+  let now = 0;
+  let next = 1;
+  const pending = new Map();
+  return {
+    setTimeout: (fn, ms) => { const id = next++; pending.set(id, { fn, at: now + ms }); return id; },
+    clearTimeout: (id) => { pending.delete(id); },
+    advance(ms) {
+      now += ms;
+      for (const [id, t] of [...pending]) if (t.at <= now) { pending.delete(id); t.fn(); }
+    },
+  };
+}
+
+class ApiError extends Error {
+  constructor(m, status) { super(m); this.status = status; }
+}
+
+function setup({ fail = null } = {}) {
+  const timers = fakeTimers();
+  const store = createStore({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const api = {
+    async send(method, path, body) {
+      calls.push({ method, path, body });
+      if (fail) {
+        await gate;
+        throw new ApiError(fail, 400);
+      }
+      return { ok: true };
+    },
+  };
+  const toasts = [];
+  const menus = [];
+  const menu = { open: false };
+  const opened = [];
+  const hist = [];
+  const win = {
+    open: (u) => opened.push(u),
+    location: { href: 'http://dw.test/', reload() { hist.push('reload'); } },
+    history: {
+      state: null,
+      pushState(s) { this.state = s; hist.push(['push', s]); },
+      replaceState(s) { this.state = s; hist.push(['replace', s]); },
+      back() { this.state = null; hist.push('back'); },
+    },
+  };
+  const actions = createActions({
+    store,
+    api,
+    chrome: {
+      toast: (t) => toasts.push(t),
+      openMenu: (k, ctx) => menus.push([k, ctx]),
+      closeMenu: () => { const was = menu.open; menu.open = false; return was; },
+    },
+    win,
+  });
+  return { store, actions, calls, toasts, menus, menu, opened, hist, win, timers, release };
+}
+
+const TODO = [
+  { id: '0', text: 'milk', done: false, line: 0 },
+  { id: '2', text: 'eggs', done: true, line: 2 },
+];
+
+function withTodo(s) {
+  s.store.set('config', {
+    settings: {},
+    sources: { todo: { id: 'todo', kind: 'file', actions: { toggle: { builtin: 'checklist.toggle' } } } },
+    cards: { todo: { id: 'todo', source: 'todo', view: 'list' } },
+    dashboards: { main: { id: 'main', cards: [] }, photos: { id: 'photos', cards: [] }, work: { id: 'work', cards: [] } },
+  });
+  s.store.set('values', { todo: { value: TODO, state: 'ok' } });
+  s.store.set('screen', { dashboard: 'main' });
+}
+
+test('source action POSTs rendered args and the item; checklist.toggle ticks optimistically', async () => {
+  const s = setup();
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[0] });
+  const p = s.actions.run({ action: 'toggle', args: { id: '{{item.id}}', text: '{{item.text}}' } }, ctx);
+  assert.equal(s.store.get('values.todo.value')[0].done, true, 'optimistic tick');
+  await p;
+  assert.deepEqual(s.calls, [{
+    method: 'POST',
+    path: '/api/sources/todo/actions/toggle',
+    body: { args: { id: '0', text: 'milk' }, item: TODO[0] },
+  }]);
+  assert.equal(s.store.get('values.todo.value')[0].done, true);
+});
+
+test('a failed toggle rolls back and toasts the server error', async () => {
+  const s = setup({ fail: 'checklist changed, refresh' });
+  withTodo(s);
+  const before = structuredClone(s.store.get('values.todo'));
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[1] });
+  const p = s.actions.run({ action: 'toggle', args: { id: '{{item.id}}', text: '{{item.text}}' } }, ctx);
+  assert.equal(s.store.get('values.todo.value')[1].done, false);
+  s.release();
+  await p;
+  assert.deepEqual(s.store.get('values.todo'), before, 'rolled back to the previous entry');
+  assert.deepEqual(s.toasts, ['checklist changed, refresh']);
+});
+
+test('rollback does not clobber a newer server value', async () => {
+  const s = setup({ fail: 'nope' });
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[0] });
+  const p = s.actions.run({ action: 'toggle', args: { id: '0', text: 'milk' } }, ctx);
+  const fresh = { value: [], state: 'ok' };
+  s.store.set('values.todo', fresh);
+  s.release();
+  await p;
+  assert.deepEqual(s.store.get('values.todo'), { value: [], state: 'ok' });
+});
+
+test('focus / unfocus drive ui.focus and history', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  assert.equal(s.store.get('ui.focus'), 'todo');
+  assert.deepEqual(s.win.history.state, { focus: 'todo' });
+  await s.actions.run('unfocus', s.store.context());
+  assert.equal(s.store.get('ui.focus'), null);
+  assert.ok(s.hist.includes('back'));
+  // Back button: popstate already popped the entry, so no second back().
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo' }));
+  s.win.history.state = null;
+  const n = s.hist.length;
+  await s.actions.run('unfocus', s.store.context(), { fromHistory: true });
+  assert.equal(s.store.get('ui.focus'), null);
+  assert.equal(s.hist.length, n);
+});
+
+test('unfocus overrides a server-side focus locally (no API call)', async () => {
+  const s = setup();
+  withTodo(s);
+  s.store.set('screen.focus', 'todo');
+  await s.actions.run('unfocus', s.store.context());
+  assert.equal(s.store.get('ui.focus'), null);
+  assert.deepEqual(s.calls, []);
+});
+
+test('dashboard next / prev / id / auto', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run({ dashboard: 'next' }, s.store.context());
+  assert.deepEqual(s.calls.pop(), { method: 'POST', path: '/api/screen', body: { dashboard: 'photos' } });
+  assert.equal(s.store.get('screen.dashboard'), 'photos', 'optimistic');
+  s.store.set('screen.dashboard', 'main');
+  await s.actions.run({ dashboard: 'prev' }, s.store.context());
+  assert.equal(s.calls.pop().body.dashboard, 'work', 'wraps around');
+  await s.actions.run({ dashboard: 'auto' }, s.store.context());
+  assert.equal(s.calls.pop().body.dashboard, 'auto');
+});
+
+test('set with `for` writes ui state and reverts; toggle flips', async () => {
+  const s = setup();
+  await s.actions.run({ set: { 'ui.menu.revealed': true, mode: 'x' }, for: '5s' }, s.store.context());
+  assert.equal(s.store.get('ui.menu.revealed'), true);
+  assert.equal(s.store.get('ui.mode'), 'x', 'keys are always under ui.');
+  s.timers.advance(5000);
+  assert.equal(s.store.get('ui.menu.revealed'), undefined);
+  await s.actions.run({ toggle: 'ui.night' }, s.store.context());
+  assert.equal(s.store.get('ui.night'), true);
+  await s.actions.run({ toggle: 'night' }, s.store.context());
+  assert.equal(s.store.get('ui.night'), false);
+});
+
+test('js runs only when trusted (settings), with the app helper', async () => {
+  const s = setup();
+  await s.actions.run({ js: 'app.set("ui.hit", ctx.n)' }, { n: 7 });
+  assert.equal(s.store.get('ui.hit'), undefined);
+  assert.equal(s.toasts.length, 1);
+  await s.actions.run({ js: 'app.set("ui.hit", ctx.n)' }, { n: 7 }, { trusted: true });
+  assert.equal(s.store.get('ui.hit'), 7);
+});
+
+test('arrays run in order; toast, menu, open, refresh, dismiss-show', async () => {
+  const s = setup();
+  withTodo(s);
+  s.store.set('screen.show', { id: 's1', view: 'text', data: 'hi' });
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: { url: 'https://x.test/a' } });
+  await s.actions.run([
+    { toast: 'hello {{card.id}}' },
+    { menu: 'card' },
+    { open: '{{item.url}}' },
+    { open: 'javascript:alert(1)' },
+    'refresh',
+    'dismiss-show',
+  ], ctx);
+  assert.deepEqual(s.toasts.slice(0, 1), ['hello todo']);
+  assert.equal(s.menus[0][0], 'card');
+  assert.deepEqual(s.opened, ['https://x.test/a']);
+  assert.ok(s.toasts.some((t) => /not allowed/.test(t)));
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), [
+    'POST /api/sources/todo/refresh',
+    'DELETE /api/show?id=s1',
+  ]);
+  assert.equal(s.store.get('screen.show'), null);
+});
+
+test('reportTap posts a card.tap client event', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.reportTap('todo', TODO[0]);
+  assert.deepEqual(s.calls, [{
+    method: 'POST', path: '/api/client/event',
+    body: { type: 'card.tap', card: 'todo', dashboard: 'main', item: TODO[0] },
+  }]);
+});
+
+test('open: http(s) only; same origin in this window, others in a new one', async () => {
+  const s = setup();
+  for (const u of ['/settings', 'http://dw.test/albums']) await s.actions.run({ open: u }, {});
+  assert.equal(s.win.location.href, 'http://dw.test/albums');
+  await s.actions.run({ open: '//evil.test/x' }, {});
+  await s.actions.run({ open: 'https://x.test/' }, {});
+  assert.deepEqual(s.opened, ['http://evil.test/x', 'https://x.test/']);
+  for (const u of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', ' javascript:x']) {
+    await s.actions.run({ open: u }, {});
+  }
+  assert.equal(s.opened.length, 2);
+  assert.equal(s.toasts.filter((t) => /not allowed/.test(t)).length, 4);
+  assert.equal(s.win.location.href, 'http://dw.test/albums');
+});
+
+test('switching dashboards while focused pops the focus history entry', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  await s.actions.run({ dashboard: 'work' }, s.store.context());
+  assert.equal(s.store.get('ui.focus'), null);
+  assert.equal(s.hist[s.hist.length - 1], 'back');
+  assert.equal(s.win.history.state, null);
+});
+
+test('back(): an open menu closes first and Back stays armed for unfocus', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  s.win.history.state = null; // the popstate already popped the entry
+  s.menu.open = true;
+  s.actions.back();
+  assert.equal(s.menu.open, false);
+  assert.equal(s.store.get('ui.focus'), 'todo', 'still focused');
+  assert.deepEqual(s.win.history.state, { focus: 'todo' }, 'entry pushed again');
+  s.win.history.state = null;
+  s.actions.back();
+  assert.equal(s.store.get('ui.focus'), null);
+});
+
+test('uiPath rejects prototype segments', () => {
+  assert.equal(uiPath('menu.revealed'), 'ui.menu.revealed');
+  assert.equal(uiPath('ui.x'), 'ui.x');
+  for (const k of ['__proto__.polluted', 'ui.__proto__.x', 'a.constructor.prototype', 'prototype', 'a..b', '']) {
+    assert.throws(() => uiPath(k), /bad ui key/, k);
+  }
+});
+
+test('set / toggle / js cannot pollute prototypes or fake trust', async () => {
+  const s = setup();
+  await s.actions.run({ set: { '__proto__.polluted': 1 } }, {});
+  await s.actions.run({ set: JSON.parse('{"__proto__": {"polluted": 1}}') }, {});
+  await s.actions.run({ toggle: 'constructor.prototype.polluted' }, {});
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
+  // Keys inherited through a prototype are not actions.
+  await s.actions.run(Object.create({ menu: 'global' }), {});
+  assert.equal(s.menus.length, 0);
+  // trust must be an own `trusted: true`, not inherited or truthy.
+  await s.actions.run({ js: 'app.set("ui.hit", 1)' }, {}, Object.create({ trusted: true }));
+  await s.actions.run({ js: 'app.set("ui.hit", 1)' }, {}, { trusted: 'yes' });
+  assert.equal(s.store.get('ui.hit'), undefined);
+});
+
+test('store get/set refuse prototype paths', () => {
+  const store = createStore();
+  assert.throws(() => store.set('__proto__.polluted', 1), /forbidden/);
+  assert.throws(() => store.set('ui.constructor.prototype.polluted', 1), /forbidden/);
+  assert.throws(() => store.set('ui.prototype', 1, { for: '1s' }), /forbidden/);
+  assert.equal({}.polluted, undefined);
+  assert.equal(store.get('ui.__proto__'), undefined);
+  assert.equal(store.get('config.constructor'), undefined);
+});

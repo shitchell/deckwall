@@ -1,0 +1,10 @@
+{
+  "id": "iss",
+  "source": "iss",
+  "view": "template",
+  "title": "ISS",
+  "options": {
+    "format": "markdown",
+    "template": "**{{data.lat|round:2}}, {{data.lon|round:2}}**\n\n{{data.alt_km|round:0}} km up, {{data.kmh|round:0}} km/h"
+  }
+}

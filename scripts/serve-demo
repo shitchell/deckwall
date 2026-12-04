@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run the demo: copy examples/demo to a data dir (./data-demo unless
+# DECKWALL_DEMO_DATA is set) when it is absent, generate three small demo photos
+# with ImageMagick when the album is empty, then serve it. Extra arguments go to
+# `deckwall serve` (e.g. --port 8099).
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+data="${DECKWALL_DEMO_DATA:-$root/data-demo}"
+
+if [[ ! -d "$data" ]]; then
+    cp -r "$root/examples/demo" "$data"
+    echo "serve-demo: created $data from examples/demo" >&2
+fi
+mkdir -p "$data/albums/photos" "$data/logs"
+
+im=""
+if command -v magick >/dev/null 2>&1; then
+    im="magick"
+elif command -v convert >/dev/null 2>&1; then
+    im="convert"
+fi
+if [[ -z "$(ls -A "$data/albums/photos")" ]]; then
+    if [[ -n "$im" ]]; then
+        # name, gradient, label
+        # Failures (e.g. no font for -annotate) only warn: retry without the label,
+        # and never abort the demo over a missing photo.
+        for spec in "dusk:#1d2b64-#f8cdda:Dusk" "forest:#134e5e-#71b280:Forest" "sea:#2b5876-#4e4376:Sea"; do
+            IFS=: read -r name grad label <<<"$spec"
+            out="$data/albums/photos/$name.jpg"
+            if "$im" -size 1280x800 "gradient:$grad" -gravity center \
+                -fill white -pointsize 96 -annotate +0+0 "$label" -quality 70 "$out" 2>/dev/null \
+                || "$im" -size 1280x800 "gradient:$grad" -quality 70 "$out"; then
+                echo "serve-demo: generated $name.jpg" >&2
+            else
+                rm -f "$out"
+                echo "serve-demo: warning: could not generate $name.jpg" >&2
+            fi
+        done
+    else
+        echo "serve-demo: ImageMagick not found; the photos album stays empty" >&2
+    fi
+fi
+
+exec "$root/bin/deckwall" serve --data "$data" "$@"

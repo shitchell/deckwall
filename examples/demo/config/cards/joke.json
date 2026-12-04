@@ -1,0 +1,17 @@
+{
+  "id": "joke",
+  "source": "joke",
+  "view": "text",
+  "title": "Dad joke",
+  "on": [
+    {
+      "gesture": "longpress",
+      "do": [
+        "refresh",
+        {
+          "toast": "Fetching another joke"
+        }
+      ]
+    }
+  ]
+}

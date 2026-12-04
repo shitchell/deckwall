@@ -1,0 +1,12 @@
+{
+  "id": "photos",
+  "source": "photos",
+  "view": "slideshow",
+  "title": "Photos",
+  "size": "l",
+  "options": {
+    "interval": "20s",
+    "duration": "1.2s",
+    "fit": "cover"
+  }
+}

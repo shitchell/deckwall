@@ -1,0 +1,9 @@
+{
+  "id": "weather",
+  "kind": "http",
+  "request": {
+    "url": "https://api.open-meteo.com/v1/forecast?latitude=33.749&longitude=-84.388&current=temperature_2m,wind_speed_10m,weather_code&temperature_unit=fahrenheit&wind_speed_unit=mph"
+  },
+  "every": "10m",
+  "pick": "$.current.{temp: temperature_2m, wind: wind_speed_10m, code: weather_code}"
+}

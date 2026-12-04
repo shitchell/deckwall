@@ -1,0 +1,7 @@
+{
+  "id": "hn",
+  "kind": "plugin",
+  "plugin": "hackernews",
+  "options": {},
+  "every": "15m"
+}

@@ -1,0 +1,37 @@
+{
+  "id": "photos",
+  "bare": true,
+  "cards": [
+    "photos"
+  ],
+  "layouts": {
+    "landscape": {
+      "grid": [
+        1,
+        1
+      ],
+      "place": {
+        "photos": [
+          0,
+          0,
+          1,
+          1
+        ]
+      }
+    },
+    "portrait": {
+      "grid": [
+        1,
+        1
+      ],
+      "place": {
+        "photos": [
+          0,
+          0,
+          1,
+          1
+        ]
+      }
+    }
+  }
+}

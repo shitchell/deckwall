@@ -1,0 +1,10 @@
+{
+  "id": "log",
+  "source": "log",
+  "view": "logtail",
+  "title": "Server log",
+  "size": "w",
+  "options": {
+    "maxLines": 40
+  }
+}

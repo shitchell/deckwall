@@ -1,0 +1,164 @@
+/* Chrome: menu icon, menus, show overlay, toasts, disconnected banner (js/chrome.js).
+   Every element carries data-chrome="<name>"; settings.chrome[name] style rules
+   are applied inline on top of these defaults. Chromium 106 safe. */
+
+/* Vertical scrolling stays native; horizontal moves reach the gesture recogniser. */
+#grid {
+  touch-action: pan-y;
+}
+
+/* .card-body is overflow:auto, which re-enables horizontal panning (and so a
+   pointercancel mid-swipe) unless touch-action is set on it too. */
+.card:not(.focused) .card-body {
+  touch-action: pan-y;
+}
+
+.card.focused .card-body {
+  touch-action: auto;
+}
+
+/* An unfocused html card must not swallow taps (or lose pointerups) in its iframe. */
+.card:not(.focused) .view-html {
+  pointer-events: none;
+}
+
+.chrome-menu-icon {
+  position: fixed;
+  z-index: 60;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 22px;
+  line-height: 44px;
+  opacity: 0.15;
+  transition: opacity var(--transition);
+}
+
+.chrome-menu-icon.corner-tl { top: 8px; left: 8px; }
+.chrome-menu-icon.corner-tr { top: 8px; right: 8px; }
+.chrome-menu-icon.corner-bl { bottom: 8px; left: 8px; }
+.chrome-menu-icon.corner-br { bottom: 8px; right: 8px; }
+
+body.bare .chrome-menu-icon {
+  display: none;
+}
+
+.chrome-menu {
+  padding: 0;
+  border: 0;
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+  color: var(--card-fg);
+  box-shadow: var(--shadow);
+  min-width: min(320px, 80vw);
+  max-width: 90vw;
+}
+
+.chrome-menu::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.chrome-menu-box {
+  max-height: 80vh;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.chrome-menu-title {
+  padding: 8px 12px;
+  font-size: var(--title-size);
+  color: var(--muted);
+}
+
+.chrome-menu-items button {
+  display: block;
+  width: 100%;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1.1rem;
+  text-align: left;
+}
+
+.chrome-menu-items button:active {
+  background: rgba(127, 127, 127, 0.2);
+}
+
+.chrome-show {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  padding: 4vh 4vw;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.chrome-show > .card {
+  flex: 1 1 auto;
+  font-size: 1.4rem;
+}
+
+.chrome-countdown {
+  position: absolute;
+  right: calc(4vw + 10px);
+  bottom: calc(4vh + 10px);
+  z-index: 3;
+  font-variant-numeric: tabular-nums;
+}
+
+.chrome-show-close {
+  position: absolute;
+  top: calc(4vh + 6px);
+  right: calc(4vw + 6px);
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  color: var(--fg);
+  font-size: 24px;
+  line-height: 40px;
+}
+
+.chrome-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 6vh;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.chrome-toast {
+  max-width: 80vw;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.92);
+  color: #fff;
+  box-shadow: var(--shadow);
+}
+
+.chrome-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 95;
+  padding: 8px;
+  background: var(--bad);
+  color: #fff;
+  text-align: center;
+}

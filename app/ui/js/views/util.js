@@ -1,0 +1,45 @@
+// Small helpers shared by the view modules (v0 plan §1.10, Task 14).
+import { toStr } from '../template.js';
+
+export { toStr };
+
+// Durations follow v0 plan §1.6 (twin of app/config.py parse_duration; shared
+// vectors in spec/duration-vectors.json): a number is SECONDS; a string must
+// carry a unit: "500ms", "1.2s", ".5s", "10m", "1h".
+const UNITS = { ms: 0.001, s: 1, m: 60, h: 3600 };
+const DURATION_RE = /^(\d+(?:\.\d+)?|\.\d+)(ms|s|m|h)$/;
+
+// -> seconds, or null when invalid.
+export function durationSeconds(v) {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? v : null;
+  if (typeof v !== 'string') return null;
+  const m = DURATION_RE.exec(v.trim());
+  return m ? parseFloat(m[1]) * UNITS[m[2]] : null;
+}
+
+// -> milliseconds (what timers want); invalid -> dflt (also milliseconds).
+export function parseDuration(v, dflt = 0) {
+  const s = durationSeconds(v);
+  return s === null ? dflt : Math.round(s * 1000);
+}
+
+// createElement + optional class + optional text (always via textContent).
+export function h(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = toStr(text);
+  return e;
+}
+
+// Dotted path lookup ("a.b.0.c"); missing -> undefined.
+export function getPath(obj, path) {
+  let cur = obj;
+  for (const seg of String(path).split('.')) {
+    if (cur === null || cur === undefined) return undefined;
+    cur = cur[seg];
+  }
+  return cur;
+}
+
+export const opts = (card) => (card && card.options) || {};
+export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

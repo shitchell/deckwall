@@ -1,0 +1,10 @@
+{
+  "id": "load",
+  "source": "load",
+  "view": "template",
+  "title": "Load average",
+  "options": {
+    "format": "markdown",
+    "template": "**{{data}}**\n\n1, 5 and 15 min, running/total tasks, last pid"
+  }
+}

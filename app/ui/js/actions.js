@@ -1,0 +1,236 @@
+// Actions: what gestures, menus and chrome do (contract: v0 plan §1.10).
+// createActions({store, api, chrome, win}) -> {run(action, ctx, {trusted, fromHistory}), open, back, reportTap}.
+// `run` never throws: failures become toasts. `js` actions run only when `trusted`
+// (the rule came from settings), never from cards or show payloads.
+import { render_obj, render } from './template.js';
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const BAD_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']);
+
+/**
+ * "ui.menu.revealed" and "menu.revealed" both mean store path ui.menu.revealed.
+ * Throws on empty or prototype-polluting segments (__proto__, prototype, constructor).
+ */
+export function uiPath(k) {
+  const p = String(k).startsWith('ui.') ? String(k) : `ui.${k}`;
+  if (p.split('.').some((seg) => seg === '' || BAD_SEGMENTS.has(seg))) throw new Error(`bad ui key: ${k}`);
+  return p;
+}
+
+const enc = encodeURIComponent;
+
+export function createActions({ store, api, chrome, win = globalThis }) {
+  const toast = (t) => chrome.toast(String(t));
+
+  function fail(e, what) {
+    const msg = e && e.message ? e.message : String(e);
+    console.warn(`${what}: ${msg}`);
+    toast(msg);
+  }
+
+  // ---- focus ----
+
+  function focus(ctx) {
+    const id = ctx.card?.id;
+    if (!id) return;
+    const was = store.get('ui.focus');
+    store.set('ui.focus', id);
+    const h = win.history;
+    if (h) {
+      // One history entry per focus session, so Back always means "unfocus".
+      if (was != null && h.state && h.state.focus) h.replaceState({ focus: id }, '');
+      else h.pushState({ focus: id }, '');
+    }
+  }
+
+  // ui.focus = null means "no card focused" and wins over screen.focus (a new
+  // server screen.focus clears the local key again; T13 store contract).
+  function unfocus(opts) {
+    if (store.get('ui.focus') !== null) store.set('ui.focus', null);
+    const h = win.history;
+    if (!opts.fromHistory && h && h.state && h.state.focus) h.back();
+  }
+
+  // ---- dashboards ----
+
+  function dashboardTarget(which) {
+    if (which !== 'next' && which !== 'prev') return which;
+    const ids = Object.keys(store.get('config.dashboards') || {}).filter((id) => id !== 'claude').sort();
+    if (!ids.length) return null;
+    const i = ids.indexOf(store.get('screen.dashboard'));
+    const step = which === 'next' ? 1 : -1;
+    return ids[(i < 0 ? 0 : i + step + ids.length) % ids.length];
+  }
+
+  async function dashboard(which) {
+    const target = dashboardTarget(which);
+    if (!target) return;
+    if (store.get('ui.focus') != null) unfocus({}); // also pops the focus history entry
+    if (target !== 'auto') store.set('screen.dashboard', target); // optimistic; the server confirms
+    try {
+      await api.send('POST', '/api/screen', { dashboard: target });
+    } catch (e) {
+      fail(e, 'dashboard');
+    }
+  }
+
+  // ---- source actions ----
+
+  function optimisticToggle(srcId, args) {
+    const path = `values.${srcId}`;
+    const entry = store.get(path);
+    if (!entry || !Array.isArray(entry.value)) return null;
+    const hasId = args.id != null;
+    const hasText = args.text != null;
+    const i = entry.value.findIndex((it) => isObj(it)
+      && (!hasId || String(it.id) === String(args.id))
+      && (!hasText || String(it.text).trim() === String(args.text).trim()));
+    if (i < 0 || (!hasId && !hasText)) return null;
+    const value = entry.value.slice();
+    value[i] = { ...value[i], done: !value[i].done };
+    store.set(path, { ...entry, value });
+    // store.set writes a structurally-shared copy: remember what is actually stored.
+    return { path, prev: entry, next: store.get(path) };
+  }
+
+  async function sourceAction(a, ctx) {
+    const srcId = ctx.source?.id ?? store.get(`config.cards.${ctx.card?.id}`)?.source;
+    if (!srcId) return toast(`action ${a.action}: card has no source`);
+    const args = isObj(a.args) ? render_obj(a.args, ctx) : {};
+    const spec = store.get(`config.sources.${srcId}.actions.${a.action}`);
+    const undo = isObj(spec) && spec.builtin === 'checklist.toggle' ? optimisticToggle(srcId, args) : null;
+    try {
+      return await api.send('POST', `/api/sources/${enc(srcId)}/actions/${enc(a.action)}`, {
+        args,
+        item: ctx.item ?? null,
+      });
+    } catch (e) {
+      // Roll back unless a newer server value already replaced ours.
+      if (undo && store.get(undo.path) === undo.next) store.set(undo.path, undo.prev);
+      fail(e, `action ${a.action}`);
+    }
+  }
+
+  // ---- misc ----
+
+  /** http(s) only. Same-origin pages (settings, albums) open in this window, others in a new one. */
+  function open(url) {
+    const u = String(url || '');
+    let parsed = null;
+    try {
+      parsed = new URL(u, win.location.href);
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      toast(`open: URL not allowed: ${u.slice(0, 60)}`);
+      return;
+    }
+    if (parsed.origin === new URL(win.location.href).origin) win.location.href = parsed.href;
+    else win.open(parsed.href, '_blank', 'noopener');
+  }
+
+  /**
+   * Android Back (popstate). An open menu closes first; the popped focus entry is
+   * pushed again so the next Back still unfocuses. Otherwise Back unfocuses.
+   */
+  function back() {
+    if (chrome.closeMenu && chrome.closeMenu()) {
+      const f = store.get('ui.focus');
+      if (f != null && win.history) win.history.pushState({ focus: f }, '');
+      return;
+    }
+    unfocus({ fromHistory: true });
+  }
+
+  async function dismissShow() {
+    const id = store.get('screen.show')?.id;
+    store.set('screen.show', null);
+    try {
+      await api.send('DELETE', '/api/show' + (id != null ? `?id=${enc(id)}` : ''));
+    } catch (e) {
+      fail(e, 'dismiss');
+    }
+  }
+
+  async function refresh(ctx) {
+    const src = ctx.source?.id;
+    if (!src) return;
+    try {
+      await api.send('POST', `/api/sources/${enc(src)}/refresh`);
+    } catch (e) {
+      fail(e, 'refresh');
+    }
+  }
+
+  function setUi(map, forSpec) {
+    // store.set parses `for` ("5s", or a number) with views/util.js parseDuration.
+    for (const [k, v] of Object.entries(map)) store.set(uiPath(k), v, forSpec != null ? { for: forSpec } : {});
+  }
+
+  function runJs(code, ctx) {
+    const helper = {
+      get: (p) => store.get(p),
+      set: (p, v, o = {}) => store.set(p, v, o),
+      run: (a, c = ctx) => run(a, c, { trusted: true }),
+      api,
+    };
+    // eslint-disable-next-line no-new-func
+    return new Function('app', 'ctx', String(code))(helper, ctx);
+  }
+
+  async function run(action, ctx = store.context(), opts = {}) {
+    const trusted = isObj(opts) && has(opts, 'trusted') && opts.trusted === true;
+    try {
+      if (Array.isArray(action)) {
+        for (const a of action) await run(a, ctx, opts);
+        return;
+      }
+      if (typeof action === 'string') {
+        switch (action) {
+          case 'focus': return focus(ctx);
+          case 'unfocus': return unfocus(isObj(opts) ? opts : {});
+          case 'refresh': return await refresh(ctx);
+          case 'reload': return win.location.reload();
+          case 'dismiss-show': return await dismissShow();
+          default: return toast(`unknown action: ${action}`);
+        }
+      }
+      if (!isObj(action)) return;
+      if (has(action, 'menu')) return chrome.openMenu(action.menu, ctx);
+      if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
+      if (has(action, 'action')) return await sourceAction(action, ctx);
+      if (has(action, 'open')) return open(render(action.open, ctx));
+      if (has(action, 'set')) return isObj(action.set) && setUi(action.set, action.for);
+      if (has(action, 'toggle')) {
+        const p = uiPath(action.toggle);
+        return store.set(p, !store.get(p));
+      }
+      if (has(action, 'toast')) return toast(render(action.toast, ctx));
+      if (has(action, 'js')) {
+        if (!trusted) return toast('js actions are allowed only in settings');
+        return await runJs(action.js, ctx);
+      }
+      toast(`unknown action: ${JSON.stringify(action).slice(0, 60)}`);
+    } catch (e) {
+      fail(e, 'action');
+    }
+  }
+
+  /** POST /api/client/event {type: "card.tap"}: the server's only view of taps. */
+  async function reportTap(cardId, item) {
+    try {
+      await api.send('POST', '/api/client/event', {
+        type: 'card.tap',
+        card: cardId,
+        dashboard: store.get('screen.dashboard') ?? null,
+        item: item ?? null,
+      });
+    } catch (e) {
+      console.debug('card.tap report failed', e.message);
+    }
+  }
+
+  return { run, open, back, reportTap };
+}

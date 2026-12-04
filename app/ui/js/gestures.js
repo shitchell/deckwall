@@ -1,0 +1,267 @@
+// Gestures: a pure recogniser (tap / longpress / swipe), screen zones, rule
+// matching and dispatch (contract: v0 plan §1.10), plus the DOM binding.
+//
+// Dispatch order: the target card's `on` rules (last match wins), then
+// settings.gestures (last match wins). Only settings rules are `trusted`
+// (allowed to run `js` actions).
+import { matches } from './expr.js';
+
+export const TAP_SLOP_PX = 10;
+export const SWIPE_MAX_MS = 600;
+export const EDGE_PX = 24;
+export const CORNER_PX = 64;
+
+/**
+ * createRecognizer({longPressMs, swipeMinPx, onGesture, setTimeout, clearTimeout})
+ * Feed it down/move/up({id, x, y, t, primary?, target?}) and cancel(p?). It emits
+ * {type: 'tap' | 'longpress' | 'swipe', dir?, x, y, target, duration}, where x/y are
+ * the START point (zones and the target card are judged where the finger landed).
+ * Longpress fires from a timer while the finger is still down.
+ */
+export function createRecognizer({
+  longPressMs = 600,
+  swipeMinPx = 60,
+  onGesture = () => {},
+  setTimeout: setT = (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: clearT = (id) => globalThis.clearTimeout(id),
+} = {}) {
+  let cur = null; // {id, x, y, t, target, moved, fired, timer}
+  let blocked = false; // a second pointer arrived: ignore until all are up
+  const active = new Set(); // ids of pointers that down() accepted and are still down
+
+  function stopTimer() {
+    if (cur && cur.timer != null) {
+      clearT(cur.timer);
+      cur.timer = null;
+    }
+  }
+
+  function reset() {
+    stopTimer();
+    cur = null;
+    blocked = false;
+    active.clear();
+  }
+
+  function emit(type, extra = {}) {
+    onGesture({ type, x: cur.x, y: cur.y, target: cur.target ?? null, ...extra });
+  }
+
+  function down(p) {
+    // A new primary pointer, or a reused id, means earlier ups were lost (released
+    // over an iframe, outside the window...): start clean instead of wedging.
+    if (p.primary === true || active.has(p.id)) reset();
+    active.add(p.id);
+    if (active.size > 1) {
+      // Multi-touch (pinch etc.) is never a gesture of ours.
+      stopTimer();
+      cur = null;
+      blocked = true;
+      return;
+    }
+    cur = { id: p.id, x: p.x, y: p.y, t: p.t, target: p.target, moved: false, fired: false, timer: null };
+    const mine = cur;
+    cur.timer = setT(() => {
+      if (cur !== mine) return;
+      cur.timer = null;
+      if (!cur.moved) {
+        cur.fired = true;
+        emit('longpress', { duration: longPressMs });
+      }
+    }, longPressMs);
+  }
+
+  function move(p) {
+    if (!cur || p.id !== cur.id) return;
+    if (Math.hypot(p.x - cur.x, p.y - cur.y) >= TAP_SLOP_PX) {
+      cur.moved = true;
+      stopTimer();
+    }
+  }
+
+  function up(p) {
+    if (!active.has(p.id)) return; // only pointers down() accepted count
+    active.delete(p.id);
+    if (blocked) {
+      if (active.size === 0) blocked = false;
+      return;
+    }
+    if (!cur || p.id !== cur.id) return;
+    move(p);
+    stopTimer();
+    const g = cur;
+    const dt = p.t - g.t;
+    const dx = p.x - g.x;
+    const dy = p.y - g.y;
+    if (!g.fired) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) >= swipeMinPx && dt < SWIPE_MAX_MS) {
+        const dir = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+        emit('swipe', { dir, dx, dy, duration: dt });
+      } else if (!g.moved) {
+        emit(dt >= longPressMs ? 'longpress' : 'tap', { duration: dt });
+      }
+    }
+    cur = null;
+  }
+
+  /** cancel(p) drops pointer p (pointercancel); cancel() drops everything. */
+  function cancel(p) {
+    if (!p) return reset();
+    if (!active.has(p.id)) return;
+    active.delete(p.id);
+    if (cur && cur.id === p.id) {
+      stopTimer();
+      cur = null;
+    }
+    if (active.size === 0) blocked = false;
+  }
+
+  return { down, move, up, cancel };
+}
+
+/** Screen zones containing (x, y) in a w × h viewport (excluding `card` / `empty`). */
+export function zonesAt(x, y, w, h) {
+  const z = [];
+  if (x < EDGE_PX) z.push('left-edge');
+  if (x >= w - EDGE_PX) z.push('right-edge');
+  if (y < EDGE_PX) z.push('top-edge');
+  if (y >= h - EDGE_PX) z.push('bottom-edge');
+  z.push(x < w / 3 ? 'left-third' : x < (2 * w) / 3 ? 'center-third' : 'right-third');
+  const left = x < CORNER_PX;
+  const right = x >= w - CORNER_PX;
+  const top = y < CORNER_PX;
+  const bottom = y >= h - CORNER_PX;
+  if (top && left) z.push('tl');
+  if (top && right) z.push('tr');
+  if (bottom && left) z.push('bl');
+  if (bottom && right) z.push('br');
+  return z;
+}
+
+/** A rule's `gesture` ("tap" or {type, dir?, zone?}) against a recognised gesture {type, dir, zones}. */
+export function gestureMatches(spec, g) {
+  if (typeof spec === 'string') return spec === g.type;
+  if (!spec || typeof spec !== 'object' || spec.type !== g.type) return false;
+  if (spec.dir != null && spec.dir !== g.dir) return false;
+  if (spec.zone != null && !(g.zones || []).includes(spec.zone)) return false;
+  return true;
+}
+
+function whenOk(when, ctx) {
+  try {
+    return matches(when, ctx);
+  } catch (e) {
+    console.warn(`gesture rule: bad when ${JSON.stringify(when)}: ${e.message}`);
+    return false;
+  }
+}
+
+/** The `do` of the last rule matching gesture `g` in `ctx`, or undefined. */
+export function pickAction(rules, g, ctx) {
+  let out;
+  for (const r of Array.isArray(rules) ? rules : []) {
+    if (r && typeof r === 'object' && gestureMatches(r.gesture, g) && whenOk(r.when, ctx)) out = r.do;
+  }
+  return out;
+}
+
+/** -> {do, trusted} | null. Card `on` rules first, then settings.gestures (trusted). */
+export function dispatch(g, { cardRules, globalRules, ctx }) {
+  const a = pickAction(cardRules, g, ctx);
+  if (a !== undefined) return { do: a, trusted: false };
+  const b = pickAction(globalRules, g, ctx);
+  if (b !== undefined) return { do: b, trusted: true };
+  return null;
+}
+
+/** A list element (`data-item=<index>`) -> the `item` context: the source value's element. */
+export function itemFromElement(el, data) {
+  if (!el) return null;
+  const idx = Number.parseInt(el.getAttribute('data-item'), 10);
+  if (!Number.isInteger(idx) || idx < 0) return null;
+  if (Array.isArray(data) && idx < data.length) {
+    const v = data[idx];
+    return v !== null && typeof v === 'object' ? v : { text: v, index: idx };
+  }
+  const out = { index: idx };
+  const id = el.getAttribute('data-id');
+  const url = el.getAttribute('data-url');
+  if (id !== null) out.id = id;
+  if (url !== null) out.url = url;
+  return out;
+}
+
+// ---------------------------------------------------------------- DOM binding
+
+/**
+ * bindGestures({store, cardContext, run, openUrl, onCardTap}): Pointer Events on `document`.
+ * Ignores pointers that start on chrome (`[data-chrome]`) or inside a <dialog>.
+ * Links inside cards and the show overlay never navigate the kiosk page directly:
+ * in a focused card they go through openUrl (the `open` action's checks), elsewhere
+ * a tap is just a gesture.
+ */
+export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCardTap = () => {} }) {
+  const settings = () => store.get('config.settings') || {};
+  let rec = null;
+  let recKey = '';
+
+  function recognizer() {
+    const s = settings();
+    const key = `${s.longPressMs}|${s.swipeMinPx}`;
+    if (!rec || key !== recKey) {
+      recKey = key;
+      rec = createRecognizer({
+        longPressMs: Number(s.longPressMs) || 600,
+        swipeMinPx: Number(s.swipeMinPx) || 60,
+        onGesture: handle,
+      });
+    }
+    return rec;
+  }
+
+  function handle(g) {
+    const target = g.target;
+    const cardEl = target && target.closest ? target.closest('.card[data-card]') : null;
+    const cardId = cardEl ? cardEl.dataset.card : null;
+    g.zones = [...zonesAt(g.x, g.y, window.innerWidth, window.innerHeight), cardId ? 'card' : 'empty'];
+    let ctx;
+    let cardRules = [];
+    if (cardId) {
+      const base = cardContext(cardId);
+      const item = itemFromElement(target.closest('[data-item]'), base.data);
+      ctx = cardContext(cardId, { item });
+      cardRules = store.get(`config.cards.${cardId}`)?.on || [];
+      if (g.type === 'tap') onCardTap(cardId, item);
+    } else {
+      ctx = store.context({ item: null });
+    }
+    ctx.gesture = { type: g.type, dir: g.dir ?? null, zones: g.zones };
+    const hit = dispatch(g, { cardRules, globalRules: settings().gestures, ctx });
+    if (hit) run(hit.do, ctx, { trusted: hit.trusted });
+  }
+
+  const ignored = (e) => {
+    const t = e.target;
+    return !t || !t.closest || !!t.closest('[data-chrome], dialog');
+  };
+  const pt = (e) => ({
+    id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, primary: e.isPrimary, target: e.target,
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (ignored(e)) return;
+    recognizer().down(pt(e));
+  });
+  document.addEventListener('pointermove', (e) => rec && rec.move(pt(e)));
+  document.addEventListener('pointerup', (e) => rec && rec.up(pt(e)));
+  document.addEventListener('pointercancel', (e) => rec && rec.cancel(pt(e)));
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || !a.closest('#grid, .chrome-show')) return;
+    e.preventDefault();
+    if (a.closest('.card.focused')) openUrl(a.getAttribute('href'));
+  }, true);
+  // A kiosk has no use for the browser's long-press context menu.
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+}

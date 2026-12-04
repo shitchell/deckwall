@@ -1,0 +1,9 @@
+{
+  "id": "btc",
+  "kind": "http",
+  "request": {
+    "url": "https://api.coinbase.com/v2/prices/BTC-USD/spot"
+  },
+  "every": "60s",
+  "pick": "$.data.{value: amount, unit: currency, label: base}"
+}

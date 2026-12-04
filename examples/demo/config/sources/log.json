@@ -1,0 +1,7 @@
+{
+  "id": "log",
+  "kind": "command",
+  "cmd": "tail -n 40 logs/server.log",
+  "parse": "lines",
+  "every": "10s"
+}
