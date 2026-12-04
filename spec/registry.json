@@ -21,7 +21,7 @@
     "--bg-size": {"label": "Background image fit", "group": "Background", "type": "select", "level": "basic", "default": "cover", "options": [{"value": "cover", "label": "Fill the screen (crop)"}, {"value": "contain", "label": "Show the whole image"}, {"value": "auto", "label": "Original size"}], "help": "How the background image is sized"},
     "--bg-repeat": {"label": "Repeat background image", "group": "Background", "type": "select", "level": "advanced", "default": "no-repeat", "options": [{"value": "no-repeat", "label": "No"}, {"value": "repeat", "label": "Tile it"}], "help": "Tile a small image across the screen"},
     "--bg-position": {"label": "Background image position", "group": "Background", "type": "select", "level": "advanced", "default": "center", "options": [{"value": "center", "label": "Centre"}, {"value": "top", "label": "Top"}, {"value": "bottom", "label": "Bottom"}, {"value": "left", "label": "Left"}, {"value": "right", "label": "Right"}], "help": "Which part of the image stays visible when it is cropped"},
-    "--bg-dim": {"label": "Dim background", "group": "Background", "type": "number", "level": "basic", "default": "0", "min": 0, "max": 1, "step": 0.05, "help": "Darken the background image so cards stand out (0 = off, 1 = black)"},
+    "--bg-dim": {"label": "Dim background", "group": "Background", "type": "number", "level": "basic", "default": "0", "min": 0, "max": 1, "step": 0.05, "help": "Darken the background image so cards stand out (0 = off, 1 = black). Also darkens a plain background colour"},
     "--bg-blur": {"label": "Blur background", "group": "Background", "type": "blur", "level": "basic", "default": "0px", "help": "Soften the background image. Heavy blur can be slow on old tablets"},
 
     "--card-style": {"label": "Card style", "group": "Cards", "type": "select", "level": "basic", "default": "solid", "options": [{"value": "solid", "label": "Solid"}, {"value": "tonal", "label": "Tonal"}, {"value": "outlined", "label": "Outlined"}, {"value": "glass", "label": "Glass (see-through)"}], "help": "How cards are drawn. Glass falls back to solid where the browser can't blur"},
@@ -32,6 +32,7 @@
     "--surface-1": {"label": "Panel colour (low)", "group": "Cards", "type": "color", "level": "advanced", "default": "#161c2a", "help": "Fill of the least raised panels, such as the menu drawer"},
     "--surface-2": {"label": "Panel colour (medium)", "group": "Cards", "type": "color", "level": "advanced", "default": "#1e2637", "help": "Fill of sheets and menus"},
     "--surface-3": {"label": "Panel colour (high)", "group": "Cards", "type": "color", "level": "advanced", "default": "#273044", "help": "Fill of the most raised panels, such as dialogs and toasts"},
+    "--outline": {"label": "Outline colour", "group": "Cards", "type": "color", "level": "advanced", "default": "#3a4459", "help": "Edge of outlined cards, and dividers"},
 
     "--fg": {"label": "Text colour", "group": "Text & fonts", "type": "color", "level": "basic", "default": "#e6e9ef", "help": "Main text colour"},
     "--muted": {"label": "Secondary text colour", "group": "Text & fonts", "type": "color", "level": "basic", "default": "#8a93a6", "help": "Card titles, labels and other quieter text"},
@@ -83,6 +84,7 @@
     "show.history": {"label": "Message history length", "group": "Dashboards", "type": "number", "level": "advanced", "default": 20, "min": 0, "max": 200, "step": 1, "help": "How many past shown messages to keep"},
 
     "focus.mode": {"label": "Focused card size", "group": "Cards", "type": "select", "level": "basic", "default": "zoom", "options": [{"value": "zoom", "label": "Zoom (with a margin)"}, {"value": "fullscreen", "label": "Full screen"}], "help": "How big a card gets when you tap it"},
+    "focus.margin": {"label": "Zoomed card margin", "group": "Cards", "type": "number", "level": "advanced", "default": 48, "min": 48, "max": 240, "step": 4, "unit": "px", "help": "Space around a zoomed card, so there is always somewhere to tap to close it"},
 
     "sourceTimeout": {"label": "Data time limit", "group": "Data sources", "type": "duration", "level": "advanced", "default": "20s", "help": "Give up on a data fetch after this long"},
     "sourceEvery": {"label": "Override refresh interval", "group": "Data sources", "type": "rule", "level": "advanced", "default": [], "help": "Rules that, when they give a duration, replace every source's own refresh interval (for example slower while the screen is off)"},

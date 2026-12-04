@@ -148,6 +148,7 @@ export function createStore({
     for (const n of paired) if (n && n.name != null) node[n.name] = { online: !!n.online };
     const focus = focusedId();
     const ctx = {
+      now: d.getTime() / 1000, // epoch seconds (float), as server-side templates get
       orientation: c.orientation ?? 'landscape',
       screen: { ...(state.screen || {}), on: c.screen_on ?? true },
       battery: c.battery ?? null,

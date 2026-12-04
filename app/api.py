@@ -35,7 +35,7 @@ import urllib.parse
 from app import VERSION, expr, registry
 from app.albums import AlbumError, is_photo
 from app.auth import COOKIE
-from app.config import KINDS, ValidationError, validate
+from app.config import KINDS, ReadOnlyError, ValidationError, validate
 from app.httpd import SSE, HTTPError, Response, Router, content_disposition
 from app.sources import SourceError, test_source
 from app.sources.actions import invoke
@@ -496,6 +496,8 @@ def build_router(app):
         data = req.json() if req.body else None
         try:
             result = await run(app.store.put, kind, req.params["id"], data)
+        except ReadOnlyError as e:
+            raise HTTPError(409, str(e))
         except ValidationError as e:
             raise HTTPError(422, "validation failed", e.errors)
         except ValueError as e:
@@ -507,6 +509,8 @@ def build_router(app):
         kind = kind_of(req)
         try:
             await run(app.store.delete, kind, req.params["id"])
+        except ReadOnlyError as e:
+            raise HTTPError(409, str(e))
         except ValueError as e:
             raise HTTPError(400, str(e))
         except KeyError:
@@ -674,13 +678,15 @@ def build_router(app):
             # No obj: the UI refetches /api/config (redacted per caller). Settings
             # also hold the paired nodes, so send a nodes frame too.
             return [("config", eid, data), ("nodes", None, await run(app.nodes.status))]
-        if op == "put":
+        if op == "put" or (op == "delete" and kind == "themes"):
             try:
                 obj = await run(app.store.get, kind, ev.get("config_id"))
             except (ValueError, KeyError):
                 obj = None
             if obj is not None:
-                data["obj"] = obj
+                # Deleting (or undoing) a theme that overlaid a preset brings the
+                # preset back: clients get it as a put, not a removal.
+                data.update(op="put", obj=obj)
         return [("config", eid, data)]
 
     @route("GET", "/api/events")

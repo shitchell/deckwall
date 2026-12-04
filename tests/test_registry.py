@@ -403,5 +403,30 @@ class ApiTest(unittest.TestCase):
         )
 
 
+# Theme vars that no stylesheet reads with var(): the JS file that consumes each one.
+JS_CONSUMED = {"--card-style": os.path.join("app", "ui", "js", "card.js")}
+
+
+class ReverseCompletenessTest(unittest.TestCase):
+    """Every registry theme var must DO something: an entry no CSS reads is a control
+    in the theme editor that changes nothing."""
+
+    def test_every_theme_var_is_consumed(self):
+        used = set()
+        for path in glob.glob(os.path.join(CSS_DIR, "*.css")):
+            used.update(re.findall(r"var\(\s*(--[a-zA-Z][\w-]*)", css_text(path)))
+        unused = []
+        for name in registry.load()["themeVars"]:
+            if name in used:
+                continue
+            js = JS_CONSUMED.get(name)
+            if js:
+                with open(os.path.join(ROOT, js), encoding="utf-8") as f:
+                    if "'%s'" % name in f.read():
+                        continue
+            unused.append(name)
+        self.assertEqual(unused, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 // stacked layers that crossfade via opacity. options:
 //   interval="20s", transition="fade" (the only one in v0), duration="1.2s",
 //   fit="cover"|"contain", order="sequential"|"shuffle"|"random",
-//   caption = a template rendered with {item, data, card}.
+//   caption = a template rendered with {item, data, card, now}.
 // Each image is loaded with new Image() and decoded before the crossfade; the
 // next one is preloaded. Broken photos are skipped, and a watchdog
 // (max(interval, 30s)) unsticks a load that never settles. Each card instance
@@ -171,7 +171,7 @@ function show(st, item, url) {
   front.style.opacity = '0';
   st.front = 1 - st.front;
   if (st.caption) {
-    st.captionEl.textContent = renderTemplate(st.caption, { item, data: st.items, card: st.card });
+    st.captionEl.textContent = renderTemplate(st.caption, { item, data: st.items, card: st.card, now: Date.now() / 1000 });
   }
 }
 

@@ -419,3 +419,17 @@ test('registry.js uses no innerHTML and no Chromium>106 APIs', () => {
   const src = read('../../app/ui/js/registry.js').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(/);
 });
+
+// Theme vars that no stylesheet reads with var(): the JS file that consumes each one.
+const JS_CONSUMED = { '--card-style': '../../app/ui/js/card.js' };
+
+test('every theme var is consumed by var() in the CSS or by its JS consumer', () => {
+  const used = new Set();
+  for (const f of readdirSync(cssDir).filter((f) => f.endsWith('.css'))) {
+    for (const [, name] of css(f).matchAll(/var\(\s*(--[a-zA-Z][\w-]*)/g)) used.add(name);
+  }
+  const unused = Object.keys(reg.themeVars).filter(
+    (name) => !used.has(name) && !(JS_CONSUMED[name] && read(JS_CONSUMED[name]).includes(`'${name}'`)),
+  );
+  assert.deepEqual(unused, []);
+});

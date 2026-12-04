@@ -1,6 +1,6 @@
 // Card frame: title, corner chips, body; rule-driven style and visibility; the view.
 import { resolve_value, resolve_merge, matching } from './rules.js';
-import { render as renderTpl } from './template.js';
+import { render as renderTpl, nowInterval } from './template.js';
 import { truthy } from './expr.js';
 import { views as registry } from './views/index.js';
 
@@ -25,6 +25,31 @@ export function applyStyle(el, style, key = '__dwStyle') {
     else el.style.setProperty(kebab(k), String(v));
   }
   el[key] = next;
+}
+
+const CARD_STYLES = ['solid', 'tonal', 'outlined', 'glass'];
+const themeStyle = { sig: null, value: 'solid' };
+
+/**
+ * The card style (solid | tonal | outlined | glass) for data-card-style: the card's own
+ * `--card-style`, else the theme's. CSS can't select on a variable's value, so the
+ * theme's is read with getComputedStyle once per theme change (id, inline vars or
+ * theme css), not once per render.
+ */
+export function cardStyleOf(style) {
+  let v = style && style['--card-style'];
+  if (v === undefined || v === null || v === false) {
+    const root = document.documentElement;
+    const css = document.getElementById?.('theme-css')?.textContent ?? '';
+    const sig = `${root.dataset.theme ?? ''}|${root.style.cssText ?? ''}|${css}`;
+    if (themeStyle.sig !== sig) {
+      themeStyle.sig = sig;
+      themeStyle.value = getComputedStyle(root).getPropertyValue('--card-style').trim();
+    }
+    v = themeStyle.value;
+  }
+  v = String(v).trim();
+  return CARD_STYLES.includes(v) ? v : 'solid';
 }
 
 /**
@@ -95,6 +120,35 @@ function ensureFrame(el) {
   return el.__dwFrame;
 }
 
+function strings(v, out = []) {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) v.forEach((x) => strings(x, out));
+  else if (v && typeof v === 'object') Object.values(v).forEach((x) => strings(x, out));
+  return out;
+}
+
+/** The view's own re-render interval (e.g. clock, template using now), else 0. */
+function viewTick(card) {
+  const view = viewFor(card.view);
+  return typeof view?.tick === 'function' ? view.tick(card) || 0 : 0;
+}
+
+const tickMemo = new WeakMap();
+/**
+ * How often this card must re-render because it shows the time: its title or chips
+ * render `now`, or its view ticks (clock; template view rendering `now`).
+ * 0 (never), 1000 (a format shows seconds) or 60000 ms; the fastest wins.
+ */
+export function nowTickOf(card) {
+  if (!card || typeof card !== 'object') return 0;
+  if (tickMemo.has(card)) return tickMemo.get(card);
+  const a = nowInterval(card.title, ...strings(card.chips));
+  const b = viewTick(card);
+  const ms = a && b ? Math.min(a, b) : a || b;
+  tickMemo.set(card, ms);
+  return ms;
+}
+
 function renderChips(frame, chips, ctx) {
   for (const box of Object.values(frame.chips)) box.textContent = '';
   for (const chip of matching(chips, ctx)) {
@@ -153,11 +207,18 @@ function renderBody(body, card, data, ctx, key) {
  */
 export function renderCard(el, card, ctx) {
   el.dataset.card = card.id;
+  el.dataset.view = card.view; // CSS: no glass blur behind opaque views
   el.classList.add('card');
-  const visible = card.visible === undefined ? true : truthy(resolve_value(card.visible, ctx, true));
+  // "Hide until tomorrow" (ui.hidden.<id>, set by the card sheet) goes through the same
+  // path as `visible` rules, so a hidden card's view is destroyed and its timers stop.
+  const hiddenByUser = !!ctx.ui?.hidden?.[card.id];
+  const visible = !hiddenByUser
+    && (card.visible === undefined ? true : truthy(resolve_value(card.visible, ctx, true)));
   el.hidden = !visible;
   el.classList.toggle('focused', !!ctx.card?.focused);
-  applyStyle(el, resolve_merge(card.style, ctx));
+  const style = resolve_merge(card.style, ctx);
+  applyStyle(el, style);
+  el.dataset.cardStyle = cardStyleOf(style);
   if (!visible) {
     // Stop hidden views (slideshow timers etc.); they re-render when shown again.
     const body = el.__dwFrame?.body;
@@ -175,7 +236,10 @@ export function renderCard(el, card, ctx) {
   frame.title.hidden = !title;
   renderChips(frame, card.chips, ctx);
   // Body cache key: anything besides card/data that views may read (focus, theme vars).
-  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}`;
+  // A view that ticks (clock, template rendering `now`) re-renders when its slot changes.
+  const tick = viewTick(card);
+  const slot = tick ? Math.floor(((ctx.now ?? Date.now() / 1000) * 1000) / tick) : '';
+  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}`;
   renderBody(frame.body, card, ctx.data ?? null, ctx, key);
   el.__dwBody = frame.body.__dwState;
   return true;

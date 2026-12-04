@@ -73,9 +73,9 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(d["sourceTimeout"], "20s")
         self.assertEqual(d["longPressMs"], 600)
         self.assertEqual(d["swipeMinPx"], 60)
-        self.assertEqual(d["focus"], {"mode": "zoom"})
+        self.assertEqual(d["focus"], {"mode": "zoom", "margin": 48})
         self.assertEqual(d["menuIcon"]["corner"], "tr")
-        self.assertEqual(len(d["gestures"]), 6)
+        self.assertEqual(len(d["gestures"]), 9)
         self.assertEqual(d["albums"]["screenMax"], 1280)
         self.assertEqual(d["auth"], {"sessionDays": 365})
         self.assertEqual(d["node"], {"role": "home", "name": None})
@@ -243,7 +243,8 @@ class TestUndo(TmpStoreCase):
         self.assertEqual(self.store.undo()["id"], "a")
         self.assertEqual(self.store.backups(), [])
         self.assertIsNone(self.store.undo())
-        self.assertEqual(self.store.all()["themes"], {})
+        themes = self.store.all()["themes"]  # only the built-in presets remain
+        self.assertEqual([t for t in themes.values() if not t.get("builtin")], [])
 
     def test_backup_files_and_manifest(self):
         self.store.put("themes", "a", {"vars": {}})
@@ -610,7 +611,8 @@ class TestReviewFixes(TmpStoreCase):
         self.write_raw(os.path.join("cards", "list.json"), "[]")
         with self.assertLogs("app.config", "ERROR"):
             a = self.store.all()
-        self.assertEqual(list(a["themes"]), ["good"])
+        user = [k for k, t in a["themes"].items() if not t.get("builtin")]
+        self.assertEqual(user, ["good"])
         self.assertEqual(a["cards"], {})
         files = sorted(p["file"] for p in self.store.problems())
         self.assertEqual(
@@ -653,6 +655,21 @@ class TestReviewFixes(TmpStoreCase):
         self.assertEqual(calls[-1], ("settings", "settings", "put"))
         self.store.undo()
         self.assertEqual(self.store.raw_settings(), {"theme": "a"})
+
+    def test_patch_never_stores_nulls_inside_a_new_object(self):
+        # A dict patched over a missing key, or over a non-dict, is merged into {}:
+        # its nulls are deletions, so they must not be stored.
+        self.store.put_settings({"chrome": "x"})
+        self.store.patch_settings(
+            {
+                "albums": {"root": None, "screenMax": 900},
+                "chrome": {"a": None, "b": {"c": None, "d": 1}},
+            }
+        )
+        self.assertEqual(
+            self.store.raw_settings(),
+            {"albums": {"screenMax": 900}, "chrome": {"b": {"d": 1}}},
+        )
 
     def test_put_settings_is_full_replace(self):
         self.store.put_settings({"theme": "a", "swipeMinPx": 1})
@@ -781,7 +798,7 @@ class TestReviewFixes(TmpStoreCase):
         self.assertIn("albums", " ".join(out["warnings"]))
         s = self.store.settings()
         self.assertEqual(s["albums"], DEFAULT_SETTINGS["albums"])
-        self.assertEqual(s["focus"], {"mode": "zoom"})
+        self.assertEqual(s["focus"], DEFAULT_SETTINGS["focus"])
         self.assertIsNone(s["theme"])  # scalar default: null replaces
 
     # 13. put returns a copy

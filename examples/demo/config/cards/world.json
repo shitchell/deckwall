@@ -1,0 +1,23 @@
+{
+  "id": "world",
+  "view": "clock",
+  "title": "World clock",
+  "options": {
+    "showLocal": true,
+    "showDate": true,
+    "zones": [
+      {
+        "label": "Atlanta",
+        "tz": "America/New_York"
+      },
+      {
+        "label": "Manila",
+        "tz": "Asia/Manila"
+      },
+      {
+        "label": "Taipei",
+        "tz": "Asia/Taipei"
+      }
+    ]
+  }
+}

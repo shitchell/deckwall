@@ -89,6 +89,12 @@ test('context: time keys from the injected clock', () => {
   assert.equal(sun.time.date, '2026-12-06');
 });
 
+test('context: now is epoch seconds (float) from the injected clock', () => {
+  const ctx = createStore({ now: () => new Date(1700000000500) }).context();
+  assert.equal(ctx.now, 1700000000.5);
+  assert.equal(createStore({ now: () => WED }).cardContext({ id: 'x' }).now, WED.getTime() / 1000);
+});
+
 test('context: device keys from client state, with defaults', () => {
   const s = createStore({ now: () => WED });
   let ctx = s.context();

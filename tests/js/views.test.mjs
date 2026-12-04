@@ -12,7 +12,7 @@ import { columnsFor } from '../../app/ui/js/views/table.js';
 import { entriesOf } from '../../app/ui/js/views/kv.js';
 import { parseBignum } from '../../app/ui/js/views/bignum.js';
 
-const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template'];
+const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock'];
 const views = {};
 for (const n of NAMES) views[n] = (await import(`../../app/ui/js/views/${n}.js`)).default;
 
@@ -212,6 +212,12 @@ test('text view: plain and markdown; template view renders options.template', ()
   assert.ok(el.innerHTML.includes('<h1>hi</h1>'));
   views.template.render(el, { n: 3 }, card('template', { template: '{{ data.n }} of {{ card.id }}' }), {});
   assert.equal(el.textContent, '3 of c1');
+  // now: the card context's, else the current time (epoch seconds)
+  const tpl = { template: "{{ now | strftime_utc:'%Y-%m-%d %H:%M' }}" };
+  views.template.render(el, null, card('template', tpl), { now: 1700000000 });
+  assert.equal(el.textContent, '2023-11-14 22:13');
+  views.template.render(el, null, card('template', { template: '{{ now }}' }), {});
+  assert.ok(Math.abs(Number(el.textContent) - Date.now() / 1000) < 5);
 });
 
 // A controllable Image + timers harness for the slideshow.

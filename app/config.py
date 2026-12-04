@@ -29,6 +29,8 @@ SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin")
 CARD_SIZES = ("s", "w", "t", "l")
 ORIENTATIONS = ("landscape", "portrait")
 MAX_BACKUPS = 100
+# Built-in theme presets: read-only, listed under the user's own themes.
+THEMES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "themes")
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +56,8 @@ DEFAULT_SETTINGS = {
     "sourceTimeout": "20s",
     "longPressMs": 600,
     "swipeMinPx": 60,
-    "focus": {"mode": "zoom"},  # zoom | fullscreen
+    # mode: zoom | fullscreen; margin: px around a zoomed card (>= 48, room to tap out)
+    "focus": {"mode": "zoom", "margin": 48},
     "menuIcon": {
         "corner": "tr",
         "style": [{"opacity": "0.15"}, {"when": "ui.menu-icon.hot", "opacity": "0.9"}],
@@ -71,6 +74,22 @@ DEFAULT_SETTINGS = {
             "gesture": {"type": "swipe", "dir": "right"},
             "when": "!ui.focused && 'left-edge' not in gesture.zones && 'right-edge' not in gesture.zones",
             "do": {"dashboard": "prev"},
+        },
+        # In from the left edge opens the drawer; in from either side edge is Back.
+        {
+            "gesture": {"type": "swipe", "dir": "right", "zone": "left-edge"},
+            "when": "!ui.focused",
+            "do": {"menu": "global"},
+        },
+        {
+            "gesture": {"type": "swipe", "dir": "right", "zone": "left-edge"},
+            "when": "ui.focused",
+            "do": "unfocus",
+        },
+        {
+            "gesture": {"type": "swipe", "dir": "left", "zone": "right-edge"},
+            "when": "ui.focused",
+            "do": "unfocus",
         },
         {"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"},
         {"gesture": "longpress", "when": "card.id", "do": {"menu": "card"}},
@@ -100,6 +119,49 @@ class ValidationError(ValueError):
     def __init__(self, errors):
         super().__init__("; ".join(errors))
         self.errors = list(errors)
+
+
+class ReadOnlyError(Exception):
+    """A write to a built-in (read-only) object, e.g. a theme preset."""
+
+
+def builtin_themes():
+    """``{id: theme}`` for ``app/themes/*.json``, each marked ``"builtin": True``.
+    Read on each call (four small files) so callers get fresh copies."""
+    out = {}
+    names = sorted(os.listdir(THEMES_DIR)) if os.path.isdir(THEMES_DIR) else []
+    for name in names:
+        if not name.endswith(".json") or not _ID_RE.match(name[:-5]):
+            continue
+        try:
+            with open(os.path.join(THEMES_DIR, name), encoding="utf-8") as f:
+                obj = json.load(f)
+        except (OSError, ValueError) as e:
+            log.error("built-in theme %s ignored: %s", name, e)
+            continue
+        if isinstance(obj, dict):
+            obj.update(id=name[:-5], builtin=True)
+            out[name[:-5]] = obj
+    return out
+
+
+def overlay_theme(preset, user):
+    """A user theme file with a preset's id overlays the preset: its ``vars`` win
+    over the preset's, its ``css`` comes after the preset's, and its other keys
+    (label, preview, ...) replace the preset's. Marked ``builtin: false`` and
+    ``base: <preset id>``; v0 files (e.g. daylight.json) so keep the preset's newer
+    variables."""
+    out = dict(preset, **user)
+    out["vars"] = dict(preset.get("vars") or {}, **(user.get("vars") or {}))
+    css = [c for c in (preset.get("css"), user.get("css")) if isinstance(c, str) and c]
+    if css:
+        out["css"] = "\n".join(css)
+    bare = {"label": preset.get("label"), "vars": dict(preset.get("vars") or {})}
+    if isinstance(preset.get("css"), str):
+        bare["css"] = preset["css"]
+    # ``preset``: the bare built-in, so an editor can PUT only the user's changes.
+    out.update(builtin=False, base=preset["id"], preset=bare)
+    return out
 
 
 def parse_duration(x):
@@ -360,13 +422,16 @@ def merge_settings(defaults, raw):
 
 
 def patch_obj(base, partial):
-    """Deep-merge ``partial`` into ``base``; a None value deletes the key."""
+    """Deep-merge ``partial`` into ``base``; a None value deletes the key, at any
+    depth. A dict over a missing key or a non-dict is merged into {}, so its nulls
+    are dropped, never stored."""
     out = copy.deepcopy(base)
     for k, v in partial.items():
         if v is None:
             out.pop(k, None)
-        elif isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = patch_obj(out[k], v)
+        elif isinstance(v, dict):
+            cur = out.get(k)
+            out[k] = patch_obj(cur if isinstance(cur, dict) else {}, v)
         else:
             out[k] = copy.deepcopy(v)
     return out
@@ -495,7 +560,21 @@ class Store:
     def get(self, kind, id):
         _check_kind(kind)
         text = _read_text(self._path(kind, id))
-        return None if text is None else json.loads(text)
+        obj = None if text is None else json.loads(text)
+        if kind == "themes":
+            preset = builtin_themes().get(id)
+            if preset is not None:
+                return preset if obj is None else overlay_theme(preset, obj)
+        return obj
+
+    def _check_writable(self, kind, id):
+        """A built-in theme id is read-only unless a user file overlays it."""
+        if (
+            kind == "themes"
+            and id in builtin_themes()
+            and not os.path.exists(self._path(kind, id))
+        ):
+            raise ReadOnlyError("theme %r is built-in (read-only); save a copy" % id)
 
     def _load(self, path):
         """``(obj, error)`` for a config file; obj is None when absent or bad."""
@@ -544,6 +623,11 @@ class Store:
                     problems.append(self._bad(path, err))
                 elif obj is not None:
                     out[kind][id] = obj
+        user = out["themes"]
+        out["themes"] = builtin_themes()
+        for id, obj in user.items():
+            preset = out["themes"].get(id)
+            out["themes"][id] = obj if preset is None else overlay_theme(preset, obj)
         return out, problems
 
     def raw_settings(self):
@@ -579,8 +663,14 @@ class Store:
         """Validate and write. Returns ``{"obj", "warnings"}``."""
         _check_kind(kind)
         check_id(id)
+        self._check_writable(kind, id)
         if isinstance(obj, dict) and "id" not in obj:
             obj = dict(obj, id=id)
+        if kind == "themes" and isinstance(obj, dict):
+            # server-assigned (see overlay_theme)
+            obj = {
+                k: v for k, v in obj.items() if k not in ("builtin", "base", "preset")
+            }
         errors = validate(kind, obj)
         if isinstance(obj, dict) and obj.get("id") != id:
             errors.append("id %r does not match %r" % (obj.get("id"), id))
@@ -621,6 +711,7 @@ class Store:
     def delete(self, kind, id):
         _check_kind(kind)
         path = self._path(kind, id)
+        self._check_writable(kind, id)
         with self._lock:
             if not os.path.exists(path):
                 raise KeyError("%s/%s not found" % (kind, id))

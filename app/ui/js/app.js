@@ -3,7 +3,8 @@ import * as api from './api.js';
 import { store } from './store.js';
 import { resolve_value } from './rules.js';
 import { computeLayout } from './layout.js';
-import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle } from './card.js';
+import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle, nowTickOf } from './card.js';
+import { createTicker } from './ticker.js';
 
 const TICK_MS = 30000;
 const CONFIG_KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks'];
@@ -71,16 +72,29 @@ export function cardElement(id) {
   return cardEls.get(id) || null;
 }
 
+// Cards whose title/chips/template render `now` re-render on one shared timer
+// (each second if a format shows seconds, else each minute); hidden cards and a
+// hidden page don't tick, and with no such card visible the timer is off.
+const ticker = createTicker({ onTick: redrawCards });
+ticker.setActive(document.visibilityState === 'visible');
+
 function drawCard(el, card) {
   const ctx = cardContext(card.id);
   const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
+  let visible = true;
   try {
-    return renderCard(el, shown, ctx);
+    visible = renderCard(el, shown, ctx);
   } catch (e) {
     console.error(`card ${card.id} failed`, e);
     resetCard(el, `error: ${e.message}`);
-    return true;
   }
+  ticker.set(card.id, visible ? nowTickOf(shown) : 0);
+  return visible;
+}
+
+function redrawCards(ids) {
+  const only = new Set(ids);
+  redraw((r) => only.has(r.id));
 }
 
 function applyTheme(dash, ctx) {
@@ -146,6 +160,7 @@ function renderAll() {
     if (!keep.has(id)) {
       disposeCard(el);
       cardEls.delete(id);
+      ticker.set(id, 0);
     }
   }
   let empty = document.getElementById('grid-empty');
@@ -163,12 +178,18 @@ function renderAll() {
 }
 
 function renderSources(only) {
+  redraw((r, card) => only.has(card.source));
+}
+
+/** Redraw the rendered cards that pick(entry, card) selects. */
+function redraw(pick) {
   const cards = store.get('config.cards') || {};
   let changed = false;
   const next = rendered.map((r) => {
     const card = cards[r.id];
-    if (!card || !only.has(card.source)) return r;
-    const visible = drawCard(cardEls.get(r.id), card);
+    const el = cardEls.get(r.id);
+    if (!card || !el || !pick(r, card)) return r;
+    const visible = drawCard(el, card);
     if (visible !== r.visible) changed = true;
     return { ...r, visible };
   });
@@ -291,6 +312,7 @@ portrait.addEventListener('change', onDeviceChange);
 window.addEventListener('resize', onDeviceChange);
 document.addEventListener('visibilitychange', () => {
   onDeviceChange();
+  ticker.setActive(document.visibilityState === 'visible');
   if (document.visibilityState === 'visible') rerender();
 });
 window.addEventListener('online', onDeviceChange);

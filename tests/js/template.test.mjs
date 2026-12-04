@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { render, render_value, render_obj } from '../../app/ui/js/template.js';
+import { render, render_value, render_obj, nowInterval } from '../../app/ui/js/template.js';
+
+// strftime vectors expect local time = UTC. Imports are hoisted, but template.js
+// touches no Date at load, so this still runs before any Date use.
+process.env.TZ = 'UTC';
 
 const vectors = JSON.parse(
   readFileSync(new URL('../../spec/template-vectors.json', import.meta.url), 'utf8'),
@@ -36,3 +40,26 @@ for (const v of vectors) {
     assert.deepEqual(out, v.result_without_secrets);
   });
 }
+
+test('strftime: local time follows TZ (non-UTC zone)', () => {
+  process.env.TZ = 'Asia/Manila'; // +0800, no DST
+  try {
+    assert.equal(render("{{ t | strftime:'%H:%M %z' }}", { t: 1700000000 }), '06:13 +0800');
+    assert.equal(render("{{ t | strftime_utc:'%H:%M %z' }}", { t: 1700000000 }), '22:13 +0000');
+  } finally {
+    process.env.TZ = 'UTC';
+  }
+});
+
+test('nowInterval: 0 without now, 1000 with %S/%s, else 60000', () => {
+  assert.equal(nowInterval('hello {{ data.x }}'), 0);
+  assert.equal(nowInterval('{{ nowhere }}', null, 3), 0);
+  assert.equal(nowInterval('{{ now }}'), 60000);
+  assert.equal(nowInterval("{{ now | strftime:'%H:%M' }}"), 60000);
+  assert.equal(nowInterval("{{ now | strftime:'%H:%M:%S' }}"), 1000);
+  assert.equal(nowInterval("{{now|strftime:'%s'}}"), 1000);
+  // %S in a tag that is not about now does not tick every second
+  assert.equal(nowInterval("{{ now | strftime:'%H' }} {{ data.t | strftime:'%S' }}"), 60000);
+  // several texts: the fastest wins
+  assert.equal(nowInterval('x', "{{ now | strftime:'%M' }}", "{{ now | strftime:'%S' }}"), 1000);
+});

@@ -161,8 +161,41 @@ is a single tag (`"{{data.items}}"`) keeps its type instead of becoming a string
 | `urlencode` | percent-encode |
 | `join:sep` | join a list (default `", "`) |
 | `base64` | base64 of the UTF-8 text |
+| `strftime:FMT` | format a time in local time (default FMT `%Y-%m-%d %H:%M`) |
+| `strftime_utc:FMT` | the same, in UTC |
+| `tz:ZONE` | pin a time to a zone for `strftime`, e.g. `tz:'Asia/Manila'` (below) |
 
-Arguments may be quoted: `{{x | default:'n/a'}}`.
+Arguments may be quoted: `{{x | default:'n/a'}}`. Quote any argument with spaces:
+`{{ now | strftime:'%a %d %b, %H:%M' }}`.
+
+**Dates and times.** Every template context has **`now`**: the current time as epoch
+seconds (a float). `strftime` takes epoch seconds (a number above 1e11 is read as
+milliseconds), or an ISO 8601 string (`2024-02-29`, `2024-02-29T08:05`,
+`2024-02-29 08:05:09.5Z`, `…+05:30`, `…-0800`; no offset means local time). Anything else
+(null, numeric strings, invalid dates) renders `""`, so `| default:'…'` can follow it.
+Directives, always in English: `%Y` year, `%y` 2-digit year, `%m` month, `%d` day,
+`%e` space-padded day, `%H` 24-hour, `%I` 12-hour, `%M` minute, `%S` second, `%p`
+`AM`/`PM`, `%a`/`%A` weekday, `%b`/`%B` month name, `%j` day of year, `%Z` zone name,
+`%z` `+HHMM`, `%%` a literal `%`. Any other `%x` is output as is. Local time is the
+browser's for cards and the server's for source fields and actions; `%Z` names come from
+the platform, so they can differ between the two (`%z` does not).
+
+**Time zones.** `{{ now | tz:'Asia/Manila' | strftime:'%a %H:%M %Z' }}`. `tz:ZONE` takes
+`UTC`, a fixed offset (`+08:00`, `-0530`, `+08`) or an IANA name (`America/New_York`, DST
+included). It returns the same instant pinned to that zone: `strftime` then formats it
+there, with `%Z` the zone's abbreviation (`EST`, `GMT+8`; `UTC+08:00` for a fixed offset)
+and `%z` its offset; `strftime_utc` still gives UTC. Rendered without `strftime` it is
+ISO 8601 with its offset (`2023-11-15T06:13:20+08:00`). An invalid zone or time renders
+`""` and logs a warning. **IANA names work in the browser only** (cards, chips, toasts):
+the server runs Python 3.8, which has no time-zone database, so server-side templates
+(source fields, actions, webhooks) render IANA names in UTC and log one warning. Use a
+fixed offset there. (Vectors for IANA names are marked `js_only`.)
+
+A card whose title, chips or `template`-view `template` renders `now` (and any `clock`
+card) re-renders by itself: every second when such a tag's format has `%S` (or `%s`), otherwise on each
+minute boundary. One shared timer drives all such cards; it skips hidden cards and stops
+while none is visible or the page is hidden. Example clock card:
+`{"id": "clock", "view": "template", "options": {"template": "{{ now | strftime:'%H:%M' }}"}}`.
 
 - `{{secret:NAME}}` resolves on the server only (source fields, actions, webhooks). In
   the browser (cards, chips, toasts) it always renders `""`. Reserved `_` names never
@@ -173,8 +206,8 @@ Arguments may be quoted: `{{x | default:'n/a'}}`.
 
 Contexts: source fields `{now, source}`; actions `{now, source, args, item}`; webhooks
 `{event}`; card title, chips, `open`/`toast` actions and action `args` get the card
-context ([below](#rules-and-when)); the `template` view gets `{data, card}`; the slideshow
-caption gets `{item, data, card}`.
+context ([below](#rules-and-when), which includes `now`); the `template` view gets
+`{data, card, now}`; the slideshow caption gets `{item, data, card, now}`.
 
 Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 
@@ -207,7 +240,8 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | view | data | options |
 |---|---|---|
 | `text` | a string | `format: "markdown"` |
-| `template` | anything | `template` (rendered with `{data, card}`), `format: "markdown"` |
+| `template` | anything | `template` (rendered with `{data, card, now}`; re-renders by itself when it uses `now`, see [templates](#templates)), `format: "markdown"` |
+| `clock` | none (no `source` needed) | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30`, and `tomorrow` / `yesterday`). Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}` | `checklist` (also on when any item has a boolean `done`), `empty` |
 | `table` | a list of objects | `columns: ["key" | {key, label}]` (dotted keys ok; default: every key seen) |

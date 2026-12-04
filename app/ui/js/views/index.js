@@ -1,5 +1,6 @@
 // View registry: {name: module}. Each module exports render(el, data, card, ctx)
-// and optionally update(el, data, card, ctx). `claude` is not a view: card.js maps
+// and optionally update(el, data, card, ctx) and tick(card) (ms between re-renders
+// for views that show the time: 0, 1000 or 60000; see card.nowTickOf). `claude` is not a view: card.js maps
 // the claude card onto the payload's own view.
 import * as bignum from './bignum.js';
 import * as list from './list.js';
@@ -12,6 +13,7 @@ import * as slideshow from './slideshow.js';
 import * as sparkline from './sparkline.js';
 import * as html from './html.js';
 import * as template from './template.js';
+import * as clock from './clock.js';
 
-export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template };
+export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template, clock };
 export default views;

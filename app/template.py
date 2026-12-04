@@ -16,6 +16,8 @@ import json
 import logging
 import math
 import re
+import time
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from urllib.parse import quote
 
@@ -173,6 +175,204 @@ def _f_fixed(v, arg):
     return out
 
 
+# ----------------------------------------------------------------- strftime
+
+# ISO 8601: date, optional [T ]time with optional seconds/fraction, optional Z/±HH[:]MM.
+# No offset means local time. Anything else (numeric strings too) is invalid.
+_ISO_RE = re.compile(
+    r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
+    r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?)?"
+    r"(Z|[+-][0-9]{2}:?[0-9]{2})?"
+)
+_MS_THRESHOLD = 1e11  # larger numbers are epoch milliseconds
+_MAX_SECS = 253402300799  # 9999-12-31T23:59:59Z
+_MIN_SECS = -62135596800  # 0001-01-01T00:00:00Z
+_DEFAULT_FORMAT = "%Y-%m-%d %H:%M"
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January February March April May June July August September October November"
+    " December"
+).split()
+
+
+def _parse_iso(s):
+    """Epoch seconds from an ISO 8601 string, or None."""
+    m = _ISO_RE.fullmatch(s)
+    if not m:
+        return None
+    y, mo, d, h, mi, sec = (int(x) if x else 0 for x in m.group(1, 2, 3, 4, 5, 6))
+    frac = float("0." + m.group(7)) if m.group(7) else 0.0
+    tz = m.group(8)
+    try:
+        if tz is None:
+            dt = datetime(y, mo, d, h, mi, sec)  # naive: local time
+        else:
+            off = timedelta(0)
+            if tz != "Z":
+                oh, om = int(tz[1:3]), int(tz[-2:])
+                if oh > 23 or om > 59:
+                    return None
+                off = timedelta(hours=oh, minutes=om) * (-1 if tz[0] == "-" else 1)
+            dt = datetime(y, mo, d, h, mi, sec, tzinfo=timezone(off))
+        return dt.timestamp() + frac
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _to_epoch(v):
+    """Whole epoch seconds from a number (ms if > 1e11), ISO string or Zoned, else None."""
+    if isinstance(v, Zoned):
+        return v.secs
+    secs = None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        secs = v / 1000 if v > _MS_THRESHOLD else v
+    elif isinstance(v, str):
+        secs = _parse_iso(v)
+    if secs is None or not math.isfinite(secs) or not _MIN_SECS <= secs <= _MAX_SECS:
+        return None
+    return math.floor(secs)
+
+
+def _pad(n, width=2, fill="0"):
+    return str(n).rjust(width, fill)
+
+
+def _offset_text(off, sep=""):
+    """``off`` minutes east of UTC as +HHMM (or +HH:MM with sep=":")."""
+    sign = "-" if off < 0 else "+"
+    return sign + _pad(abs(off) // 60) + sep + _pad(abs(off) % 60)
+
+
+class Zoned(object):
+    """A time pinned to a zone (what the ``tz`` filter returns).
+
+    ``strftime`` formats it in that zone; rendered as is, it is ISO 8601 with its
+    offset. secs: whole epoch seconds; off: minutes east of UTC; name: %Z's text.
+    """
+
+    __slots__ = ("secs", "off", "name")
+
+    def __init__(self, secs, off, name):
+        self.secs, self.off, self.name = secs, off, name
+
+    def __str__(self):
+        return strftime(self, "%Y-%m-%dT%H:%M:%S") + _offset_text(self.off, ":")
+
+    def __eq__(self, other):
+        return isinstance(other, Zoned) and (self.secs, self.off, self.name) == (
+            other.secs,
+            other.off,
+            other.name,
+        )
+
+    __repr__ = __str__
+
+
+# Zones: "UTC"/"Z", a fixed offset (+08:00, -0530, +08), or an IANA name. Python 3.8
+# has no zoneinfo, so IANA names render in UTC (with one warning); the browser
+# resolves them properly.
+_FIXED_TZ_RE = re.compile(r"([+-])([0-9]{2})(?::?([0-9]{2}))?")
+_IANA_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*")
+
+
+def _fixed_zone(off):
+    return (off, "UTC" if off == 0 else "UTC" + _offset_text(off, ":"))
+
+
+@lru_cache(maxsize=256)
+def _zone_for(name):
+    """-> (offset minutes, %Z name), or None for an invalid zone."""
+    if name in ("UTC", "Z"):
+        return _fixed_zone(0)
+    m = _FIXED_TZ_RE.fullmatch(name)
+    if m:
+        h, mi = int(m.group(2)), int(m.group(3) or 0)
+        if h > 23 or mi > 59:
+            return None
+        return _fixed_zone((-1 if m.group(1) == "-" else 1) * (h * 60 + mi))
+    if _IANA_RE.fullmatch(name):
+        _warn_once(
+            ("iana", name),
+            "template: time zone %r needs IANA data (not on Python 3.8); using UTC",
+            name,
+        )
+        return _fixed_zone(0)
+    return None
+
+
+def tz(v, name):
+    """The ``tz`` filter: ``v`` pinned to zone ``name`` as a Zoned, or None."""
+    zone = _zone_for(name) if isinstance(name, str) else None
+    if zone is None:
+        _warn_once(("tz", name), "template: unknown time zone %r", name)
+        return None
+    secs = _to_epoch(v)
+    if secs is None:
+        return None
+    return Zoned(secs, zone[0], zone[1])
+
+
+_DIRECTIVES = {
+    "Y": lambda t: _pad(t.tm_year, 4),
+    "y": lambda t: _pad(t.tm_year % 100),
+    "m": lambda t: _pad(t.tm_mon),
+    "d": lambda t: _pad(t.tm_mday),
+    "e": lambda t: _pad(t.tm_mday, 2, " "),
+    "H": lambda t: _pad(t.tm_hour),
+    "I": lambda t: _pad(t.tm_hour % 12 or 12),
+    "M": lambda t: _pad(t.tm_min),
+    "S": lambda t: _pad(t.tm_sec),
+    "p": lambda t: "AM" if t.tm_hour < 12 else "PM",
+    "a": lambda t: _DAYS[t.tm_wday][:3],
+    "A": lambda t: _DAYS[t.tm_wday],
+    "b": lambda t: _MONTHS[t.tm_mon - 1][:3],
+    "B": lambda t: _MONTHS[t.tm_mon - 1],
+    "j": lambda t: _pad(t.tm_yday, 3),
+    "Z": lambda t: t.tm_zone,
+    "z": lambda t: _offset_text(t.tm_gmtoff // 60),
+    "%": lambda t: "%",
+}
+
+
+def _shifted(secs, off, name):
+    """struct_time of ``secs`` at ``off`` minutes east of UTC, %Z = ``name``."""
+    t = time.gmtime(secs + off * 60)
+    return time.struct_time(tuple(t)[:9] + (name, off * 60))
+
+
+def strftime(v, fmt=None, utc=False):
+    """strftime with a fixed English directive set; unknown directives stay literal.
+
+    ``v`` is epoch seconds (milliseconds if > 1e11), an ISO 8601 string or a Zoned
+    (from ``tz``); anything else renders as ``""``. Local time, or UTC when ``utc``;
+    a Zoned uses its own zone unless ``utc``.
+    """
+    secs = _to_epoch(v)
+    if secs is None:
+        return ""
+    try:
+        if utc:
+            t = _shifted(secs, 0, "UTC")
+        elif isinstance(v, Zoned):
+            t = _shifted(secs, v.off, v.name)
+        else:
+            t = time.localtime(secs)
+    except (ValueError, OverflowError, OSError):
+        return ""
+    fmt = _DEFAULT_FORMAT if fmt is None else fmt
+    out, i = [], 0
+    while i < len(fmt):
+        c = fmt[i]
+        fn = _DIRECTIVES.get(fmt[i + 1]) if c == "%" and i + 1 < len(fmt) else None
+        if fn:
+            out.append(fn(t))
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
 # ------------------------------------------------------------------ filters
 
 
@@ -213,6 +413,9 @@ FILTERS = {
     "urlencode": lambda v, arg: quote(_well_formed(to_str(v)), safe="!*'()"),
     "join": _f_join,
     "base64": _f_b64,
+    "strftime": lambda v, arg: strftime(v, arg),
+    "strftime_utc": lambda v, arg: strftime(v, arg, utc=True),
+    "tz": tz,
 }
 
 
