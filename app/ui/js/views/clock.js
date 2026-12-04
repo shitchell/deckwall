@@ -6,11 +6,15 @@
 //   A zone may add `extra`: a template rendered with {data, zone, card, now} and shown
 //   between the label and the time, e.g. a temperature from the card's source:
 //   {"label": "Manila", "tz": "Asia/Manila", "extra": "{{data[1].current.temperature_2m|round:0}}°"}.
-//   Without data (no source, or not loaded yet) it shows nothing.
+//   Without data (no source, or not loaded yet) it shows nothing. `extra` may also be a
+//   value rule spec over the card context (last match wins), e.g. a °C/°F switch:
+//   ["{{data[0].current.temperature_2m|round:0}}°F",
+//    {"when": "ui.celsius", "value": "{{data[0].current.temperature_2m|celsius|round:0}}°C"}].
 // The DOM is built once per options object; ticks only rewrite textContent. Ticks come
 // from the shared timer in app.js (card.nowTickOf reads this module's tick()).
 import { tz, strftime, Zoned, render as renderTemplate } from '../template.js';
 import { h, opts } from './util.js';
+import { resolve_value } from '../rules.js';
 
 const DEFAULT_FORMAT = '%H:%M';
 const DATE_FORMAT = '%a %d %b';
@@ -56,7 +60,7 @@ function build(el, o) {
     const row = h('div', 'clock-row');
     const r = { zone, time: h('span', 'clock-time'), hint: h('span', 'clock-hint'), extra: null };
     row.append(h('span', 'clock-label', labelOf(zone)));
-    if (typeof zone.extra === 'string' && zone.extra) {
+    if ((typeof zone.extra === 'string' && zone.extra) || Array.isArray(zone.extra)) {
       r.extra = h('span', 'clock-extra');
       row.append(r.extra);
     } else {
@@ -94,7 +98,11 @@ function render(el, data, card, ctx) {
     }
     r.hint.textContent = parts.join(' · ');
     if (r.extra) {
-      r.extra.textContent = data === null || data === undefined ? '' : renderTemplate(r.zone.extra, { data, zone: r.zone, card, now });
+      const tpl = resolve_value(r.zone.extra, { ui: {}, ...ctx, data, card }, '');
+      r.extra.textContent =
+        data === null || data === undefined || typeof tpl !== 'string'
+          ? ''
+          : renderTemplate(tpl, { data, zone: r.zone, card, now, ui: ctx?.ui ?? {} });
     }
   }
 }

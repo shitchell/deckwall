@@ -115,3 +115,15 @@ test('render: a zone extra template shows data per row (e.g. temperature), updat
   assert.deepEqual(texts(el, '.clock-extra'), ['', '']);
   assert.deepEqual(texts(el, '.clock-time'), ['17:13', '06:13', '06:13']);
 });
+
+test('render: extra may be a value rule spec over ui (e.g. a °C/°F toggle)', () => {
+  const el = doc.createElement('div');
+  const extra = ['{{data[0].t|round}}°F', { when: 'ui.celsius', value: '{{data[0].t|celsius|round}}°C' }];
+  const c = card({ zones: [{ label: 'Atlanta', tz: 'America/New_York', extra }] });
+  clock.render(el, [{ t: 61.4 }], c, { now: NOW, ui: {} });
+  assert.deepEqual(texts(el, '.clock-extra'), ['61°F']);
+  clock.update(el, [{ t: 61.4 }], c, { now: NOW, ui: { celsius: true } });
+  assert.deepEqual(texts(el, '.clock-extra'), ['16°C']);
+  clock.update(el, [{ t: 61.4 }], c, { now: NOW });
+  assert.deepEqual(texts(el, '.clock-extra'), ['61°F'], 'no ui in ctx: the plain element');
+});

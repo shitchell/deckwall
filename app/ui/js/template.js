@@ -71,6 +71,14 @@ function fRound(v, arg) {
   return roundHalf(x, places(arg)) || 0;
 }
 
+// Temperature units: a number in, a number out; anything else passes through.
+const unit = (f) => (v) => {
+  const x = toNumber(v);
+  return x === null || !Number.isFinite(x) ? v : f(x);
+};
+const fCelsius = unit((f) => ((f - 32) * 5) / 9);
+const fFahrenheit = unit((c) => (c * 9) / 5 + 32);
+
 function fFixed(v, arg) {
   const x = toNumber(v);
   if (x === null || !Number.isFinite(x)) return v;
@@ -324,6 +332,8 @@ export const FILTERS = {
   lower: (v) => toStr(v).toLowerCase(),
   round: fRound,
   fixed: fFixed,
+  celsius: fCelsius,
+  fahrenheit: fFahrenheit,
   count: (v) => {
     if (Array.isArray(v)) return v.length;
     if (typeof v === 'string') return [...v].length;

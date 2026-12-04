@@ -1,6 +1,10 @@
 // list view: strings or {text|title, sub, id, done, url}. A checklist when
 // options.checklist is set or any item has a boolean `done`.
+//   options.lead: a template rendered per item with {item, data, card} and shown bold
+//   before the text, e.g. "{{item.key}}" for Jira. Plain text (no markdown); an empty
+//   result is left out.
 import { h, toStr, opts, isObj } from './util.js';
+import { render as renderTemplate } from '../template.js';
 
 export function normalizeItems(data) {
   if (!Array.isArray(data)) return [];
@@ -23,7 +27,14 @@ function render(el, data, card) {
     if (it.url) li.setAttribute('data-url', toStr(it.url));
     if (checklist) li.appendChild(h('span', 'check', it.done ? '☑' : '☐'));
     const body = h('span', 'body');
-    body.appendChild(h('span', 'text', it.text));
+    const lead = typeof o.lead === 'string' && o.lead ? renderTemplate(o.lead, { item: data[i], data, card }).trim() : '';
+    const line = h('span', 'text');
+    if (lead) {
+      line.appendChild(h('b', 'lead', lead));
+      line.appendChild(document.createTextNode(' '));
+    }
+    line.appendChild(document.createTextNode(it.text));
+    body.appendChild(line);
     if (it.sub) body.appendChild(h('span', 'sub', it.sub));
     li.appendChild(body);
     ul.appendChild(li);

@@ -11,6 +11,13 @@ test('headings and paragraphs', () => {
   assert.equal(md('####### seven'), '<p>####### seven</p>');
 });
 
+test('hard line breaks: two trailing spaces or a backslash end a line inside a paragraph', () => {
+  assert.equal(md('Teams **4**  \nOutlook **9**'), '<p>Teams <strong>4</strong><br>Outlook <strong>9</strong></p>');
+  assert.equal(md('a\\\nb'), '<p>a<br>b</p>');
+  assert.equal(md('a \nb'), '<p>a b</p>', 'one space is a soft break');
+  assert.equal(md('last line  '), '<p>last line</p>', 'not at the end of the paragraph');
+});
+
 test('inline emphasis and code', () => {
   assert.equal(md('**b** and *i* and _i2_ and __b2__'), '<p><strong>b</strong> and <em>i</em> and <em>i2</em> and <strong>b2</strong></p>');
   assert.equal(md('`a *not em* <b>`'), '<p><code>a *not em* &lt;b&gt;</code></p>');

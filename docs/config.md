@@ -156,6 +156,7 @@ is a single tag (`"{{data.items}}"`) keeps its type instead of becoming a string
 | `default:x` | `x` when the value is null or `""` |
 | `upper`, `lower` | case |
 | `round:N` | round to N places (default 0), half up |
+| `celsius` / `fahrenheit` | convert a temperature from °F / from °C (numbers only; chain `round` after) |
 | `fixed:N` | a string with exactly N decimals |
 | `count` | length of a list, object or string; else 0 |
 | `json` | compact JSON |
@@ -245,9 +246,9 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 |---|---|---|
 | `text` | a string | `format: "markdown"` |
 | `template` | anything | `template` (rendered with `{data, card, now}`; re-renders by itself when it uses `now`, see [templates](#templates)), `format: "markdown"` |
-| `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). Ticks each minute, or each second when `format` has `%S` |
+| `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). `extra` may also be a value rule spec over the card context, e.g. a °C/°F switch: `["…|round:0}}°F", {"when": "ui.celsius", "value": "…|celsius|round:0}}°C"}]`; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
-| `list` | strings, or `{text|title, sub, id, done, url}` | `checklist` (also on when any item has a boolean `done`), `empty` |
+| `list` | strings, or `{text|title, sub, id, done, url}` | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text) |
 | `table` | a list of objects | `columns: ["key" | {key, label, type}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials). Typed columns shrink to their content; `label: ""` gives a nameless header |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
@@ -437,7 +438,7 @@ A gesture rule: `{"gesture": G, "when": EXPR, "do": ACTION}`. `G` is `"tap"`,
 The card's `on` rules are tried first (last match wins), then `settings.gestures`.
 
 `gesture.zones` (also matched by `zone`): `left-edge`, `right-edge`, `top-edge`,
-`bottom-edge` (24 px), `left-third`, `center-third`, `right-third`, corners `tl`, `tr`,
+`bottom-edge` (24 px), `left-third`, `center-third`, `right-third`, the corners of the card under the finger `card-tl`, `card-tr`, `card-bl`, `card-br` (64 px; e.g. make a corner chip tappable), screen corners `tl`, `tr`,
 `bl`, `br` (64 px), and `card` or `empty`. Zones are judged where the finger landed.
 Thresholds: `settings.longPressMs`, `settings.swipeMinPx`; a swipe must finish in 600 ms.
 

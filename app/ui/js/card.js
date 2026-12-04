@@ -199,6 +199,14 @@ function renderBody(body, card, data, ctx, key) {
   }
 }
 
+// Whether a card's view options read `ui.*` (e.g. a °C/°F toggle in a rule spec): only
+// those re-render on ui changes, so focusing a card doesn't restart every slideshow.
+const uiMemo = new WeakMap();
+function readsUi(card) {
+  if (!uiMemo.has(card)) uiMemo.set(card, /\bui\./.test(JSON.stringify(card.options ?? null)));
+  return uiMemo.get(card);
+}
+
 /**
  * renderCard(el, card, ctx): frame + style + visibility + body.
  * The body is re-rendered only when the card object, view or data (ctx.data) changed,
@@ -241,7 +249,8 @@ export function renderCard(el, card, ctx) {
   const tick = viewTick(card);
   const slot = tick ? Math.floor(((ctx.now ?? Date.now() / 1000) * 1000) / tick) : '';
   const photos = ctx.photos ? `${ctx.photos.fit}/${ctx.photos.letterbox}` : '';
-  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}`;
+  const ui = readsUi(card) ? JSON.stringify(ctx.ui ?? null) : '';
+  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}`;
   renderBody(frame.body, card, ctx.data ?? null, ctx, key);
   el.__dwBody = frame.body.__dwState;
   return true;

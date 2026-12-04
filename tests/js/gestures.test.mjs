@@ -5,6 +5,7 @@ import os from 'node:os';
 import {
   createRecognizer,
   zonesAt,
+  cardZonesAt,
   gestureMatches,
   pickAction,
   dispatch,
@@ -339,4 +340,16 @@ test('dispatch: a gesture starting in an edge zone tries the global edge rules b
   // Not in an edge zone: card rules first, as before.
   const mid = { type: 'swipe', dir: 'right', zones: ['card', 'center-third'] };
   assert.deepEqual(dispatch(mid, { cardRules, globalRules, ctx }), { do: 'card-swipe', trusted: false });
+});
+
+test('cardZonesAt: 64 px corners of the card the finger landed on', () => {
+  const r = { left: 400, top: 900, width: 380, height: 300 };
+  assert.deepEqual(cardZonesAt(770, 910, r), ['card-tr']);
+  assert.deepEqual(cardZonesAt(405, 905, r), ['card-tl']);
+  assert.deepEqual(cardZonesAt(405, 1190, r), ['card-bl']);
+  assert.deepEqual(cardZonesAt(775, 1195, r), ['card-br']);
+  assert.deepEqual(cardZonesAt(590, 1050, r), []);
+  // a card smaller than two corners: the nearer corner only
+  assert.deepEqual(cardZonesAt(10, 10, { left: 0, top: 0, width: 100, height: 100 }), ['card-tl']);
+  assert.deepEqual(cardZonesAt(1, 1, null), []);
 });

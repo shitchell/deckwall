@@ -138,6 +138,22 @@ export function zonesAt(x, y, w, h) {
   return z;
 }
 
+/**
+ * Corners of the card under the finger: `card-tl`, `card-tr`, `card-bl`, `card-br`
+ * (CORNER_PX, or half the card when it is smaller). `rect` is the card's
+ * getBoundingClientRect(); lets a card make a corner chip tappable.
+ */
+export function cardZonesAt(x, y, rect) {
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return [];
+  const cx = Math.min(CORNER_PX, rect.width / 2);
+  const cy = Math.min(CORNER_PX, rect.height / 2);
+  const dx = x - rect.left;
+  const dy = y - rect.top;
+  const v = dy < cy ? 't' : dy >= rect.height - cy ? 'b' : '';
+  const h = dx < cx ? 'l' : dx >= rect.width - cx ? 'r' : '';
+  return v && h ? [`card-${v}${h}`] : [];
+}
+
 /** A rule's `gesture` ("tap" or {type, dir?, zone?}) against a recognised gesture {type, dir, zones}. */
 export function gestureMatches(spec, g) {
   if (typeof spec === 'string') return spec === g.type;
@@ -239,6 +255,7 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     const cardEl = target && target.closest ? target.closest('.card[data-card]') : null;
     const cardId = cardEl ? cardEl.dataset.card : null;
     g.zones = [...zonesAt(g.x, g.y, window.innerWidth, window.innerHeight), cardId ? 'card' : 'empty'];
+    if (cardEl) g.zones.push(...cardZonesAt(g.x, g.y, cardEl.getBoundingClientRect()));
     let ctx;
     let cardRules = [];
     if (cardId) {

@@ -65,3 +65,23 @@ test('renderCard passes a changed global photos setting to the body (key changes
   renderCard(el, card, { now: 3, data: 'x', photos: { fit: 'contain', letterbox: 'black' } });
   assert.notEqual(body(), first); // new key: the view is asked to update
 });
+
+test('renderCard re-renders a body whose options read ui when ui changes; others keep theirs', () => {
+  const el = doc.createElement('div');
+  const extra = ['{{data[0]}}F', { when: 'ui.celsius', value: '{{data[0]|celsius|round}}C' }];
+  const card = { id: 'w', view: 'clock', options: { hint: false, zones: [{ tz: '+08:00', extra }] } };
+  const data = [212];
+  renderCard(el, card, { now: 1700000000, data, ui: {} });
+  const extraText = () => el.querySelector('.clock-extra').textContent;
+  assert.equal(extraText(), '212F');
+  renderCard(el, card, { now: 1700000000, data, ui: { celsius: true } });
+  assert.equal(extraText(), '100C');
+
+  // a card that never reads ui keeps its body across ui changes (e.g. focus elsewhere)
+  const other = doc.createElement('div');
+  const plain = { id: 't', view: 'text' };
+  renderCard(other, plain, { data: 'x', ui: {} });
+  const body = other.querySelector('.card-body').firstChild;
+  renderCard(other, plain, { data: 'x', ui: { focused: 'w' } });
+  assert.equal(other.querySelector('.card-body').firstChild, body);
+});

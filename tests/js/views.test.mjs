@@ -319,6 +319,21 @@ test('kv rows pick labelled dotted paths; big enlarges values', () => {
   assert.equal(el.querySelector('tr').textContent, 'a1');
 });
 
+test('list lead: a template per item, shown bold before the text', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const data = [{ key: 'OPS-12', title: 'Fix *the* thing', sub: 'To Do' }, { title: 'No key' }, 'plain'];
+  views.list.render(el, data, card('list', { lead: '{{item.key}}' }), {});
+  const lis = el.querySelectorAll('li');
+  assert.equal(lis[0].querySelector('.lead').textContent, 'OPS-12');
+  assert.equal(lis[0].querySelector('.text').textContent, 'OPS-12 Fix *the* thing');
+  assert.equal(lis[0].querySelector('.sub').textContent, 'To Do');
+  assert.equal(lis[1].querySelector('.lead'), null, 'empty lead is left out');
+  assert.equal(lis[2].querySelector('.text').textContent, 'plain');
+  views.list.render(el, data, card('list'), {});
+  assert.equal(el.querySelector('.lead'), null);
+});
+
 test('html view uses a sandboxed iframe without allow-same-origin', () => {
   const doc = installFakeDOM();
   const el = doc.createElement('div');

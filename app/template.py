@@ -173,6 +173,22 @@ def _f_round(v, arg):
     return float(q) + 0.0  # + 0.0 turns -0.0 into 0.0
 
 
+def _unit(convert):
+    """Temperature units: a number in, a number out; anything else passes through."""
+
+    def f(v, arg):
+        x = _to_number(v)
+        if x is None or (isinstance(x, float) and not math.isfinite(x)):
+            return v
+        return convert(x)
+
+    return f
+
+
+_f_celsius = _unit(lambda f: (f - 32) * 5 / 9)
+_f_fahrenheit = _unit(lambda c: c * 9 / 5 + 32)
+
+
 def _f_fixed(v, arg):
     x = _to_number(v)
     if x is None or (isinstance(x, float) and not math.isfinite(x)):
@@ -459,6 +475,8 @@ FILTERS = {
     "lower": lambda v, arg: to_str(v).lower(),
     "round": _f_round,
     "fixed": _f_fixed,
+    "celsius": _f_celsius,
+    "fahrenheit": _f_fahrenheit,
     "count": _f_count,
     "json": lambda v, arg: to_json(v),
     "urlencode": lambda v, arg: quote(_well_formed(to_str(v)), safe="!*'()"),

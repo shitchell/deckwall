@@ -463,6 +463,17 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (one 1×1 card); orchestrator (Claude) for `kv` rows rather than a new view.
 * **Rationale**: "we can probably combine teams + outlook into one small 1x1 card?" Orchestrator: `kv` already shows labelled values; rows keep the items in the data for later cards.
 
+### Bold leads, hard breaks, and a °C/°F toggle on the World card
+* **Status**: Accepted
+* **Decision**:
+  - `list` gains `lead`: a per-item template shown bold before the text (Jira: `{{item.key}}`). It is plain text, so issue titles never turn into markdown.
+  - Markdown paragraphs honour hard breaks (two trailing spaces or `\`), and a markdown block has no outer margins. The Unread card is `Teams **n**` / `Outlook **n**`.
+  - Template filters `celsius` and `fahrenheit` (JS and Python, shared vectors).
+  - A clock zone's `extra` may be a value rule spec; a card whose options mention `ui.` re-renders when `ui` changes (others don't, so focusing a card doesn't restart slideshows).
+  - Gesture zones `card-tl/tr/bl/br`: 64 px corners of the card under the finger. The World card shows a °F/°C chip; tapping that corner toggles `ui.celsius`.
+* **Decided by**: Shaun (Unread and Jira formats, keep Backlog, a toggle between °C and °F); orchestrator (Claude) for `lead`, hard breaks, the filters, card-corner zones, and keeping the toggle in `ui` (per screen, resets on reload) rather than settings.
+* **Rationale**: "for the unread, can we do "Teams <b>{n}</b>" and "Outlook <b>{n}</b>"?" / "for jira, yeah, issue keys in the lead. don't hide backlog. honestly, a JQL filter i can edit might be the easiest :p for now, we'll just add the keys. i think i'd like `<b>{key}</b> {summary}`" / "can we have an easy toggle to flip between celsius and farenheit?" / on the open tablet API: "i'm aware of the security implications. i'm going to leave it as-is for now while developing for ease." Orchestrator choices: TBD (pending his review).
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

@@ -1,6 +1,6 @@
 // A small, safe markdown renderer (v0 plan, Task 14).
 //
-// Supports headings, paragraphs, **bold**/*italic*/`code`, fenced code,
+// Supports headings, paragraphs (with hard line breaks), **bold**/*italic*/`code`, fenced code,
 // ordered/unordered (nested) lists, `- [ ]` checklists, links (http/https
 // only, rel=noopener), pipe tables and blockquotes. Raw HTML is never
 // interpreted: it comes out as text.
@@ -277,12 +277,23 @@ function parseBlocks(lines, depth = 0) {
       continue;
     }
 
-    const para = [];
-    while (i < lines.length && !blank(lines[i]) && (para.length === 0 || !startsBlock(lines, i))) {
-      para.push(lines[i].trim());
+    // Lines join with a space, except after a hard break (two trailing spaces or a
+    // trailing backslash, as in CommonMark), which becomes <br>.
+    const segs = [[]];
+    while (i < lines.length && !blank(lines[i]) && (segs.length + segs[segs.length - 1].length === 1 || !startsBlock(lines, i))) {
+      const raw = lines[i];
+      const hard = / {2,}$/.test(raw) || /\\$/.test(raw.trimEnd());
+      segs[segs.length - 1].push(raw.trim().replace(/\\$/, (m) => (hard ? '' : m)).trimEnd());
       i++;
+      if (hard) segs.push([]);
     }
-    out.push(node('p', null, parseInline(para.join(' '))));
+    while (segs.length > 1 && segs[segs.length - 1].length === 0) segs.pop();
+    const children = [];
+    segs.forEach((seg, k) => {
+      if (k) children.push(node('br'));
+      children.push(...parseInline(seg.join(' ')));
+    });
+    out.push(node('p', null, children));
   }
   return out;
 }

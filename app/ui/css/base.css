@@ -577,6 +577,15 @@ body[data-focus-mode="fullscreen"] .card.focused {
   word-break: break-all;
 }
 
+/* No outer margins: a card's text starts at its padding, and short cards fit. */
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
 .markdown code,
 .markdown pre {
   font-family: var(--font-mono);
