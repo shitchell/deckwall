@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run the Python (unittest, Py3.8) and JS (node --test) suites from the repo root.
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+export PY="${PY:-$HOME/.pyenv/versions/3.8.20/bin/python}"
+
+failed=()
+"$PY" -m unittest discover -s tests -t . -v || failed+=("python")
+# Node >= 21 takes glob patterns, not directories; quoted so node expands it.
+node --test 'tests/js/**/*.test.mjs' || failed+=("js")
+
+if (( ${#failed[@]} )); then
+    echo "FAILED: ${failed[*]}" >&2
+    exit 1
+fi
+echo "all suites passed"
