@@ -19,10 +19,10 @@ First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/
 - Design history: `docs/plans/` (the v0 design, the v0 and v0.1 plans, the agent brief).
 
 ## Branches
-- `v0.1` is the current tip and contains all of v0.
-- `v0` ends at the v0.1 plan.
-- `main` holds only the initial design commit until v0.1 is merged.
-- Fetch and check which branch is newest before building on one.
+- Everything (v0 + v0.1, version 0.2.0) is on `main`; the `v0`/`v0.1` branches were
+  fast-forwarded in and deleted on 2026-12-04. Start new work on a fresh branch off `main`.
+- There is no remote yet. If one is added, fetch and check which branch is newest before
+  building on one.
 
 ## Tests
 - Unit tests: `scripts/test` runs Python unittest on `~/.pyenv/versions/3.8.20`, then `node --test 'tests/js/**/*.test.mjs'`.

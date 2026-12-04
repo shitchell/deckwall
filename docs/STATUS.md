@@ -1,6 +1,6 @@
 # deckwall status
 
-As of 2026-12-04. **v0.1** is at the tip of branch `v0.1`.
+As of 2026-12-04. **v0.1** (version 0.2.0) is merged to `main`; the `v0` and `v0.1` branches were fast-forwarded into it and deleted.
 
 **Branches:**
 
