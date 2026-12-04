@@ -1,0 +1,114 @@
+{
+  "$comment": [
+    "Registry: the single source of truth for every theme variable and setting (labels, groups, types, levels, defaults).",
+    "Served as-is (plus filled-in defaults, below) at GET /api/registry. Python: app/registry.py. JS: app/ui/js/registry.js.",
+    "Top level: version (int), groups.{themeVars,settings} (ordered group names), themeVars (CSS var name -> entry), settings (dotted settings path -> entry).",
+    "Entry fields: label (required, human, sentence case), group (required, one of groups.<kind>), type (required), level (required: basic | advanced), default, help (optional sentence).",
+    "Types: color (CSS colour incl. alpha), size (CSS length; optional units: [..], and min/max/step for the slider, in units[0]), font (font-family stack; optional options: [{value, label}] of suggested stacks), image (url()/gradient/none), blur (length 0-40px), number (min/max/step/unit), select (options: [{value, label}], value must be one of them), bool, duration (themeVars: a CSS time like 200ms or .3s; settings: a number of seconds or \"500ms\"/\"30s\"/\"10m\"/\"1h\", as app/config.py parse_duration), rule (a value or `when`-rule spec; optional choices: \"themes\" | \"dashboards\" names the config kind whose ids the UI offers as single values, see control() opts.choices), json (any JSON; must match the default's object/list shape), string.",
+    "themeVars defaults are CSS strings and must equal the first top-level :root declaration in app/ui/css/base.css (a test checks this; every --* in app/ui/css/*.css needs an entry).",
+    "settings defaults must equal DEFAULT_SETTINGS in app/config.py; a rule/json entry may omit default, and the loader fills it in from DEFAULT_SETTINGS (so long lists like gestures live in one place).",
+    "Every DEFAULT_SETTINGS leaf, or container with an empty-object default (chrome, nodes), has an entry. Validation produces warnings, never errors.",
+    "Loaded entries also carry name (the key) and kind (themeVars | settings). Treat loaded entries as read-only (they are shared)."
+  ],
+  "version": 1,
+  "groups": {
+    "themeVars": ["Background", "Cards", "Text & fonts", "Accent & status", "Shape & spacing", "Motion", "Glass"],
+    "settings": ["Appearance", "Dashboards", "Cards", "Data sources", "Photos", "Gestures", "Nodes", "Security", "System"]
+  },
+  "themeVars": {
+    "--bg": {"label": "Background colour", "group": "Background", "type": "color", "level": "basic", "default": "#0f1420", "help": "Colour behind the cards, and under any background image"},
+    "--bg-image": {"label": "Background image", "group": "Background", "type": "image", "level": "basic", "default": "none", "help": "A photo, an image URL or a gradient drawn behind the cards"},
+    "--bg-size": {"label": "Background image fit", "group": "Background", "type": "select", "level": "basic", "default": "cover", "options": [{"value": "cover", "label": "Fill the screen (crop)"}, {"value": "contain", "label": "Show the whole image"}, {"value": "auto", "label": "Original size"}], "help": "How the background image is sized"},
+    "--bg-repeat": {"label": "Repeat background image", "group": "Background", "type": "select", "level": "advanced", "default": "no-repeat", "options": [{"value": "no-repeat", "label": "No"}, {"value": "repeat", "label": "Tile it"}], "help": "Tile a small image across the screen"},
+    "--bg-position": {"label": "Background image position", "group": "Background", "type": "select", "level": "advanced", "default": "center", "options": [{"value": "center", "label": "Centre"}, {"value": "top", "label": "Top"}, {"value": "bottom", "label": "Bottom"}, {"value": "left", "label": "Left"}, {"value": "right", "label": "Right"}], "help": "Which part of the image stays visible when it is cropped"},
+    "--bg-dim": {"label": "Dim background", "group": "Background", "type": "number", "level": "basic", "default": "0", "min": 0, "max": 1, "step": 0.05, "help": "Darken the background image so cards stand out (0 = off, 1 = black)"},
+    "--bg-blur": {"label": "Blur background", "group": "Background", "type": "blur", "level": "basic", "default": "0px", "help": "Soften the background image. Heavy blur can be slow on old tablets"},
+
+    "--card-style": {"label": "Card style", "group": "Cards", "type": "select", "level": "basic", "default": "solid", "options": [{"value": "solid", "label": "Solid"}, {"value": "tonal", "label": "Tonal"}, {"value": "outlined", "label": "Outlined"}, {"value": "glass", "label": "Glass (see-through)"}], "help": "How cards are drawn. Glass falls back to solid where the browser can't blur"},
+    "--card-bg": {"label": "Card background", "group": "Cards", "type": "color", "level": "basic", "default": "#1a2130", "help": "Fill colour of every card"},
+    "--card-fg": {"label": "Card text colour", "group": "Cards", "type": "color", "level": "advanced", "default": "var(--fg)", "help": "Text colour inside cards (follows the main text colour by default)"},
+    "--chip-bg": {"label": "Badge background", "group": "Cards", "type": "color", "level": "advanced", "default": "rgba(0, 0, 0, 0.35)", "help": "Fill of the small badges in card corners"},
+    "--shadow": {"label": "Card shadow", "group": "Cards", "type": "string", "level": "advanced", "default": "0 2px 10px rgba(0, 0, 0, 0.35)", "help": "A CSS box-shadow under each card, or none"},
+    "--surface-1": {"label": "Panel colour (low)", "group": "Cards", "type": "color", "level": "advanced", "default": "#161c2a", "help": "Fill of the least raised panels, such as the menu drawer"},
+    "--surface-2": {"label": "Panel colour (medium)", "group": "Cards", "type": "color", "level": "advanced", "default": "#1e2637", "help": "Fill of sheets and menus"},
+    "--surface-3": {"label": "Panel colour (high)", "group": "Cards", "type": "color", "level": "advanced", "default": "#273044", "help": "Fill of the most raised panels, such as dialogs and toasts"},
+
+    "--fg": {"label": "Text colour", "group": "Text & fonts", "type": "color", "level": "basic", "default": "#e6e9ef", "help": "Main text colour"},
+    "--muted": {"label": "Secondary text colour", "group": "Text & fonts", "type": "color", "level": "basic", "default": "#8a93a6", "help": "Card titles, labels and other quieter text"},
+    "--font": {"label": "Font", "group": "Text & fonts", "type": "font", "level": "basic", "default": "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif", "options": [{"value": "system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif", "label": "System"}, {"value": "Roboto, \"Noto Sans\", \"Droid Sans\", sans-serif", "label": "Roboto"}, {"value": "Georgia, \"Noto Serif\", \"Droid Serif\", serif", "label": "Serif"}, {"value": "\"Trebuchet MS\", \"Ubuntu\", sans-serif", "label": "Rounded"}, {"value": "ui-monospace, \"DejaVu Sans Mono\", Menlo, Consolas, monospace", "label": "Monospace"}], "help": "Typeface for everything (installed fonts only; nothing is downloaded)"},
+    "--font-mono": {"label": "Monospace font", "group": "Text & fonts", "type": "font", "level": "advanced", "default": "ui-monospace, \"DejaVu Sans Mono\", Menlo, Consolas, monospace", "options": [{"value": "ui-monospace, \"DejaVu Sans Mono\", Menlo, Consolas, monospace", "label": "System monospace"}, {"value": "\"Droid Sans Mono\", \"Roboto Mono\", monospace", "label": "Android monospace"}], "help": "Typeface for logs and code"},
+    "--font-size-body": {"label": "Text size", "group": "Text & fonts", "type": "size", "level": "basic", "default": "1rem", "units": ["rem", "px", "em"], "min": 0.5, "max": 3, "step": 0.05, "help": "Size of ordinary text"},
+    "--font-size-display": {"label": "Big number size", "group": "Text & fonts", "type": "size", "level": "advanced", "default": "3rem", "units": ["rem", "px", "em"], "min": 1, "max": 10, "step": 0.25, "help": "Size of headline numbers"},
+    "--font-size-title": {"label": "Menu and page heading size", "group": "Text & fonts", "type": "size", "level": "advanced", "default": "1.375rem", "units": ["rem", "px", "em"], "min": 0.5, "max": 4, "step": 0.05, "help": "Size of headings in menus, sheets and the settings page (not card titles)"},
+    "--font-size-label": {"label": "Label size", "group": "Text & fonts", "type": "size", "level": "advanced", "default": "0.75rem", "units": ["rem", "px", "em"], "min": 0.5, "max": 2, "step": 0.05, "help": "Size of small labels and buttons"},
+    "--title-size": {"label": "Card title size (on each card)", "group": "Text & fonts", "type": "size", "level": "advanced", "default": "0.85rem", "units": ["rem", "px", "em"], "min": 0.5, "max": 3, "step": 0.05, "help": "Size of the title at the top of each card"},
+    "--chip-size": {"label": "Badge text size", "group": "Text & fonts", "type": "size", "level": "advanced", "default": "0.75rem", "units": ["rem", "px", "em"], "min": 0.5, "max": 2, "step": 0.05, "help": "Text size of the small badges in card corners"},
+
+    "--accent": {"label": "Accent colour", "group": "Accent & status", "type": "color", "level": "basic", "default": "#5aa9ff", "help": "Highlights, links and switches"},
+    "--ok": {"label": "Good colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "#4cc38a", "help": "Used for success and healthy states"},
+    "--warn": {"label": "Warning colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "#f2b84b", "help": "Used for warnings"},
+    "--bad": {"label": "Error colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "#ef5b5b", "help": "Used for errors and failures"},
+
+    "--card-radius": {"label": "Card corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "14px", "units": ["px", "rem"], "min": 0, "max": 40, "step": 1, "help": "How rounded card corners are (0 = square)"},
+    "--card-pad": {"label": "Card padding", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "14px", "units": ["px", "rem"], "min": 0, "max": 48, "step": 1, "help": "Space between a card's edge and its contents"},
+    "--gap": {"label": "Space between cards", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "10px", "units": ["px", "rem"], "min": 0, "max": 48, "step": 1, "help": "Gap between cards and around the screen edge"},
+    "--radius-s": {"label": "Small corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "8px", "units": ["px", "rem"], "min": 0, "max": 40, "step": 1, "help": "Corners of buttons, fields and badges"},
+    "--radius-m": {"label": "Medium corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "16px", "units": ["px", "rem"], "min": 0, "max": 40, "step": 1, "help": "Corners of menus and toasts"},
+    "--radius-l": {"label": "Large corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "28px", "units": ["px", "rem"], "min": 0, "max": 48, "step": 1, "help": "Corners of the drawer, sheets and dialogs"},
+    "--elevation-1": {"label": "Shadow (low)", "group": "Shape & spacing", "type": "string", "level": "advanced", "default": "0 1px 3px rgba(0, 0, 0, 0.3)", "help": "A CSS box-shadow for slightly raised panels, or none"},
+    "--elevation-2": {"label": "Shadow (medium)", "group": "Shape & spacing", "type": "string", "level": "advanced", "default": "0 3px 8px rgba(0, 0, 0, 0.35)", "help": "A CSS box-shadow for menus and sheets, or none"},
+    "--elevation-3": {"label": "Shadow (high)", "group": "Shape & spacing", "type": "string", "level": "advanced", "default": "0 8px 24px rgba(0, 0, 0, 0.45)", "help": "A CSS box-shadow for dialogs and the drawer, or none"},
+    "--auto-cols": {"label": "Columns (automatic layout)", "group": "Shape & spacing", "type": "number", "level": "advanced", "default": "4", "min": 1, "max": 12, "step": 1, "help": "Columns in landscape for dashboards without a layout (portrait uses 2)"},
+    "--auto-row": {"label": "Row height (automatic layout)", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "30vh", "units": ["vh", "px", "rem"], "min": 5, "max": 100, "step": 1, "help": "Row height in landscape for dashboards without a layout"},
+
+    "--transition": {"label": "Card colour fade speed", "group": "Motion", "type": "string", "level": "advanced", "default": "0.3s ease", "help": "A CSS transition time and easing for card colour changes"},
+    "--motion-fast": {"label": "Quick animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "120ms", "help": "Presses, ripples and small changes (0ms turns them off)"},
+    "--motion-medium": {"label": "Animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "250ms", "help": "Menus, sheets and focusing a card"},
+    "--motion-slow": {"label": "Slow animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "400ms", "help": "The drawer and large transitions"},
+    "--ease": {"label": "Animation easing", "group": "Motion", "type": "select", "level": "advanced", "default": "cubic-bezier(0.2, 0, 0, 1)", "options": [{"value": "cubic-bezier(0.2, 0, 0, 1)", "label": "Smooth"}, {"value": "ease", "label": "Ease"}, {"value": "ease-in-out", "label": "Ease in and out"}, {"value": "linear", "label": "Linear"}], "help": "How animations speed up and slow down"},
+
+    "--glass-blur": {"label": "Glass blur", "group": "Glass", "type": "blur", "level": "basic", "default": "12px", "help": "Blur behind glass cards. Set 0 if animations stutter on this device"},
+    "--glass-tint": {"label": "Glass tint", "group": "Glass", "type": "color", "level": "basic", "default": "rgba(26, 33, 48, 0.55)", "help": "Colour and see-through amount of glass cards"},
+    "--glass-border": {"label": "Glass edge", "group": "Glass", "type": "color", "level": "advanced", "default": "rgba(255, 255, 255, 0.12)", "help": "Colour of the thin line around glass cards"}
+  },
+  "settings": {
+    "theme": {"label": "Theme", "group": "Appearance", "type": "rule", "level": "advanced", "choices": "themes", "default": "midnight", "help": "Theme id, or rules that pick one (for example a daylight theme by day)"},
+    "menuIcon.corner": {"label": "Menu button corner", "group": "Appearance", "type": "select", "level": "advanced", "default": "tr", "options": [{"value": "tl", "label": "Top left"}, {"value": "tr", "label": "Top right"}, {"value": "bl", "label": "Bottom left"}, {"value": "br", "label": "Bottom right"}], "help": "Where the menu button sits"},
+    "menuIcon.style": {"label": "Menu button style", "group": "Appearance", "type": "rule", "level": "advanced", "help": "CSS style rules for the menu button (faint until the screen is touched)"},
+    "chrome": {"label": "Menu and overlay styles", "group": "Appearance", "type": "json", "level": "advanced", "default": {}, "help": "CSS style rules per UI part: menu-icon, menu, show, countdown, show-close, toasts, toast, banner"},
+
+    "dashboard": {"label": "Dashboard", "group": "Dashboards", "type": "rule", "level": "basic", "choices": "dashboards", "default": "main", "help": "Dashboard id to show, or rules that pick one by time or state"},
+    "screen.manualHold": {"label": "Keep a manual choice for", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "30m", "help": "After you switch dashboards by hand, how long before the rules take over again"},
+    "show.defaultTtl": {"label": "Message overlay time", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "15m", "help": "How long a shown message stays up unless it says otherwise"},
+    "show.history": {"label": "Message history length", "group": "Dashboards", "type": "number", "level": "advanced", "default": 20, "min": 0, "max": 200, "step": 1, "help": "How many past shown messages to keep"},
+
+    "focus.mode": {"label": "Focused card size", "group": "Cards", "type": "select", "level": "basic", "default": "zoom", "options": [{"value": "zoom", "label": "Zoom (with a margin)"}, {"value": "fullscreen", "label": "Full screen"}], "help": "How big a card gets when you tap it"},
+
+    "sourceTimeout": {"label": "Data time limit", "group": "Data sources", "type": "duration", "level": "advanced", "default": "20s", "help": "Give up on a data fetch after this long"},
+    "sourceEvery": {"label": "Override refresh interval", "group": "Data sources", "type": "rule", "level": "advanced", "default": [], "help": "Rules that, when they give a duration, replace every source's own refresh interval (for example slower while the screen is off)"},
+
+    "albums.root": {"label": "Photo folder", "group": "Photos", "type": "string", "level": "advanced", "default": null, "help": "Where albums live (empty = albums in the data folder)"},
+    "albums.cache": {"label": "Resized photo folder", "group": "Photos", "type": "string", "level": "advanced", "default": null, "help": "Where resized copies are kept (empty = cache in the data folder)"},
+    "albums.screenMax": {"label": "Screen photo size", "group": "Photos", "type": "number", "level": "advanced", "default": 1280, "min": 320, "max": 4096, "step": 16, "unit": "px", "help": "Longest side of photos sent to screens"},
+    "albums.thumbMax": {"label": "Thumbnail size", "group": "Photos", "type": "number", "level": "advanced", "default": 320, "min": 64, "max": 1024, "step": 16, "unit": "px", "help": "Longest side of thumbnails"},
+    "albums.quality": {"label": "Photo quality", "group": "Photos", "type": "number", "level": "advanced", "default": 85, "min": 30, "max": 100, "step": 1, "help": "JPEG quality of resized photos"},
+    "albums.scanEvery": {"label": "Check for new photos every", "group": "Photos", "type": "duration", "level": "advanced", "default": "60s", "help": "How often album folders are rescanned"},
+
+    "longPressMs": {"label": "Long-press time", "group": "Gestures", "type": "number", "level": "basic", "default": 600, "min": 200, "max": 2000, "step": 50, "unit": "ms", "help": "How long to hold before a press counts as a long press"},
+    "swipeMinPx": {"label": "Swipe distance", "group": "Gestures", "type": "number", "level": "basic", "default": 60, "min": 5, "max": 400, "step": 5, "unit": "px", "help": "How far a finger must move to count as a swipe"},
+    "gestures": {"label": "Gesture rules", "group": "Gestures", "type": "rule", "level": "advanced", "help": "What taps, long presses and swipes do everywhere (cards' own rules are tried first)"},
+
+    "node.role": {"label": "This device's role", "group": "Nodes", "type": "select", "level": "advanced", "default": "home", "options": [{"value": "home", "label": "Home (serves screens)"}, {"value": "satellite", "label": "Satellite (fetches data for a home)"}], "help": "Restart after changing"},
+    "node.name": {"label": "Device name", "group": "Nodes", "type": "string", "level": "advanced", "default": null, "help": "Name shown to other devices (empty = the hostname)"},
+    "nodes": {"label": "Paired satellites", "group": "Nodes", "type": "json", "level": "advanced", "default": {}, "help": "Satellites by name, each {\"url\": ...}. Their tokens are kept as secrets"},
+    "discovery.enabled": {"label": "Find devices on the network", "group": "Nodes", "type": "bool", "level": "advanced", "default": true, "help": "Announce this device and listen for others on the local network"},
+    "discovery.port": {"label": "Discovery port", "group": "Nodes", "type": "number", "level": "advanced", "default": 8089, "min": 1024, "max": 65535, "step": 1, "help": "UDP port used to find other devices"},
+    "discovery.every": {"label": "Announce every", "group": "Nodes", "type": "duration", "level": "advanced", "default": "10s", "help": "How often this device announces itself"},
+
+    "auth.sessionDays": {"label": "Stay logged in for", "group": "Security", "type": "number", "level": "advanced", "default": 365, "min": 1, "max": 3650, "step": 1, "unit": "days", "help": "How long a PIN login lasts"},
+
+    "server.port": {"label": "Server port", "group": "System", "type": "number", "level": "advanced", "default": 8088, "min": 1, "max": 65535, "step": 1, "help": "TCP port the server listens on. Restart after changing"},
+    "server.maxBodyMB": {"label": "Largest upload", "group": "System", "type": "number", "level": "advanced", "default": 64, "min": 1, "max": 1024, "step": 1, "unit": "MB", "help": "Uploads are held in memory, so keep this small on low-memory devices"},
+    "server.allowedHosts": {"label": "Extra host names", "group": "System", "type": "json", "level": "advanced", "default": [], "help": "Other names this server may be reached by (IP addresses, localhost and the device name always work)"}
+  }
+}

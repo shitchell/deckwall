@@ -22,6 +22,7 @@ import threading
 import time
 
 from app import pick as _pick
+from app import registry as _registry
 
 KINDS = ("sources", "cards", "dashboards", "themes", "webhooks")
 SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin")
@@ -304,9 +305,20 @@ def validate(kind, obj):
     return errors
 
 
+def _registry_warnings(check):
+    """``check()``'s type warnings from spec/registry.json. A broken or missing
+    registry must never block a save: it becomes one warning."""
+    try:
+        return check()
+    except Exception as e:  # noqa: BLE001 - any registry problem is just a warning
+        log.exception("registry checks failed")
+        return ["registry checks skipped (spec/registry.json: %s)" % e]
+
+
 def settings_warnings(obj, defaults=None, prefix=""):
     """Warnings for raw settings: unknown keys (where the default is a
-    non-empty object) and nulls where the default is an object."""
+    non-empty object), nulls where the default is an object, and (at the top
+    level) the registry's type checks."""
     if defaults is None:
         defaults = DEFAULT_SETTINGS
     out = []
@@ -321,6 +333,8 @@ def settings_warnings(obj, defaults=None, prefix=""):
                 out.append("setting %r is null; the default is used" % name)
             elif isinstance(v, dict) and d:
                 out.extend(settings_warnings(v, d, name + "."))
+    if prefix == "":
+        out.extend(_registry_warnings(lambda: _registry.validate_settings(obj)))
     if prefix == "" and isinstance(obj.get("nodes"), dict):
         for n, node in obj["nodes"].items():
             if isinstance(node, dict) and "token" in node:
@@ -576,6 +590,12 @@ class Store:
             self._write(kind, id, _dump(obj), "put")
         self._notify(kind, id, "put")
         warnings = []
+        if kind == "themes":
+            warnings.extend(
+                _registry_warnings(
+                    lambda: _registry.validate_theme_vars(obj["vars"], obj.get("css"))
+                )
+            )
         src = obj.get("source") if kind == "cards" else None
         if src is not None and (not _ID_RE.match(src) or not self.get("sources", src)):
             warnings.append("unknown source %r" % src)

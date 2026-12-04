@@ -32,7 +32,7 @@ import os
 import time
 import urllib.parse
 
-from app import VERSION, expr
+from app import VERSION, expr, registry
 from app.albums import AlbumError, is_photo
 from app.auth import COOKIE
 from app.config import KINDS, ValidationError, validate
@@ -412,6 +412,12 @@ def build_router(app):
         if not authed and app.auth.pin_set():
             cfg["settings"].pop("auth", None)
         return cfg
+
+    @route("GET", "/api/registry")
+    async def get_registry(req):
+        # Public: labels and defaults only. Changes only with a deploy.
+        reg = await run(registry.load)
+        return Response.json(reg, headers={"Cache-Control": "public, max-age=300"})
 
     @route("GET", "/api/config")
     async def get_config(req):
