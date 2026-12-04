@@ -1,6 +1,10 @@
-// HTTP + SSE client for the UI. Everything goes through `base`, which is
-// localStorage.serverUrl when set (the "point the UI at another server" setting),
-// else same-origin. configure() swaps base/fetch/EventSource/timers for tests or fakes.
+// HTTP + SSE client for the UI. Everything goes through `base`, which is same-origin
+// by default. localStorage.serverUrl is honoured ONLY when a page opts in with
+// configure({allowServerUrl: true}); only the dashboard (index.html / app.js) may do
+// that, and in v0 it doesn't. The settings and albums pages must always talk to the
+// server that served them, or a bad saved URL would lock the user out of the very page
+// that could fix it (the server also sends no CORS headers and 403s cross-origin writes).
+// configure() swaps base/fetch/EventSource/timers for tests or fakes.
 
 export class ApiError extends Error {
   constructor(message, status, details) {
@@ -20,7 +24,8 @@ function storedBase() {
 }
 
 const env = {
-  base: null, // null = read localStorage on each call
+  base: null, // null = same-origin, or localStorage.serverUrl if allowServerUrl
+  allowServerUrl: false, // dashboard-only opt-in; settings/albums never set it
   fetch: (...a) => globalThis.fetch(...a),
   EventSource: (...a) => new globalThis.EventSource(...a),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
@@ -30,16 +35,20 @@ const env = {
 };
 
 /**
- * configure({base, fetch, EventSource, setTimeout, clearTimeout, watchdogMs, stableMs}).
+ * configure({base, allowServerUrl, fetch, EventSource, setTimeout, clearTimeout,
+ *            watchdogMs, stableMs}).
  * EventSource is a factory (url, init) => es.
  */
 export function configure(opts) {
   Object.assign(env, opts);
 }
 
+function currentBase() {
+  return (env.base ?? (env.allowServerUrl ? storedBase() : '')).replace(/\/+$/, '');
+}
+
 export function url(path) {
-  const base = (env.base ?? storedBase()).replace(/\/+$/, '');
-  return base + path;
+  return currentBase() + path;
 }
 
 async function handle(res) {
@@ -59,7 +68,7 @@ async function handle(res) {
   return body;
 }
 
-const opts = () => ({ credentials: env.base || storedBase() ? 'include' : 'same-origin' });
+const opts = () => ({ credentials: currentBase() ? 'include' : 'same-origin' });
 
 export async function getJSON(path) {
   return handle(await env.fetch(url(path), { ...opts(), headers: { Accept: 'application/json' } }));
@@ -121,7 +130,7 @@ export function live(onMessage, { onStatus = () => {} } = {}) {
     if (closed) return;
     const q = lastId != null ? `?last_event_id=${encodeURIComponent(lastId)}` : '';
     try {
-      es = env.EventSource(url('/api/live' + q), { withCredentials: !!(env.base || storedBase()) });
+      es = env.EventSource(url('/api/live' + q), { withCredentials: !!currentBase() });
     } catch (e) {
       es = null;
       drop();

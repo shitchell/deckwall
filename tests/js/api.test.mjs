@@ -136,3 +136,71 @@ test('close stops everything', () => {
   t.advance(120000);
   assert.equal(made.length, 1);
 });
+
+// ---- base URL: same-origin unless the page explicitly opts in to serverUrl --------
+
+function withStoredServerUrl(value, fn) {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map(value == null ? [] : [['serverUrl', value]]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k) => (store.has(k) ? store.get(k) : null) },
+  });
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+      else delete globalThis.localStorage;
+    });
+}
+
+function recordingFetch() {
+  const calls = [];
+  const fetch = async (u, init) => {
+    calls.push([u, init]);
+    return { ok: true, status: 200, text: async () => '{}' };
+  };
+  return { calls, fetch };
+}
+
+test('default: a stored serverUrl is ignored; requests stay same-origin', () =>
+  withStoredServerUrl('http://elsewhere:9999', async () => {
+    const { calls, fetch } = recordingFetch();
+    api.configure({ base: null, allowServerUrl: false, fetch });
+    assert.equal(api.url('/api/health'), '/api/health');
+    await api.getJSON('/api/health');
+    await api.send('PUT', '/api/config/settings', {});
+    assert.deepStrictEqual(calls.map(([u]) => u), ['/api/health', '/api/config/settings']);
+    for (const [, init] of calls) assert.equal(init.credentials, 'same-origin');
+  }));
+
+test('default: live() connects same-origin without credentials despite serverUrl', () =>
+  withStoredServerUrl('http://elsewhere:9999', () => {
+    const t = fakeTimers();
+    const made = [];
+    api.configure({
+      base: null, allowServerUrl: false, setTimeout: t.setTimeout, clearTimeout: t.clearTimeout,
+      EventSource: (u, init) => { const es = new FakeES(u); es.init = init; made.push(es); return es; },
+    });
+    const h = api.live(() => {});
+    assert.equal(made[0].url, '/api/live');
+    assert.equal(made[0].init.withCredentials, false);
+    h.close();
+  }));
+
+test('opt-in: allowServerUrl honours localStorage.serverUrl (dashboard only)', () =>
+  withStoredServerUrl('http://elsewhere:9999/', async () => {
+    const { calls, fetch } = recordingFetch();
+    api.configure({ base: null, allowServerUrl: true, fetch });
+    assert.equal(api.url('/api/health'), 'http://elsewhere:9999/api/health');
+    await api.getJSON('/api/health');
+    assert.equal(calls[0][1].credentials, 'include');
+    api.configure({ allowServerUrl: false });
+  }));
+
+test('opt-in with nothing stored is still same-origin', () =>
+  withStoredServerUrl(null, () => {
+    api.configure({ base: null, allowServerUrl: true });
+    assert.equal(api.url('/api/health'), '/api/health');
+    api.configure({ allowServerUrl: false });
+  }));

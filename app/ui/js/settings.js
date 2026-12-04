@@ -405,6 +405,20 @@ async function secretsSection(sec) {
     errors);
 }
 
+/**
+ * Clear localStorage.serverUrl (left by the removed "point the UI at another server"
+ * setting). Pure browser-storage operation, no API call, so it works even when the
+ * saved URL is unreachable. Returns {ok, msg}.
+ */
+export function resetServerUrl(storage = globalThis.localStorage) {
+  try {
+    storage.removeItem('serverUrl');
+    return { ok: true, msg: 'saved server URL cleared' };
+  } catch {
+    return { ok: false, msg: 'browser storage is blocked' };
+  }
+}
+
 async function authSection(sec) {
   const errors = h('div', { class: 'errors' });
   const pin = h('input', { type: 'password', inputMode: 'numeric', placeholder: 'new PIN', autocomplete: 'new-password' });
@@ -436,9 +450,6 @@ async function authSection(sec) {
       : h('p', { class: 'hint', text: 'No tokens.' }));
   };
   await refreshTokens();
-  let serverUrl = '';
-  try { serverUrl = localStorage.getItem('serverUrl') || ''; } catch { /* storage blocked */ }
-  const server = h('input', { placeholder: 'same origin', value: serverUrl });
 
   sec.append(
     h('h2', { text: 'PIN' }),
@@ -460,18 +471,10 @@ async function authSection(sec) {
     })),
     tokenOut,
     h('h2', { text: 'Server' }),
-    h('p', { class: 'hint', text: 'Point this browser\'s UI at another deckwall server (blank = this one).' }),
-    h('div', { class: 'row' }, server, h('button', {
-      type: 'button', text: 'Use',
-      onclick: () => {
-        try {
-          if (server.value.trim()) localStorage.setItem('serverUrl', server.value.trim());
-          else localStorage.removeItem('serverUrl');
-          flash('server URL saved');
-        } catch {
-          flash('browser storage is blocked', true);
-        }
-      },
+    h('p', { class: 'hint', text: 'Older builds could point this browser at another server. If the dashboard talks to the wrong server, reset it here (this browser only).' }),
+    h('div', { class: 'row' }, h('button', {
+      type: 'button', text: 'Reset this browser\'s saved server URL', 'data-action': 'reset-server-url',
+      onclick: () => { const r = resetServerUrl(); flash(r.msg, !r.ok); },
     })),
     errors);
 }
