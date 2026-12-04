@@ -3,7 +3,7 @@
   "preview": {"bg": "#3b3a7a", "card": "rgba(20, 24, 38, 0.6)", "accent": "#8fd3ff"},
   "vars": {
     "--bg": "#1b1f3a",
-    "--bg-image": "radial-gradient(circle at 15% 20%, #f08a5d 0, transparent 45%), radial-gradient(circle at 85% 30%, #6a2c70 0, transparent 50%), radial-gradient(circle at 50% 95%, #2a9d8f 0, transparent 55%), linear-gradient(135deg, #1b1f3a, #3b3a7a)",
+    "--bg-image": "radial-gradient(circle at 15% 20%, #f08a5d 0, rgba(240, 138, 93, 0.5) 22.5%, transparent 45%), radial-gradient(circle at 85% 30%, #6a2c70 0, rgba(106, 44, 112, 0.5) 25%, transparent 50%), radial-gradient(circle at 50% 95%, #2a9d8f 0, rgba(42, 157, 143, 0.5) 27.5%, transparent 55%), linear-gradient(135deg, #1b1f3a, #3b3a7a)",
     "--bg-dim": "0.15",
     "--fg": "#f4f6fb",
     "--muted": "#c3c9d8",

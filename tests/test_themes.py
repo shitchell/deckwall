@@ -4,6 +4,7 @@ themes in /api/config, 409 on PUT/DELETE of a built-in id."""
 import glob
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -43,10 +44,77 @@ class PresetFilesTest(unittest.TestCase):
         self.assertEqual(v["--card-style"], "glass")
         self.assertNotEqual(v.get("--bg-image", "none"), "none")
 
+    def test_preset_gradients_avoid_the_three_stop_gpu_bug(self):
+        # On the K88 (Adreno 405, WebView 106) every gradient Skia sees with exactly
+        # 3 stops paints its first interval flat in the middle stop's colour, so
+        # "#f08a5d 0, transparent 45%" (Blink pads it to 3 stops) shows nothing.
+        # Presets give such layers a 4th stop (an exact premultiplied midpoint).
+        for id, theme in config.builtin_themes().items():
+            for name, value in theme["vars"].items():
+                for g in _gradients(value):
+                    with self.subTest(theme=id, var=name, gradient=g):
+                        self.assertNotEqual(_skia_stop_count(g), 3)
+
     def test_builtin_themes_returns_fresh_copies(self):
         a = config.builtin_themes()
         a["glass"]["vars"]["--bg"] = "#f00"
         self.assertNotEqual(config.builtin_themes()["glass"]["vars"]["--bg"], "#f00")
+
+
+def _split_top(s, sep):
+    """Split s on sep at paren depth 0."""
+    out, depth, cur = [], 0, ""
+    for ch in s:
+        depth += ch == "("
+        depth -= ch == ")"
+        if ch == sep and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return [x for x in out if x]
+
+
+def _gradients(value):
+    """The argument lists of every *-gradient(...) in a CSS value."""
+    found, i = [], 0
+    while True:
+        i = value.find("gradient(", i)
+        if i < 0:
+            return found
+        start = j = i + len("gradient(")
+        depth = 1
+        while depth:
+            depth += {"(": 1, ")": -1}.get(value[j], 0)
+            j += 1
+        found.append(value[start : j - 1])
+        i = j
+
+
+GEOMETRY = re.compile(
+    r"^(to |at |from |circle|ellipse|closest|farthest|[-\d.]+(deg|turn|g?rad)\b)"
+)
+
+
+def _skia_stop_count(args):
+    """Stops Blink hands to Skia: explicit stops, plus one at each end when the
+    first stop is not at 0 or the last is not at 100%."""
+    parts = _split_top(args, ",")
+    if GEOMETRY.match(parts[0]):
+        parts = parts[1:]
+    stops = []
+    for p in parts:
+        tokens = _split_top(p, " ")
+        if len(tokens) == 1 and re.match(r"^[-\d.]", tokens[0]):
+            continue  # colour hint
+        stops.extend(tokens[1:] or [None])
+    n = len(stops)
+    if stops[0] not in (None, "0", "0%", "0px"):
+        n += 1
+    if stops[-1] not in (None, "100%"):
+        n += 1
+    return n
 
 
 class StoreTest(unittest.TestCase):
