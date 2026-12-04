@@ -179,9 +179,10 @@ transport's `: ping` comments, so EventSource clients can run a watchdog.
 ```
 id: 41
 event: snapshot
-data: {"config": {...as GET /api/config...}, "values": {...}, "screen": {...}, "nodes": {...}}
+data: {"config": {...as GET /api/config...}, "values": {...}, "screen": {...}, "nodes": {...}, "ui": "3f9c0a1b2c4d"}
 ```
-then deltas, each with the bus event id:
+`ui` fingerprints the UI files; a page that reconnects and sees a different `ui` reloads
+itself, so a deploy's new UI reaches every screen. Then deltas, each with the bus event id:
 
 | event | data |
 |---|---|
@@ -189,6 +190,7 @@ then deltas, each with the bus event id:
 | `screen` | the full screen state |
 | `config` | `{"kind", "id", "op"}` plus `"obj"` (the new object) for a `put` on an object kind; no `obj` for settings (refetch `/api/config`) |
 | `nodes` | the `GET /api/nodes` body (on node online/offline and settings changes) |
+| `reload` | `{}`: reload the page (`POST /api/screen/reload`) |
 | `ping` | `{}` |
 
 `Last-Event-ID` (or `?last_event_id=N`; the header wins) is accepted and validated, but a
@@ -254,6 +256,8 @@ other keys, `type` must be `card.tap`, ids of at most 64 characters, and `item` 
 ```json
 {"dashboard": "main", "manual": false, "focus": null, "show": null, "toast": null, "claude": null}
 ```
+
+`POST /api/screen/reload` → `{"ok": true}`: every open screen reloads its page.
 
 `POST /api/screen` `{"dashboard"?: id | "auto", "focus"?: cardId | null, "toast"?: text |
 {"text", "ttl"}}` → the new state. A dashboard starts the manual hold

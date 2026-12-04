@@ -255,8 +255,12 @@ function setValue(id, entry) {
 //   screen: the full screen state, or {screen: state}
 //   config: a full store.all(), or {kind, id, op, obj?} (no obj -> refetch /api/config)
 //   nodes:  the GET /api/nodes body
+let uiRev = null; // the snapshot's UI fingerprint this page loaded with
 function onLive(type, data) {
   if (type === 'snapshot') {
+    // New UI code on the server (a deploy): reload once it answers again.
+    if (data.ui && uiRev && data.ui !== uiRev) return void location.reload();
+    if (data.ui) uiRev = data.ui;
     if (data.config) setConfig(data.config);
     if (data.values) store.set('values', data.values);
     if (data.screen) store.set('screen', data.screen);
@@ -265,6 +269,8 @@ function onLive(type, data) {
   } else if (type === 'value') {
     if (typeof data.source === 'string') setValue(data.source, data);
     else for (const [id, entry] of Object.entries(data || {})) setValue(id, entry || {});
+  } else if (type === 'reload') {
+    location.reload(); // POST /api/screen/reload, e.g. after a deploy
   } else if (type === 'screen') {
     store.set('screen', data.screen ?? data);
   } else if (type === 'config') {

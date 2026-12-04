@@ -527,6 +527,17 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (entry by long-press, edges to resize, ✥ to move, ⋯ for the sheet, swap, any screen); orchestrator (Claude) for save-on-each-change, refusing overlapping resizes, the autoflow freeze, and no history entry.
 * **Rationale**: "long press on a card to allow moving/resizing" / "i'd go with (a). i like a blend of some android features i've seen: long press goes into edit mode with edge borders and two icons at the top for "move" and "context"; drag the edge borders to resize; press and hold/drag the "move" icon on the top edge to move the card around; tap the "context" icon on the top edge to show the existing sheet actions" / "4. swap" / "5. yeah, any screen that can see it, even with no pin set". Orchestrator choices: TBD (pending his review).
 
+### The K88 is driven over the LAN: ssh deploys, self-reloading screens
+* **Status**: Accepted
+* **Context**: Development needed USB/adb for deploys, a shell, logs, screenshots and reloading Fully.
+* **Decision**:
+  - Termux runs sshd (:8022, keys only), started by the boot supervisor. `scripts/deploy --ssh` takes `$DECKWALL_SSH` (a wrapper with flags), uploads to the target's `$TMPDIR`, and restarts through the boot supervisor when present.
+  - The `/api/live` snapshot carries `ui`, a fingerprint of the UI files; a page reloads when it changes on reconnect, so a deploy's UI reaches every screen without adb. `POST /api/screen/reload` forces a reload (a `reload` live frame).
+  - Screenshots and starting Fully use adb over Wi-Fi (lost on reboot; USB once to restore). Reboot-proof screenshots are a follow-up.
+  - The tablet's deckwall node is named `k88`, so the laptop finds it by discovery (it is on DHCP).
+* **Decided by**: Shaun (LAN-only operation as an imminent priority, then "can you do the lan changes next? deploy, shell, etc...? that way i can unplug the tablet while development continues :)"); orchestrator (Claude) for the mechanisms.
+* **Rationale**: as quoted. Orchestrator: the fingerprint survives the reconnect race that a one-off reload event would lose; sshd keeps working across reboots, adb over Wi-Fi does not.
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

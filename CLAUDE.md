@@ -55,8 +55,8 @@ First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/
   - UI text goes in with `textContent` only.
 
 ## Device and deploy
-- `scripts/deploy --adb-termux [--worktree]` ships the code to the K88 and restarts the server under the Termux:Boot supervisor. `--worktree` ships uncommitted changes. Docs: `docs/deploy.md`.
-- On the K88, `~/projects/k88-tablet/tablet/tx '<cmd>'` runs a command in Termux.
+- **Deploy over the LAN (no USB):** `~/projects/k88-tablet/tablet/deploy [--worktree]` (ssh to Termux's sshd; screens reload themselves when the UI changed). Over USB: `scripts/deploy --adb-termux [--worktree]`. Both restart the server under the Termux:Boot supervisor. Docs: `docs/deploy.md`.
+- On the K88, `~/projects/k88-tablet/tablet/tx '<cmd>'` runs a command in Termux (adb if attached, else ssh); `tablet/shot` takes a screenshot (adb over Wi-Fi).
   - Logs: `~/deckwall-boot.log` and `~/deckwall-data/logs/server.log`.
 - **Fully Kiosk gotchas:**
   - It takes left-edge swipes for its own menu, so deckwall's left-edge gestures never arrive. Test gestures with the right edge, or turn Fully's swipe off.

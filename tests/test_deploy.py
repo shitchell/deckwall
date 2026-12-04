@@ -20,8 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEPLOY = os.path.join(ROOT, "scripts", "deploy")
 
 
-def run_deploy(*args, check=True, timeout=120, path_prepend=None):
-    env = dict(os.environ, PY=sys.executable)
+def run_deploy(*args, check=True, timeout=120, path_prepend=None, env_extra=None):
+    env = dict(os.environ, PY=sys.executable, **(env_extra or {}))
     if path_prepend:
         env["PATH"] = path_prepend + os.pathsep + env["PATH"]
     out = subprocess.run(
@@ -262,6 +262,47 @@ class LocalDeployTest(unittest.TestCase):
         self.assertEqual(
             sorted(os.listdir(self.tmp)),
             ["app", "app.log", "app.pid", "bin", "data", "ssh-hosts"],
+        )
+
+    def test_ssh_mode_takes_DECKWALL_SSH_and_the_targets_TMPDIR(self):
+        # A wrapper with its own flags (like k88-tablet's tablet/ssh); the archive goes
+        # to the target's $TMPDIR (Termux has no /tmp).
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir)
+        calls = os.path.join(self.tmp, "calls")
+        ttmp = os.path.join(self.tmp, "ttmp")
+        os.makedirs(ttmp)
+        stub = os.path.join(bindir, "myssh")
+        with open(stub, "w") as f:
+            f.write(
+                "#!/usr/bin/env bash\n"
+                'echo "$1 $2" >> %s\n'
+                "shift 2\n"
+                'echo "$*" >> %s.cmds\n'
+                'TMPDIR=%s exec bash -c "$*"\n' % (calls, calls, ttmp)
+            )
+        os.chmod(stub, 0o755)
+        port = free_port()
+        self.deploy("--no-restart")
+        with open(os.path.join(self.data, "config", "settings.json"), "w") as f:
+            json.dump({"discovery": {"enabled": False}}, f)
+        out = run_deploy(
+            "--ssh",
+            "k88",
+            "--worktree",
+            "--app-dir",
+            self.app,
+            "--data-dir",
+            self.data,
+            "--port",
+            str(port),
+            env_extra={"DECKWALL_SSH": stub + " --flag"},
+        ).stdout
+        self.assertIn("health ok", out)
+        with open(calls) as f:
+            self.assertEqual(set(f.read().split("\n")) - {""}, {"--flag k88"})
+        self.assertEqual(
+            os.listdir(ttmp), [], "the archive was written there, then removed"
         )
 
 

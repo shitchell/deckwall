@@ -2,7 +2,7 @@
 # Deploy deckwall to a device: ship the code, seed the data dir once, restart the server.
 #
 #   scripts/deploy --adb-termux [--serial S] [--albums-root PATH] [--open-fully]
-#   scripts/deploy --ssh HOST   [--app-dir DIR] [--data-dir DIR] [--port N]
+#   scripts/deploy --ssh HOST   [--app-dir DIR] [--data-dir DIR] [--port N]   ($DECKWALL_SSH: ssh command)
 #   scripts/deploy --local      [--app-dir DIR] [--data-dir DIR] [--port N]
 #   scripts/deploy --adb-termux --install-boot --boot-script FILE [--serial S]
 #   scripts/deploy --adb-termux --print-adb-steps [...]   # dry run: print, run nothing
@@ -373,15 +373,21 @@ install_boot() {
 }
 
 deploy_ssh() {
-    local remote_tar
+    # $DECKWALL_SSH replaces `ssh` (a wrapper with its own options, e.g. k88-tablet's
+    # tablet/ssh, which finds the tablet on the LAN). The archive goes to the target's
+    # $TMPDIR (Termux has no /tmp). The K88's boot supervisor, when present, restarts
+    # the server, as over adb; on other hosts the server starts directly.
+    local remote_tar tmp
+    read -r -a SSH <<<"${DECKWALL_SSH:-ssh}"
     make_work
     build_tarball "$WORK/app.tar.gz"
-    remote_tar="/tmp/deckwall-deploy-$$-$RANDOM.tar.gz"
-    ssh "$SSH_HOST" "cat > $remote_tar" <"$WORK/app.tar.gz"
+    tmp=$("${SSH[@]}" "$SSH_HOST" 'printf %s "${TMPDIR:-/tmp}"') || die "ssh $SSH_HOST failed"
+    remote_tar="$tmp/deckwall-deploy-$$-$RANDOM.tar.gz"
+    "${SSH[@]}" "$SSH_HOST" "cat > $remote_tar" <"$WORK/app.tar.gz"
     local rc=0
-    { emit_target_script "$APP_DIR" "$DATA_DIR" "$PORT" "$remote_tar" "$ALBUMS_ROOT" 0 "" "$RESTART"
-      echo "rm -f $remote_tar"; } | ssh "$SSH_HOST" bash -s || rc=$?
-    [[ "$rc" == 0 ]] || { ssh "$SSH_HOST" "rm -f $remote_tar" || true; die "target script failed (rc=$rc)"; }
+    { emit_target_script "$APP_DIR" "$DATA_DIR" "$PORT" "$remote_tar" "$ALBUMS_ROOT" 0 "$BOOT_PATH" "$RESTART"
+      echo "rm -f $remote_tar"; } | "${SSH[@]}" "$SSH_HOST" bash -s || rc=$?
+    [[ "$rc" == 0 ]] || { "${SSH[@]}" "$SSH_HOST" "rm -f $remote_tar" || true; die "target script failed (rc=$rc)"; }
 }
 
 deploy_local() {

@@ -11,6 +11,7 @@ stderr.
 import asyncio
 import copy
 import functools
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -37,6 +38,26 @@ from app.webhooks import Webhooks
 log = logging.getLogger(__name__)
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+
+
+def ui_revision(root=UI_DIR):
+    """A short fingerprint of the UI files (paths and contents). /api/live sends it in
+    every snapshot, and a page that sees it change reloads, so a deploy's new UI code
+    reaches every screen once it reconnects."""
+    h = hashlib.sha1()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            h.update(os.path.relpath(path, root).encode("utf-8") + b"\0")
+            try:
+                with open(path, "rb") as f:
+                    h.update(f.read())
+            except OSError:
+                pass
+    return h.hexdigest()[:12]
+
+
 CLIENT_TTL = 60.0  # a client that has not reported for this long no longer counts
 HOUSEKEEPING_EVERY = 15.0  # seconds between client-expiry checks
 PLUGIN_POLL_EVERY = 2.0
@@ -221,6 +242,7 @@ class App:
         self.router = api.build_router(self)
         if self.role == "home":
             self.router.mount_static("/ui/", UI_DIR)
+            self.ui_rev = ui_revision(UI_DIR)
         self.http = Server(
             self.router, max_body=self.max_body, max_connections=MAX_CONNECTIONS
         )

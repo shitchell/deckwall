@@ -57,13 +57,30 @@ The target needs `bash`, `tar`, `python3` (3.8+, or set `PY`), `pkill`/`pgrep`
    supervisor (`pkill -f .termux/boot/deckwall`, else it would restart the old server).
    Then every mode stops `app serve --data DATA` and waits for it to exit (`kill -9`
    after 10 s).
-4. **Start.** It refuses to start if something still listens on the port. adb mode: if
-   `~/.termux/boot/deckwall` exists, it starts that supervisor; otherwise it runs
+4. **Start.** It refuses to start if something still listens on the port. adb and ssh
+   modes: if `~/.termux/boot/deckwall` exists, it starts that supervisor; otherwise it runs
    `nohup APP/bin/deckwall serve --data DATA --port PORT`, logging to `APP.log` and
    writing the pid to `APP.pid`.
 5. **Verify.** It polls `http://127.0.0.1:PORT/api/health` **from the target** for up
    to 30 s. It accepts only `ok: true` with `uptime < 120 s`, so a leftover server can't
    pass. On failure it prints the tail of `APP.log` and exits non-zero.
+
+## ssh to Termux (the K88 without USB)
+
+The K88 also runs Termux's `sshd` (port 8022, keys only, started by the boot supervisor),
+so a deploy needs no cable:
+
+```sh
+DECKWALL_SSH=~/projects/k88-tablet/tablet/ssh scripts/deploy --ssh k88 [--worktree]
+# or, from k88-tablet: tablet/deploy [--worktree]
+```
+
+- `$DECKWALL_SSH` replaces `ssh` (it may carry flags). k88-tablet's `tablet/ssh` finds the
+  tablet on the LAN by its discovery broadcast (node name `k88`), since its IP is DHCP.
+- The archive goes to the target's `$TMPDIR` (Termux has no `/tmp`).
+- The boot supervisor restarts the server, as over adb.
+- Screens reload by themselves once they reconnect, when the UI code changed (the
+  snapshot's `ui` fingerprint, see `docs/api.md`). `POST /api/screen/reload` forces it.
 
 ## adb + Termux (the K88)
 

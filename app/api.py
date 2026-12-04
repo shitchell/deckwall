@@ -47,6 +47,7 @@ LIVE_TYPES = (
     "config.changed",
     "node.online",
     "node.offline",
+    "screen.reload",
 )
 LIVE_WHEN = "type in [%s]" % ", ".join("'%s'" % t for t in LIVE_TYPES)
 RUN_MAX_AGE = 5.0  # seconds a cached value counts as fresh for /run
@@ -669,6 +670,7 @@ def build_router(app):
                 "values": json_safe(app.scheduler.snapshot()),
                 "screen": app.screen.state(),
                 "nodes": await run(app.nodes.status),
+                "ui": getattr(app, "ui_rev", ""),
             }
         except BaseException:
             sub.close()
@@ -698,6 +700,8 @@ def build_router(app):
             return [("value", eid, json_safe(dict(entry, source=ev["source"])))]
         if t == "screen.changed":
             return [("screen", eid, ev["screen"])]
+        if t == "screen.reload":
+            return [("reload", eid, {})]
         if t in ("node.online", "node.offline"):
             return [("nodes", eid, await run(app.nodes.status))]
         if t != "config.changed":
@@ -784,6 +788,12 @@ def build_router(app):
     @route("GET", "/api/screen")
     async def get_screen(req):
         return Response.json(app.screen.state())
+
+    @route("POST", "/api/screen/reload")
+    async def screen_reload(req):
+        """Every open screen reloads its page (e.g. after a deploy shipped new UI code)."""
+        app.bus.emit("screen.reload")
+        return ok()
 
     @route("POST", "/api/screen")
     async def post_screen(req):

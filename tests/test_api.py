@@ -297,6 +297,14 @@ class SecretsAndAuthTest(ApiTestBase):
 
 
 class LiveTest(ApiTestBase):
+    def test_screen_reload_reaches_live_clients(self):
+        def trigger(_events):
+            status, _, body = self.req("POST", "/api/screen/reload")
+            self.assertEqual((status, body), (200, {"ok": True}))
+
+        events = self.srv.sse("/api/live", count=2, after=trigger)
+        self.assertEqual(events[1]["event"], "reload")
+
     def test_snapshot_then_value_and_config_deltas(self):
         self.put("sources", "greet", {"id": "greet", "kind": "static", "value": "hi"})
         status, _, entry = self.req("POST", "/api/sources/greet/refresh")
@@ -311,7 +319,11 @@ class LiveTest(ApiTestBase):
         events = self.srv.sse("/api/live", count=3, after=trigger)
         snap = events[0]
         self.assertEqual(snap["event"], "snapshot")
-        self.assertEqual(set(snap["data"]), {"config", "values", "screen", "nodes"})
+        self.assertEqual(
+            set(snap["data"]), {"config", "values", "screen", "nodes", "ui"}
+        )
+        # a fingerprint of the UI files: pages reload when it changes (a deploy)
+        self.assertRegex(snap["data"]["ui"], r"^[0-9a-f]{12}$")
         self.assertEqual(snap["data"]["values"]["greet"]["value"], "hi")
         self.assertEqual(snap["data"]["screen"]["dashboard"], "main")
         self.assertEqual(snap["data"]["nodes"], {"paired": [], "discovered": []})
@@ -922,3 +934,20 @@ class MiscHardeningTest(ApiTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UiRevisionTest(unittest.TestCase):
+    def test_changes_with_the_ui_files(self):
+        import tempfile
+
+        from app.server import ui_revision
+
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "js"))
+        with open(os.path.join(d, "js", "a.js"), "w") as f:
+            f.write("one")
+        first = ui_revision(d)
+        self.assertEqual(ui_revision(d), first)
+        with open(os.path.join(d, "js", "a.js"), "w") as f:
+            f.write("three")
+        self.assertNotEqual(ui_revision(d), first)

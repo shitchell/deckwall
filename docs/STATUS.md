@@ -22,8 +22,8 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 - **Turn off Fully Kiosk's left-edge swipe menu.** Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. (Decided 2026-12-04: change the Fully setting rather than widen deckwall's edge zone.)
 - **Set Fully's Start URL** to `http://localhost:8088/` (Fully settings → Web Content Settings → Start URL). Deploy only opens the page once.
 
-**⏭️ IMMINENT: LAN-only operation of the K88** (requested 2026-12-04)
-- Code deploys, a shell, logs, screenshots and reloading Fully still need USB/adb; only config works over the LAN. Plan: sshd in Termux (8022, started at boot) → `scripts/deploy --ssh`; a "reload screens" API event; a screenshot route (adb-over-Wi-Fi, Fully PLUS, or deckwall-side); a stable IP. Details in `~/TODO.md`.
+**LAN-only operation of the K88** (done 2026-12-04)
+- Deploys, a shell and logs go over ssh (Termux sshd :8022, started at boot): `k88-tablet/tablet/deploy`, `tablet/tx`. Screens reload themselves after a deploy that changes the UI. Screenshots and starting Fully use adb over Wi-Fi (`tablet/shot`, `tablet/adbw`), which needs USB once after each reboot (`adb tcpip 5555`).
 
 **Laptop servers**
 - *(Done 2026-12-04)* The work satellite runs as the systemd user service `deckwall-satellite` (`~/.config/systemd/user/deckwall-satellite.service`, `Restart=on-failure`, linger enabled), from the repo checkout. It starts at boot without a login. After changing satellite code: `systemctl --user restart deckwall-satellite`. Logs: `journalctl --user -u deckwall-satellite`, plus `logs/` in the data dir.
