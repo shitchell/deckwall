@@ -191,6 +191,11 @@ function renderAll() {
     empty.remove();
   }
   setRendered(next);
+  // Edit mode: leave it when the dashboard changed under it, else keep its frame on the card.
+  if (editMode && editMode.active()) {
+    if (!cardEls.has(editMode.active())) editMode.exit();
+    else requestAnimationFrame(() => editMode.sync());
+  }
 }
 
 function renderSources(only) {
@@ -365,9 +370,11 @@ rerender();
 import { bindGestures } from './gestures.js';
 import { createActions } from './actions.js';
 import { createChrome, dashboardSwitchToast } from './chrome.js';
+import { createEditMode } from './editmode.js';
 
-// Actions and chrome reference each other; the closures resolve at call time.
+// Actions, chrome and edit mode reference each other; the closures resolve at call time.
 let chrome = null;
+let editMode = null;
 const actions = createActions({
   store,
   api,
@@ -376,8 +383,22 @@ const actions = createActions({
     openMenu: (kind, ctx) => chrome.openMenu(kind, ctx),
     closeMenu: () => chrome.closeMenu(),
   },
+  edit: {
+    enter: (id) => editMode.enter(id),
+    exit: () => editMode.exit(),
+    active: () => editMode.active(),
+  },
 });
 chrome = createChrome({ store, run: actions.run });
+editMode = createEditMode({
+  store,
+  send: (method, path, body) => api.send(method, path, body),
+  toast: (t) => chrome.toast(t),
+  grid,
+  cardEl: (id) => cardEls.get(id) || null,
+  openSheet: (id) => chrome.openMenu('card', cardContext(id)),
+  currentDashboard: () => currentDashboard,
+});
 bindGestures({ store, cardContext, run: actions.run, openUrl: actions.open, onCardTap: actions.reportTap });
 // Android Back arrives as popstate (focus pushes a history entry): close a menu, else unfocus.
 window.addEventListener('popstate', () => actions.back());

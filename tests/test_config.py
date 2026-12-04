@@ -77,6 +77,7 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(d["menuIcon"]["corner"], "tr")
         self.assertEqual(len(d["gestures"]), 11)
         self.assertEqual(d["screen"]["dashboardSwitchToast"], "all")
+        self.assertEqual(d["layoutEdit"], {"enabled": True, "collision": "swap"})
         # dashboards switch with two fingers, so one-finger drags stay free to scroll
         for dir, which in (("left", "next"), ("right", "prev")):
             self.assertIn(

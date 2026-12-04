@@ -440,3 +440,132 @@ body.chrome-focused .chrome-edge {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ---- layout edit mode (js/editmode.js) ---- */
+
+.edit-scrim {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.35);
+  touch-action: none;
+}
+
+/* The card being edited rises above the scrim. */
+.card.edit-target {
+  z-index: 72;
+}
+
+.card.edit-moving {
+  z-index: 74;
+  opacity: 0.85;
+  transition: none;
+}
+
+.edit-frame {
+  position: fixed;
+  z-index: 75;
+  box-sizing: border-box;
+  border: 2px dashed var(--accent);
+  border-radius: var(--card-radius);
+  pointer-events: none;
+}
+
+.edit-frame.bad {
+  border-color: var(--bad);
+}
+
+/* Edges: wide touch strips along each side, with a short grip bar in the middle. */
+.edit-edge {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.edit-edge::after {
+  content: '';
+  position: absolute;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.edge-top,
+.edge-bottom {
+  left: 0;
+  right: 0;
+  height: 32px;
+}
+
+.edge-top {
+  top: -16px;
+}
+
+.edge-bottom {
+  bottom: -16px;
+}
+
+.edge-left,
+.edge-right {
+  top: 0;
+  bottom: 0;
+  width: 32px;
+}
+
+.edge-left {
+  left: -16px;
+}
+
+.edge-right {
+  right: -16px;
+}
+
+.edge-top::after,
+.edge-bottom::after {
+  top: 13px;
+  left: calc(50% - 22px);
+  width: 44px;
+  height: 6px;
+}
+
+/* The top grip sits beside the buttons, not under them. */
+.edge-top::after {
+  left: calc(50% + 70px);
+}
+
+.edge-left::after,
+.edge-right::after {
+  left: 13px;
+  top: calc(50% - 22px);
+  width: 6px;
+  height: 44px;
+}
+
+.edit-tools {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  display: flex;
+  gap: 12px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+}
+
+.edit-tools button {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  touch-action: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.edit-frame.moving .edit-edge {
+  display: none;
+}

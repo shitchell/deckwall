@@ -281,7 +281,7 @@ test('the default settings gestures (app/config.py) behave as designed', () => {
   const run = (g, extra = {}) => dispatch(g, { globalRules, ctx: ctx(g, extra) })?.do ?? null;
   const lp = { type: 'longpress', zones: ['empty', 'center-third'] };
   assert.deepEqual(run(lp), { menu: 'global' });
-  assert.deepEqual(run(lp, { card: { id: 'a' } }), { menu: 'card' });
+  assert.deepEqual(run(lp, { card: { id: 'a' } }), { edit: 'card' }, 'long-press a card: edit mode');
   const tapE = { type: 'tap', zones: ['empty', 'center-third'] };
   assert.equal(run(tapE, { ui: { focused: true } }), 'unfocus');
   assert.equal(run(tapE, { ui: { focused: false } }), null);

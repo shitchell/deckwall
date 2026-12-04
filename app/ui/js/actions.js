@@ -20,7 +20,7 @@ export function uiPath(k) {
 
 const enc = encodeURIComponent;
 
-export function createActions({ store, api, chrome, win = globalThis }) {
+export function createActions({ store, api, chrome, edit = null, win = globalThis }) {
   const toast = (t) => chrome.toast(String(t));
 
   function fail(e, what) {
@@ -139,6 +139,7 @@ export function createActions({ store, api, chrome, win = globalThis }) {
    */
   function back() {
     if (chrome.closeMenu && chrome.closeMenu()) return;
+    if (edit && edit.active()) return edit.exit();
     unfocus({ fromHistory: true });
   }
 
@@ -207,6 +208,12 @@ export function createActions({ store, api, chrome, win = globalThis }) {
       }
       if (!isObj(action)) return;
       if (has(action, 'menu')) return chrome.openMenu(action.menu, ctx);
+      if (has(action, 'edit')) {
+        // {"edit": "card"}: edit the context card's place on the dashboard (editmode.js)
+        if (!edit) return;
+        if (!ctx.card?.id) return toast('edit: no card here');
+        return edit.enter(ctx.card.id);
+      }
       if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
       if (has(action, 'theme')) return await theme(String(action.theme ?? ''));
       if (has(action, 'action')) return await sourceAction(action, ctx);

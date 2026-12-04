@@ -1,0 +1,236 @@
+// Layout edit mode (the `{"edit": "card"}` action, a long-press by default): the card
+// gets a frame with four draggable edges (resize) and two buttons on its top edge:
+// ✥ (hold and drag to move; dropping on a card swaps them, see
+// settings.layoutEdit.collision) and ⋯ (the card's sheet). Every change saves the
+// dashboard's layout for the current orientation at once. A tap outside the card ends
+// edit mode. Geometry lives in editlayout.js (pure, unit-tested); this is the DOM.
+//
+// The frame, its edges and the scrim are chrome ([data-chrome]): the gesture recogniser
+// ignores them, and touch-action: none keeps the browser from panning mid-drag.
+import { cellAt, resizePlace, movePlace, layoutFromRects } from './editlayout.js';
+
+const EDGES = ['top', 'right', 'bottom', 'left'];
+
+function mk(tag, cls, text) {
+  const e = document.createElement(tag);
+  e.className = cls;
+  e.setAttribute('data-chrome', 'edit');
+  if (text) e.textContent = text;
+  return e;
+}
+
+/**
+ * createEditMode({store, send, toast, grid, cardEl, openSheet, currentDashboard})
+ *   send(method, path, body) -> Promise (the API); cardEl(id) -> the card element;
+ *   openSheet(id) opens the card sheet; currentDashboard() -> the shown dashboard id.
+ * -> {enter(id), exit(), active() -> id | null, sync()}
+ */
+export function createEditMode({ store, send, toast, grid, cardEl, openSheet, currentDashboard }) {
+  const scrim = mk('div', 'edit-scrim');
+  const frame = mk('div', 'edit-frame');
+  const edges = EDGES.map((side) => {
+    const e = mk('div', `edit-edge edge-${side}`);
+    e.dataset.edge = side;
+    return e;
+  });
+  const tools = mk('div', 'edit-tools');
+  const moveBtn = mk('button', 'edit-move', '✥'); // ✥
+  const ctxBtn = mk('button', 'edit-ctx', '⋯'); // ⋯
+  moveBtn.type = ctxBtn.type = 'button';
+  moveBtn.setAttribute('aria-label', 'Move card');
+  ctxBtn.setAttribute('aria-label', 'Card actions');
+  tools.append(moveBtn, ctxBtn);
+  frame.append(...edges, tools);
+  scrim.hidden = frame.hidden = true;
+  document.body.append(scrim, frame);
+
+  let id = null; // the card being edited
+  let state = null; // {dashId, orientation, grid, place, dash}
+  let drag = null;
+
+  const settings = () => store.get('config.settings') || {};
+
+  function box() {
+    const r = grid.getBoundingClientRect();
+    const cs = getComputedStyle(grid);
+    return { left: r.left, top: r.top, width: r.width, height: r.height, pad: parseFloat(cs.paddingLeft) || 0, gap: parseFloat(cs.columnGap) || 0 };
+  }
+
+  /** The layout being edited: the dashboard's, or one made from the cards on screen. */
+  function load() {
+    const dashId = currentDashboard();
+    const dash = store.get(`config.dashboards.${dashId}`);
+    if (!dash) return null;
+    const orientation = store.context().orientation;
+    const lay = dash.layouts && dash.layouts[orientation];
+    if (lay && Array.isArray(lay.grid) && lay.place) {
+      return { dashId, dash, orientation, grid: lay.grid, place: { ...lay.place } };
+    }
+    // Autoflow: freeze what the screen shows into a layout first.
+    const rects = {};
+    for (const cid of dash.cards || []) {
+      const el = cardEl(cid);
+      if (el && !el.hidden) rects[cid] = el.getBoundingClientRect();
+    }
+    const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
+    const made = layoutFromRects(rects, box(), cols);
+    return { dashId, dash, orientation, grid: made.grid, place: made.place };
+  }
+
+  function place(el, p) {
+    el.style.gridColumn = `${p[0] + 1} / span ${p[2]}`;
+    el.style.gridRow = `${p[1] + 1} / span ${p[3]}`;
+  }
+
+  function applyAll(p) {
+    if (state.grid) {
+      grid.classList.remove('autoflow');
+      grid.style.gridTemplateColumns = `repeat(${state.grid[0]}, minmax(0, 1fr))`;
+      grid.style.gridTemplateRows = `repeat(${state.grid[1]}, minmax(0, 1fr))`;
+    }
+    for (const [cid, pl] of Object.entries(p)) {
+      const el = cardEl(cid);
+      if (el) place(el, pl);
+    }
+  }
+
+  /** Put the frame over the card (after layout changes, scrolls, rotation). */
+  function sync() {
+    if (!id) return;
+    const el = cardEl(id);
+    if (!el) return exit();
+    const r = el.getBoundingClientRect();
+    Object.assign(frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  }
+
+  async function save(next) {
+    const lay = { grid: state.grid, place: next };
+    const dash = { ...state.dash, layouts: { ...(state.dash.layouts || {}), [state.orientation]: lay } };
+    const before = state.dash;
+    state.dash = dash;
+    state.place = { ...next };
+    store.set(`config.dashboards.${state.dashId}`, dash); // render now; the server echoes it
+    try {
+      await send('PUT', `/api/config/dashboards/${encodeURIComponent(state.dashId)}`, dash);
+    } catch (e) {
+      store.set(`config.dashboards.${state.dashId}`, before);
+      state.dash = before;
+      toast(`layout not saved: ${e && e.message ? e.message : e}`);
+    }
+  }
+
+  function enter(cardId) {
+    if (settings().layoutEdit?.enabled === false) return toast('layout editing is off (settings: layoutEdit)');
+    const s = load();
+    if (!s || !(cardId in s.place)) return toast('this card has no place on the dashboard');
+    id = cardId;
+    state = s;
+    applyAll(state.place);
+    document.body.classList.add('editing');
+    for (const el of document.querySelectorAll('.card.edit-target')) el.classList.remove('edit-target');
+    cardEl(id)?.classList.add('edit-target');
+    scrim.hidden = frame.hidden = false;
+    requestAnimationFrame(sync);
+  }
+
+  function exit() {
+    if (!id) return;
+    cardEl(id)?.classList.remove('edit-target');
+    id = null;
+    state = null;
+    drag = null;
+    frame.classList.remove('bad', 'moving');
+    scrim.hidden = frame.hidden = true;
+    document.body.classList.remove('editing');
+  }
+
+  // ---- resize: drag an edge -----------------------------------------------------
+  for (const e of edges) {
+    e.addEventListener('pointerdown', (ev) => {
+      if (!id) return;
+      ev.preventDefault();
+      e.setPointerCapture(ev.pointerId);
+      drag = { kind: 'resize', edge: e.dataset.edge, pointer: ev.pointerId, start: { ...state.place }, next: null };
+    });
+    e.addEventListener('pointermove', (ev) => {
+      if (!drag || drag.kind !== 'resize' || ev.pointerId !== drag.pointer) return;
+      const cell = cellAt(ev.clientX, ev.clientY, box(), state.grid);
+      drag.next = resizePlace(drag.start, state.grid, id, drag.edge, cell);
+      frame.classList.toggle('bad', !drag.next);
+      applyAll(drag.next || drag.start);
+      sync();
+    });
+    const end = (ev) => {
+      if (!drag || drag.kind !== 'resize' || ev.pointerId !== drag.pointer) return;
+      const { next, start } = drag;
+      drag = null;
+      frame.classList.remove('bad');
+      const changed = next && JSON.stringify(next[id]) !== JSON.stringify(start[id]);
+      if (changed) save(next);
+      else applyAll(start);
+      requestAnimationFrame(sync);
+    };
+    e.addEventListener('pointerup', end);
+    e.addEventListener('pointercancel', end);
+  }
+
+  // ---- move: hold and drag ✥ ----------------------------------------------------
+  moveBtn.addEventListener('pointerdown', (ev) => {
+    if (!id) return;
+    ev.preventDefault();
+    moveBtn.setPointerCapture(ev.pointerId);
+    const r = cardEl(id).getBoundingClientRect();
+    drag = { kind: 'move', pointer: ev.pointerId, x0: ev.clientX, y0: ev.clientY, rect: r, next: null };
+    frame.classList.add('moving');
+    cardEl(id).classList.add('edit-moving');
+  });
+  moveBtn.addEventListener('pointermove', (ev) => {
+    if (!drag || drag.kind !== 'move' || ev.pointerId !== drag.pointer) return;
+    const dx = ev.clientX - drag.x0;
+    const dy = ev.clientY - drag.y0;
+    const t = `translate(${dx}px, ${dy}px)`;
+    cardEl(id).style.transform = t;
+    frame.style.transform = t;
+    // Where the card's top-left cell would land: half a cell in from its corner.
+    const b = box();
+    const half = (b.width - 2 * b.pad) / state.grid[0] / 2;
+    const cell = cellAt(drag.rect.left + dx + half, drag.rect.top + dy + half, b, state.grid);
+    drag.next = movePlace(state.place, state.grid, id, cell, settings().layoutEdit?.collision || 'swap');
+    frame.classList.toggle('bad', !drag.next && (cell.col !== state.place[id][0] || cell.row !== state.place[id][1]));
+  });
+  const endMove = (ev) => {
+    if (!drag || drag.kind !== 'move' || ev.pointerId !== drag.pointer) return;
+    const { next } = drag;
+    drag = null;
+    const el = cardEl(id);
+    el.style.transform = '';
+    el.classList.remove('edit-moving');
+    frame.style.transform = '';
+    frame.classList.remove('moving', 'bad');
+    if (next) {
+      applyAll(next);
+      save(next);
+    }
+    requestAnimationFrame(sync);
+  };
+  moveBtn.addEventListener('pointerup', endMove);
+  moveBtn.addEventListener('pointercancel', endMove);
+
+  // ---- ⋯ and leaving ------------------------------------------------------------
+  ctxBtn.addEventListener('click', () => {
+    const cid = id;
+    exit();
+    if (cid) openSheet(cid);
+  });
+  // A tap on the scrim leaves (pointer events, not click: a click is not always
+  // synthesised after the pointer captures used by the drags).
+  let scrimDown = null;
+  scrim.addEventListener('pointerdown', (ev) => (scrimDown = { x: ev.clientX, y: ev.clientY }));
+  scrim.addEventListener('pointerup', (ev) => {
+    if (scrimDown && Math.hypot(ev.clientX - scrimDown.x, ev.clientY - scrimDown.y) < 12) exit();
+    scrimDown = null;
+  });
+  window.addEventListener('resize', () => requestAnimationFrame(sync));
+
+  return { enter, exit, sync, active: () => id };
+}

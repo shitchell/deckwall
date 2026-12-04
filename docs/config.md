@@ -480,6 +480,7 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `"reload"` | reload the page |
 | `"dismiss-show"` | dismiss the active show overlay |
 | `{"menu": "global" \| "card"}` | open the drawer / the context card's sheet |
+| `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`), ⋯ opens its sheet, a tap outside ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen) |
 | `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
 | `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
 | `{"action": NAME, "args": {...}}` | invoke the card source's action; `args` are templates |
@@ -511,6 +512,8 @@ where the default is an object means "use the default".
 | `chrome.<name>` | `{}` | merge rule spec for UI chrome: `menu-icon`, `drawer`, `sheet`, `scrim`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner` (v0's `menu` is now the drawer and sheet) |
 | `gestures` | see [defaults](#gestures-and-actions) | global gesture rules |
 | `screen.manualHold` | `"30m"` | how long a manual dashboard choice lasts |
+| `layoutEdit.enabled` | `true` | long-press edit mode on/off |
+| `layoutEdit.collision` | `"swap"` | a card moved onto another: `swap` or `refuse` |
 | `screen.dashboardSwitchToast` | `"all"` | toast the dashboard's title on a switch: `all`, `manual` (by hand only) or `off` |
 | `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
 | `photos.fit` | `"cover"` | `cover` (fill, cropping) or `contain` (show the whole photo) for slideshow cards (not `image` cards); see [photo fit](#photo-fit) |

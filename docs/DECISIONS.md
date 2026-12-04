@@ -516,6 +516,17 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun.
 * **Rationale**: "can we detect a 2 finger swipe? that way scrolling (even future horizontal) is fine?" / "i would have toasts show on every switch, even automatic. but i'd say that any tie you have to ask, it should be a config, even if an advanced one." ("tie" = "time") / "and sure, i can dig titles :)" / naming: "call it dashboardSwitchToast, though?" and "they should be the same name".
 
+### Long-press edit mode: resize by edges, move by ✥ with swap, ⋯ for the sheet
+* **Status**: Accepted
+* **Decision**:
+  - The default long-press on a card runs `{"edit": "card"}`. The card gets a dashed frame with four draggable edges (resize, snapping to cells) and two buttons on its top edge: ✥ (hold and drag to move) and ⋯ (the card sheet, which long-press used to open). A tap outside ends it.
+  - Each change saves the dashboard's layout for the current orientation (`PUT /api/config/dashboards/{id}`); an autoflow dashboard first gets a layout from its cards' on-screen positions.
+  - A drop onto a card swaps the two when the result fits (`settings.layoutEdit.collision`: `swap` default, or `refuse`); a resize into another card is refused. `settings.layoutEdit.enabled` turns it off.
+  - Any screen that shows the dashboard can edit, PIN or not; writes follow the API's normal auth.
+  - No history entry: Back exits edit mode if the browser sends one.
+* **Decided by**: Shaun (entry by long-press, edges to resize, ✥ to move, ⋯ for the sheet, swap, any screen); orchestrator (Claude) for save-on-each-change, refusing overlapping resizes, the autoflow freeze, and no history entry.
+* **Rationale**: "long press on a card to allow moving/resizing" / "i'd go with (a). i like a blend of some android features i've seen: long press goes into edit mode with edge borders and two icons at the top for "move" and "context"; drag the edge borders to resize; press and hold/drag the "move" icon on the top edge to move the card around; tap the "context" icon on the top edge to show the existing sheet actions" / "4. swap" / "5. yeah, any screen that can see it, even with no pin set". Orchestrator choices: TBD (pending his review).
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

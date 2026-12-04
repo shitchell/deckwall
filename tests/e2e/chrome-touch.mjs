@@ -169,6 +169,17 @@ async function main() {
       return r;
     };
 
+    // Long-press enters layout edit mode; its ⋯ button opens the card sheet.
+    const btnCenter = (sel) => page.evaluate((q) => {
+      const r = document.querySelector(q).getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    }, sel);
+    async function sheetFor(id) {
+      await longpress(...(await center(id)));
+      await waitFor(() => page.evaluate(() => document.body.classList.contains('editing')));
+      await tap(...(await btnCenter('.edit-ctx')));
+    }
+
     await page.goto(base + '/');
     await page.waitForSelector('.card[data-card="todo"]');
     await sleep(800);
@@ -240,6 +251,47 @@ async function main() {
     await settled();
     await swipe(200, H / 2, 20, H / 2);
     await waitFor(async () => !(await isOpen('.chrome-drawer')));
+    await settled();
+
+    // ---- layout edit mode: resize by an edge, move with swap, ⋯, tap out ---------
+    await api('PUT', '/api/config/dashboards/edit', {
+      id: 'edit', cards: ['todo', 'weather', 'hn'],
+      layouts: { landscape: { grid: [2, 2], place: { todo: [0, 0, 1, 1], weather: [1, 0, 1, 1], hn: [0, 1, 1, 1] } } },
+    });
+    await api('POST', '/api/screen', { dashboard: 'edit' });
+    await waitFor(() => page.evaluate(() => document.body.dataset.dashboard === 'edit'));
+    await settled();
+    const placeOf = async (cid) => (await api('GET', '/api/config/dashboards/edit')).layouts.landscape.place[cid];
+    const editing = () => page.evaluate(() => document.body.classList.contains('editing'));
+    await longpress(...(await center('weather')));
+    check(await waitFor(editing), 'long-press on a card enters edit mode');
+    await shot('touch-edit');
+    // weather's bottom edge down into the free cell: 1x2
+    const [jx, jb] = await page.evaluate(() => {
+      const r = document.querySelector('.edit-frame').getBoundingClientRect();
+      return [r.left + r.width / 4, r.bottom];
+    });
+    await swipe(jx, jb, jx, H - 60, 400, 12);
+    check(await waitFor(async () => JSON.stringify(await placeOf('weather')) === '[1,0,1,2]'), `dragging the bottom edge resizes and saves (${JSON.stringify(await placeOf('weather'))})`);
+    await tap(20, H / 2); // the scrim
+    check(await waitFor(async () => !(await editing())), 'a tap outside leaves edit mode');
+    // todo dragged by ✥ onto hn: they swap
+    await longpress(...(await center('todo')));
+    await waitFor(editing);
+    await settled();
+    const [mx, my] = await btnCenter('.edit-move');
+    await touch('touchStart', [[mx, my]]);
+    await sleep(80);
+    for (let i = 1; i <= 12; i++) {
+      await sleep(30);
+      await touch('touchMove', [[mx, my + ((H / 2) * i) / 12]]);
+    }
+    await touch('touchEnd', []);
+    check(await waitFor(async () => JSON.stringify(await placeOf('todo')) === '[0,1,1,1]' && JSON.stringify(await placeOf('hn')) === '[0,0,1,1]'), 'dragging ✥ onto another card swaps them');
+    await tap(W - 20, H / 2);
+    await waitFor(async () => !(await editing()));
+    await api('POST', '/api/screen', { dashboard: 'main' });
+    await waitFor(() => page.evaluate(() => document.body.dataset.dashboard === 'main'));
     await settled();
 
     // ---- two-finger swipes switch dashboards, with a toast; one finger doesn't --
@@ -401,8 +453,9 @@ async function main() {
     if (process.env.DEBUG_TOUCH) {
       await page.evaluate(() => { window.__ev = []; for (const t of ['pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'click', 'popstate']) (t === 'popstate' ? window : document).addEventListener(t, (e) => window.__ev.push(`${t}@${e.target.className || e.target.tagName}`), true); });
     }
-    await longpress(...(await center('btc')));
-    check(await waitFor(() => isOpen('.chrome-sheet')), 'long-press on a card opens its bottom sheet');
+    await sheetFor('btc');
+    check(await waitFor(() => isOpen('.chrome-sheet')), 'long-press, then ⋯, opens the card sheet');
+    check(!(await page.evaluate(() => document.body.classList.contains('editing'))), 'and leaves edit mode');
     if (process.env.DEBUG_TOUCH) console.log(await page.evaluate(() => JSON.stringify({ ev: window.__ev, st: history.state, sheet: document.querySelector('.chrome-sheet').className })));
     await settled();
     const labels = await page.$$eval('.chrome-sheet .chrome-item', (bs) => bs.map((b) => b.textContent));
@@ -412,7 +465,7 @@ async function main() {
     check(await waitFor(async () => !(await isOpen('.chrome-sheet'))), 'swipe down closes the sheet');
     await settled();
 
-    await longpress(...(await center('btc')));
+    await sheetFor('btc');
     await waitFor(() => isOpen('.chrome-sheet'));
     await settled();
     const hideBtn = await page.evaluate(() => {
@@ -431,7 +484,7 @@ async function main() {
     check(hist.state === null || !hist.state.menu, `no menu entry left in history (state ${JSON.stringify(hist.state)}, length ${hist.len} from ${startLen})`);
 
     // Focus from the sheet: the follow-up waits for the menu pop, so Back unfocuses.
-    await longpress(...(await center('todo')));
+    await sheetFor('todo');
     await waitFor(() => isOpen('.chrome-sheet'));
     await settled();
     const focusBtn = await page.evaluate(() => {

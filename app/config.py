@@ -101,11 +101,14 @@ DEFAULT_SETTINGS = {
         # Draw a circle anywhere (a glitter trail follows the finger): the menu.
         {"gesture": "circle", "do": {"menu": "global"}},
         {"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"},
-        {"gesture": "longpress", "when": "card.id", "do": {"menu": "card"}},
+        # Long-press a card: edit its place (move, resize; the ⋯ button has the card sheet).
+        {"gesture": "longpress", "when": "card.id", "do": {"edit": "card"}},
         {"gesture": "tap", "when": "ui.focused && !card.focused", "do": "unfocus"},
     ],
     # dashboardSwitchToast: show the dashboard's title on a switch: "all", "manual" (by hand only), "off"
     "screen": {"manualHold": "30m", "dashboardSwitchToast": "all"},
+    # Long-press edit mode: on/off, and what a drop onto another card does ("swap" or "refuse").
+    "layoutEdit": {"enabled": True, "collision": "swap"},
     "show": {"defaultTtl": "15m", "history": 20},
     # How slideshow cards fit photos; a card's options override. (Not the image view.)
     # fit: cover | contain; letterbox (empty space when contained): black | transparent | blur
