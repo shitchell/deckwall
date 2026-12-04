@@ -23,17 +23,17 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 4 | events | ✅ 1d13ca7 |
 | 5 | httpd | ✅ 61a348c |
 | 6 | config | ✅ 3f93a2e |
-| 7 | albums | fixing review items (ImageMagick content-sniff CRITICAL, concurrency) |
+| 7 | albums | ✅ 30af94e |
 | 8 | sources + actions | ✅ 39f07bf |
 | 9 | plugins | ✅ e7db839 |
 | 10 | scheduler | ✅ 2806cb5 |
-| 11 | api/server | fixed + re-checked; commits with T7 |
-| 12 | cli | fixed (token binding); commits with T11 |
+| 11 | api/server | ✅ c2058bb |
+| 12 | cli | ✅ 02f119b |
 | 13 | ui core | ✅ d86955b |
 | 14 | views | ✅ d86955b |
 | 15 | gestures/demo | ✅ d86955b |
-| 16 | settings/e2e | fixing review items (passes on real Chromium 106) |
-| 17 | deploy K88 | A (script, local dry run) done; device steps wait for the tablet |
+| 16 | settings/e2e | ✅ 6ebbbe7 |
+| 17 | deploy K88 | A ✅ adb643d; device run waits for the tablet |
 | 18 | work satellite | ✅ A 6ce2b0e, B live run + fix b2b0588 |
 
 ## Notes to pass to later tasks
@@ -48,6 +48,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
 
 ## Log
+- 04:00 All v0 tasks committed except the on-device deploy. Full suite: 559 Python + 545 JS tests green. Both local nodes restarted on the final code (Jira 20 / ADO builds 10 ok). Final cross-module review running.
 - 03:40 T18B live: real Jira and ADO data on the work dashboard via the satellite. Fixed the ado-workitems cross-project link bug. T16 passes e2e on real Chromium 106.
 - 02:40 UI batch committed (T13–T15; 544 JS tests). Review catches: cubic markdown regex (24 s → 35 ms), sandboxed-iframe API access (CSP + server checks), touch swipes swallowed by scrollable cards, prototype pollution via ui keys. Remaining: T7 fixes, T11 implementing, then T12, T16, T18B.
 - 01:30 T6, T8 and T9 committed (secret redaction, stale-checklist guard, same-second reload fix). T11 started. T14 in review; T7 and T10 fixing.
