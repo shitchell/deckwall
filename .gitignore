@@ -4,3 +4,4 @@ __pycache__/
 node_modules/
 tests/e2e/out/
 data-demo/
+CLAUDE.local.md
