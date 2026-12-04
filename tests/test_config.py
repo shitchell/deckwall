@@ -116,7 +116,9 @@ class TestDefaults(unittest.TestCase):
             d["server"], {"port": 8088, "maxBodyMB": 64, "allowedHosts": []}
         )
         self.assertEqual(d["show"], {"defaultTtl": "15m", "history": 20})
-        self.assertEqual(d["screen"], {"manualHold": "30m", "dashboardSwitchToast": "all"})
+        self.assertEqual(
+            d["screen"], {"manualHold": "30m", "dashboardSwitchToast": "all"}
+        )
 
 
 class TestSettings(TmpStoreCase):
