@@ -20,15 +20,15 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 7 | albums | fixing review items (ImageMagick content-sniff CRITICAL, concurrency) |
 | 8 | sources + actions | ✅ 39f07bf |
 | 9 | plugins | ✅ e7db839 |
-| 10 | scheduler | fixing review items (context wake, robustness) |
+| 10 | scheduler | ✅ 2806cb5 |
 | 11 | api/server | implementing |
 | 12 | cli | — |
-| 13 | ui core | implementing |
-| 14 | views | in review |
-| 15 | gestures/demo | — |
+| 13 | ui core | ✅ d86955b |
+| 14 | views | ✅ d86955b |
+| 15 | gestures/demo | ✅ d86955b |
 | 16 | settings/e2e | — |
 | 17 | deploy K88 | deferred (tablet dead) |
-| 18 | work satellite | — (creds staged: Jira ✓, ADO work ✓) |
+| 18 | work satellite | A (plugins) ✅ 6ce2b0e; B (live run) waits on T11 |
 
 ## Notes to pass to later tasks
 - T11: the SSE writer must skip the `id:` line when an event has no `id` (the bus's `subscriber.dropped` marker carries `last_id` instead).
@@ -42,6 +42,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
 
 ## Log
+- 02:40 UI batch committed (T13–T15; 544 JS tests). Review catches: cubic markdown regex (24 s → 35 ms), sandboxed-iframe API access (CSP + server checks), touch swipes swallowed by scrollable cards, prototype pollution via ui keys. Remaining: T7 fixes, T11 implementing, then T12, T16, T18B.
 - 01:30 T6, T8 and T9 committed (secret redaction, stale-checklist guard, same-second reload fix). T11 started. T14 in review; T7 and T10 fixing.
 - 00:40 G2 complete (T2–T5 committed). T8 in review; T9, T10, T13 and T14 implementing; T6 and T7 fixing review findings.
 - 00:05 Reviews returned fixes for T3, T4 and T5; maxBodyMB default lowered to 64. G3 (T6, T7) started early.
