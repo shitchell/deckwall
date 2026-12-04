@@ -34,6 +34,7 @@ The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
 | `jira-search` | `jql` | `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC` |
 | | `max` | 20 (clamped to 1–100) |
 | | `fields` | `""`: extra comma-separated Jira field ids, returned raw per issue under `fields` |
+| | `total` | `false`; `true` returns `{items, total}`, `total` being every match (`POST /rest/api/3/search/approximate-count`), for a chip like `{{data.total}}` |
 | `ado-workitems` | `wiql` | my items not in Closed/Done/Removed, newest change first |
 | | `project` | the `ado_project` secret |
 | | `max` | 20 (clamped to 1–200) |

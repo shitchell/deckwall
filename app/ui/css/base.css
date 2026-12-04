@@ -632,3 +632,15 @@ body[data-focus-mode="fullscreen"] .card.focused {
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
   color: #fff;
 }
+
+/* The circle gesture's glitter trail (js/circle.js): shown only while it sparkles. */
+canvas.sparkles {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  display: none;
+  pointer-events: none;
+  z-index: 1000;
+}

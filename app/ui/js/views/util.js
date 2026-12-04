@@ -57,3 +57,10 @@ export function fitFontSize(chars, max = 'var(--font-size-display)', heightCap =
   if (heightCap) parts.push(heightCap);
   return `min(${parts.join(', ')})`;
 }
+
+// The rows of a list-like value: an array, or the `items` of {items: [...], ...} (a
+// source that also returns e.g. a total). Anything else is no rows.
+export function itemsOf(data) {
+  if (Array.isArray(data)) return data;
+  return isObj(data) && Array.isArray(data.items) ? data.items : [];
+}

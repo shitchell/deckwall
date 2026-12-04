@@ -497,6 +497,15 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (filter muted chats out); orchestrator (Claude) for a hand-kept list, as Graph can't detect mutes.
 * **Rationale**: "ah, i have those chats muted, so they don't typically show up. can we filter such chats out?"
 
+### UX pass 1: Jira total, no menu icon, right-edge and circle gestures open the menu
+* **Status**: Accepted
+* **Decision**:
+  - The Jira chip shows every match (`total: true` → `{items, total}` from `search/approximate-count`); `list`/`table` and tap-to-open accept `{items: [...]}`. Titles: "Jira", "To Do".
+  - The tablet hides the menu icon (`menuIcon.style` `display: none`).
+  - Defaults: a swipe in from the right edge opens the drawer (when nothing is focused), and a new `circle` gesture opens it from anywhere. Circles are tracked from touch events (the grid's `pan-y` makes the browser cancel pointer events mid-stroke) and draw a sparkle trail once the stroke has turned 90°; the canvas is hidden when idle.
+* **Decided by**: Shaun (total count, titles, hide the icon, right-edge swipe, a circle with a glittery trail); orchestrator (Claude) for the touch-event tracker, the recogniser thresholds and the sparkle look.
+* **Rationale**: "i agree on the jira chip count. can probably also reove the ": mine" from the title. I would switch "Today" to "To Do". i would like to look at a different gesture for the menu icon. maybe just hide it, and swipe in fro the right shows it? i was also thinking something like drawing a circle in the iddle of the screen with a glittery trailing effect around your finger which opens the menu would be cool :p"
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

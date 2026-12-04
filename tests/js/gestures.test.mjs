@@ -292,11 +292,14 @@ test('the default settings gestures (app/config.py) behave as designed', () => {
   assert.deepEqual(run(sl, { card: { id: 'a', focused: false } }), { dashboard: 'next' });
   assert.deepEqual(run(sr), { dashboard: 'prev' });
   assert.equal(run(sl, { ui: { focused: true }, card: { id: 'a', focused: true } }), null, 'no switching while focused');
-  // Edge swipes never switch dashboards. In from the left edge opens the drawer.
+  // Edge swipes never switch dashboards. In from either edge opens the drawer
+  // (Fully Kiosk takes the left edge, so the right one matters on the K88).
   const inL = { type: 'swipe', dir: 'right', zones: ['empty', 'left-edge', 'left-third'] };
   const inR = { type: 'swipe', dir: 'left', zones: ['empty', 'right-edge', 'right-third'] };
   assert.deepEqual(run(inL), { menu: 'global' });
-  assert.equal(run(inR), null);
+  assert.deepEqual(run(inR), { menu: 'global' });
+  // A circle anywhere, over a card or not, opens the drawer too.
+  assert.deepEqual(run({ type: 'circle', dir: 'cw', zones: ['card', 'center-third'] }, { card: { id: 'a' } }), { menu: 'global' });
   // Back gesture: in from either side edge unfocuses, over the card or the backdrop
   // (fullscreen focus has no outside to tap).
   const focused = { ui: { focused: true }, card: { id: 'a', focused: true } };
@@ -314,6 +317,11 @@ test('the default settings gestures (app/config.py) behave as designed', () => {
 function fakeEl(attrs) {
   return { getAttribute: (k) => (k in attrs ? attrs[k] : null) };
 }
+
+test('itemFromElement unwraps {items: [...]}', () => {
+  const data = { total: 9, items: [{ key: 'A-1', url: 'u1' }, { key: 'A-2', url: 'u2' }] };
+  assert.deepEqual(itemFromElement(fakeEl({ 'data-item': '1' }), data), data.items[1]);
+});
 
 test('itemFromElement maps data-item to the source value element', () => {
   const data = [{ id: '0', text: 'a', done: false }, { id: '3', text: 'b', done: true }];

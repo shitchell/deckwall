@@ -208,6 +208,8 @@ class _Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"null")
         req = self._record(body)
+        if req["path"] == "/jira/rest/api/3/search/approximate-count":
+            return self._send(200, {"count": 74})
         if req["path"].endswith("/_apis/wit/wiql"):
             if self.server.mode == "empty":
                 items = []
@@ -324,6 +326,16 @@ class JiraTest(_Base):
             },
         )
         self.assertEqual(req["auth"], basic("me@example.com", JIRA_TOKEN))
+
+    def test_total_option_wraps_items_with_the_full_count(self):
+        out = self.fetch("jira-search", {"total": True, "jql": "project = OPS"})
+        self.assertEqual(out["total"], 74)
+        self.assertEqual([i["key"] for i in out["items"]], ["OPS-12", "OPS-7"])
+        count = [r for r in self.server.requests if r["method"] == "POST"]
+        self.assertEqual(len(count), 1)
+        self.assertEqual(count[0]["path"], "/jira/rest/api/3/search/approximate-count")
+        self.assertEqual(count[0]["body"], {"jql": "project = OPS"})
+        self.assertEqual(count[0]["auth"], basic("me@example.com", JIRA_TOKEN))
 
     def test_options_override_jql_max_and_add_fields(self):
         out = self.fetch(

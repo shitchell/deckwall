@@ -91,6 +91,14 @@ DEFAULT_SETTINGS = {
             "when": "ui.focused",
             "do": "unfocus",
         },
+        # Also in from the right edge (Fully Kiosk keeps the left edge for itself).
+        {
+            "gesture": {"type": "swipe", "dir": "left", "zone": "right-edge"},
+            "when": "!ui.focused",
+            "do": {"menu": "global"},
+        },
+        # Draw a circle anywhere (a glitter trail follows the finger): the menu.
+        {"gesture": "circle", "do": {"menu": "global"}},
         {"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"},
         {"gesture": "longpress", "when": "card.id", "do": {"menu": "card"}},
         {"gesture": "tap", "when": "ui.focused && !card.focused", "do": "unfocus"},

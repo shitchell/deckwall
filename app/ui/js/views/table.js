@@ -4,7 +4,7 @@
 //   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
-import { h, toStr, opts, isObj, getPath } from './util.js';
+import { h, toStr, opts, isObj, getPath, itemsOf } from './util.js';
 
 export function columnsFor(rows, options) {
   if (Array.isArray(options && options.columns)) {
@@ -132,7 +132,7 @@ function cell(c, r) {
 }
 
 function render(el, data, card) {
-  const rows = Array.isArray(data) ? data : [];
+  const rows = itemsOf(data);
   const cols = columnsFor(rows, opts(card));
   const table = h('table', 'view-table');
   const thead = h('thead');

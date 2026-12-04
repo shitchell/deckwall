@@ -1,9 +1,9 @@
-// list view: strings or {text|title, sub, id, done, url}. A checklist when
+// list view: strings or {text|title, sub, id, done, url} (or {items: [...]}, see itemsOf). A checklist when
 // options.checklist is set or any item has a boolean `done`.
 //   options.lead: a template rendered per item with {item, data, card} and shown bold
 //   before the text, e.g. "{{item.key}}" for Jira. Plain text (no markdown); an empty
 //   result is left out.
-import { h, toStr, opts, isObj } from './util.js';
+import { h, toStr, opts, isObj, itemsOf } from './util.js';
 import { render as renderTemplate } from '../template.js';
 
 export function normalizeItems(data) {
@@ -17,7 +17,8 @@ export function normalizeItems(data) {
 
 function render(el, data, card) {
   const o = opts(card);
-  const items = normalizeItems(data);
+  const rows = itemsOf(data);
+  const items = normalizeItems(rows);
   const checklist = !!o.checklist || items.some((it) => typeof it.done === 'boolean');
   const ul = h('ul', checklist ? 'view-list checklist' : 'view-list');
   items.forEach((it, i) => {
@@ -27,7 +28,7 @@ function render(el, data, card) {
     if (it.url) li.setAttribute('data-url', toStr(it.url));
     if (checklist) li.appendChild(h('span', 'check', it.done ? '☑' : '☐'));
     const body = h('span', 'body');
-    const lead = typeof o.lead === 'string' && o.lead ? renderTemplate(o.lead, { item: data[i], data, card }).trim() : '';
+    const lead = typeof o.lead === 'string' && o.lead ? renderTemplate(o.lead, { item: rows[i], data, card }).trim() : '';
     const line = h('span', 'text');
     if (lead) {
       line.appendChild(h('b', 'lead', lead));

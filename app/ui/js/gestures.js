@@ -5,6 +5,7 @@
 // settings.gestures (last match wins). Only settings rules are `trusted`
 // (allowed to run `js` actions).
 import { matches } from './expr.js';
+import { bindCircle } from './circle.js';
 
 export const TAP_SLOP_PX = 10;
 export const SWIPE_MAX_MS = 600;
@@ -15,6 +16,7 @@ export const CORNER_PX = 64;
  * createRecognizer({longPressMs, swipeMinPx, onGesture, setTimeout, clearTimeout})
  * Feed it down/move/up({id, x, y, t, primary?, target?}) and cancel(p?). It emits
  * {type: 'tap' | 'longpress' | 'swipe', dir?, x, y, target, duration}, where x/y are
+ * (circles come from circle.js: {type: 'circle', dir: 'cw'|'ccw', x, y = the centre, r})
  * the START point (zones and the target card are judged where the finger landed).
  * Longpress fires from a timer while the finger is still down.
  */
@@ -210,6 +212,7 @@ export function itemFromElement(el, data) {
   if (!el) return null;
   const idx = Number.parseInt(el.getAttribute('data-item'), 10);
   if (!Number.isInteger(idx) || idx < 0) return null;
+  if (!Array.isArray(data) && data && Array.isArray(data.items)) data = data.items; // {items, total}
   if (Array.isArray(data) && idx < data.length) {
     const v = data[idx];
     return v !== null && typeof v === 'object' ? v : { text: v, index: idx };
@@ -251,6 +254,7 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
   }
 
   function handle(g) {
+    if (g.type === 'swipe' && circle.justCircled()) return; // that stroke was a circle
     const target = g.target;
     const cardEl = target && target.closest ? target.closest('.card[data-card]') : null;
     const cardId = cardEl ? cardEl.dataset.card : null;
@@ -271,6 +275,21 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     const hit = dispatch(g, { cardRules, globalRules: settings().gestures, ctx });
     if (hit) run(hit.do, ctx, { trusted: hit.trusted });
   }
+
+  // The circle gesture has its own tracker (see circle.js); it is on while any rule
+  // (global or card) uses it.
+  const usesCircle = (rules) =>
+    Array.isArray(rules) && rules.some((r) => r && (r.gesture === 'circle' || r.gesture?.type === 'circle'));
+  const circle = bindCircle({
+    enabled: () =>
+      usesCircle(settings().gestures) ||
+      Object.values(store.get('config.cards') || {}).some((c) => usesCircle(c && c.on)),
+    onCircle: (c) => {
+      const target = document.elementFromPoint(c.x, c.y) || c.target;
+      if (target && target.closest && target.closest('[data-chrome], dialog')) return;
+      handle({ type: 'circle', dir: c.dir, x: c.x, y: c.y, r: c.r, target });
+    },
+  });
 
   const ignored = (e) => {
     const t = e.target;

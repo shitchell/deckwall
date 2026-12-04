@@ -234,6 +234,44 @@ async function main() {
     await settled();
     check(await page.evaluate(() => getComputedStyle(document.querySelector('.chrome-drawer')).visibility === 'hidden'), 'closed drawer is hidden');
 
+    // In from the right edge opens it too (Fully Kiosk keeps the left edge).
+    await swipe(W - 4, H / 2, W - 300, H / 2);
+    check(await waitFor(() => isOpen('.chrome-drawer')), 'swipe in from the right edge opens the drawer');
+    await settled();
+    await swipe(200, H / 2, 20, H / 2);
+    await waitFor(async () => !(await isOpen('.chrome-drawer')));
+    await settled();
+
+    // ---- the circle gesture: opens the drawer, with a glitter trail -------------
+    async function circle(cx, cy, r, ms = 700, steps = 36, turns = 1) {
+      await touch('touchStart', [[cx + r, cy]]);
+      let sparkled = false;
+      for (let i = 1; i <= steps; i++) {
+        await sleep(ms / steps);
+        const a = (2 * Math.PI * turns * i) / steps;
+        await touch('touchMove', [[cx + r * Math.cos(a), cy + r * Math.sin(a)]]);
+        if (!sparkled) sparkled = await page.evaluate(() => getComputedStyle(document.querySelector('canvas.sparkles') || document.body).display === 'block');
+      }
+      await touch('touchEnd', []);
+      return sparkled;
+    }
+    // over a card whose body scrolls (todo): the browser pans, pointer events cancel,
+    // and the touch-event tracker still sees the whole circle
+    const [tx, ty] = await center('todo');
+    const sparkled = await circle(tx, ty, 90);
+    check(sparkled, 'the circle stroke shows the glitter trail while drawing');
+    check(await waitFor(() => isOpen('.chrome-drawer')), 'a circle over a card opens the drawer');
+    check((await focused()) === null, 'and does not focus the card');
+    await shot('touch-circle');
+    await swipe(200, H / 2, 20, H / 2);
+    await waitFor(async () => !(await isOpen('.chrome-drawer')));
+    await settled();
+    // a plain vertical drag: no trail, no drawer
+    await swipe(W / 2, H / 2 + 150, W / 2, H / 2 - 150, 400, 12);
+    await sleep(300);
+    check(!(await isOpen('.chrome-drawer')), 'a vertical drag does not open the drawer');
+    check(await page.evaluate(() => getComputedStyle(document.querySelector('canvas.sparkles')).display === 'none'), 'and leaves no trail');
+
     // Scrim swipe and scrim tap close it too.
     await tap(...(await page.evaluate(() => { const b = document.querySelector('.chrome-menu-icon').getBoundingClientRect(); return [b.left + 20, b.top + 20]; })));
     check(await waitFor(() => isOpen('.chrome-drawer')), 'the menu icon opens the drawer');

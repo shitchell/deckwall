@@ -334,6 +334,16 @@ test('list lead: a template per item, shown bold before the text', () => {
   assert.equal(el.querySelector('.lead'), null);
 });
 
+test('list and table also take {items: [...]} (e.g. with a total beside them)', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const data = { total: 74, items: [{ key: 'A-1', title: 'one' }, { key: 'A-2', title: 'two' }] };
+  views.list.render(el, data, card('list', { lead: '{{item.key}}' }), {});
+  assert.deepEqual(el.querySelectorAll('.text').map((e) => e.textContent), ['A-1 one', 'A-2 two']);
+  views.table.render(el, data, card('table', { columns: ['key'] }), {});
+  assert.equal(el.querySelector('tbody').querySelectorAll('tr').length, 2);
+});
+
 test('html view uses a sandboxed iframe without allow-same-origin', () => {
   const doc = installFakeDOM();
   const el = doc.createElement('div');

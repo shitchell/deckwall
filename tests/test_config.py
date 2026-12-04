@@ -75,7 +75,17 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(d["swipeMinPx"], 60)
         self.assertEqual(d["focus"], {"mode": "zoom", "margin": 48})
         self.assertEqual(d["menuIcon"]["corner"], "tr")
-        self.assertEqual(len(d["gestures"]), 9)
+        self.assertEqual(len(d["gestures"]), 11)
+        # a circle anywhere, or a swipe in from the right edge, opens the menu
+        self.assertIn({"gesture": "circle", "do": {"menu": "global"}}, d["gestures"])
+        self.assertIn(
+            {
+                "gesture": {"type": "swipe", "dir": "left", "zone": "right-edge"},
+                "when": "!ui.focused",
+                "do": {"menu": "global"},
+            },
+            d["gestures"],
+        )
         self.assertEqual(d["albums"]["screenMax"], 1280)
         self.assertEqual(d["auth"], {"sessionDays": 365})
         self.assertEqual(d["node"], {"role": "home", "name": None})
