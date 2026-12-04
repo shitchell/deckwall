@@ -176,6 +176,14 @@ Functions (identical in Python and JS):
   - `undo() -> {"kind", "id", "op"}`, `backups() -> list`.
   - `on_change(cb)`: `cb(kind, id, op)` is called after every successful write.
   - `secrets`: an object with `get(name)`, `set(name, value)`, `delete(name)` and `names()`.
+- **Decisions from the T6 review:**
+  - `raw_settings()` returns exactly what's stored.
+  - `patch_settings(partial)` deep-merges a partial into the stored settings; a JSON `null` deletes a key, reverting it to the default.
+  - `put_settings` replaces the stored settings wholesale.
+  - `problems()` lists config files that failed to load.
+  - Secret-ish values (PIN hash, API tokens, node tokens) live in the secrets store under reserved `_`-prefixed names that are hidden from `names()`. They are never in settings, backups or API responses.
+  - `get` and `delete` never reach settings.
+  - API: `GET /api/config/settings` → `{"raw", "effective", "problems"}`; `PUT` replaces the stored settings; `PATCH` merges.
 - Writes are atomic: write a temp file in the same dir, `fsync`, `os.replace`.
 - Before each write or delete, the previous file content (or an "absent" marker) is saved to `.backups/<seq>-<kind>-<id>.json` together with a manifest line. Undo restores the newest entry and pops it. Only the last 100 are kept.
 - `validate(kind, obj) -> list[str]` gives human-readable error strings. `put` raises `ValidationError(errors)` when the list is non-empty. Minimal schemas:
@@ -209,9 +217,9 @@ DEFAULT_SETTINGS = {
   "screen": {"manualHold": "30m"},
   "show": {"defaultTtl": "15m", "history": 20},
   "albums": {"root": None, "cache": None, "screenMax": 1280, "thumbMax": 320, "quality": 85, "scanEvery": "60s"},
-  "auth": {"pin": None, "tokens": [], "sessionDays": 365},
-  "node": {"role": "home", "name": None, "token": None},
-  "nodes": {},                    # name -> {"url": ..., "token": ...}
+  "auth": {"sessionDays": 365},  # PIN hash and API tokens live in secrets (_auth.pin, _auth.tokens)
+  "node": {"role": "home", "name": None},   # node token lives in secrets (_node.token)
+  "nodes": {},                    # name -> {"url": ...}; tokens in secrets (_nodes.<name>.token)
   "discovery": {"enabled": True, "port": 8089, "every": "10s"},
   "server": {"port": 8088, "maxBodyMB": 64},   # uploads are held in memory at ~2x; the tablet has 2 GB
 }
