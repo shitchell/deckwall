@@ -1,0 +1,13 @@
+{
+  "label": "Midnight",
+  "preview": {"bg": "#0f1420", "card": "#1a2130", "accent": "#5aa9ff"},
+  "vars": {
+    "--bg": "#0f1420",
+    "--fg": "#e6e9ef",
+    "--muted": "#8a93a6",
+    "--accent": "#5aa9ff",
+    "--card-bg": "#1a2130",
+    "--chip-bg": "rgba(0, 0, 0, 0.35)",
+    "--card-style": "solid"
+  }
+}

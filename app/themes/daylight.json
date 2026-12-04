@@ -1,0 +1,26 @@
+{
+  "label": "Daylight",
+  "preview": {"bg": "#e9edf3", "card": "#ffffff", "accent": "#1f6fd1"},
+  "vars": {
+    "--bg": "#e9edf3",
+    "--fg": "#1b2230",
+    "--muted": "#5d6678",
+    "--accent": "#1f6fd1",
+    "--ok": "#1e8a56",
+    "--warn": "#b7790f",
+    "--bad": "#c93636",
+    "--card-bg": "#ffffff",
+    "--chip-bg": "rgba(0, 0, 0, 0.08)",
+    "--shadow": "0 1px 6px rgba(0, 0, 0, 0.12)",
+    "--surface-1": "#f4f6fa",
+    "--surface-2": "#ffffff",
+    "--surface-3": "#ffffff",
+    "--outline": "#c5ccd8",
+    "--elevation-1": "0 1px 3px rgba(0, 0, 0, 0.12)",
+    "--elevation-2": "0 3px 8px rgba(0, 0, 0, 0.14)",
+    "--elevation-3": "0 8px 24px rgba(0, 0, 0, 0.18)",
+    "--glass-tint": "rgba(255, 255, 255, 0.6)",
+    "--glass-border": "rgba(0, 0, 0, 0.08)",
+    "--card-style": "solid"
+  }
+}

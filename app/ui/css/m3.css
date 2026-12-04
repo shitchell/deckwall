@@ -1,0 +1,179 @@
+/* Material-3-style building blocks on deckwall's own theme variables: surfaces,
+   elevation, shape, type scale, a CSS-only ripple, motion and reduced motion.
+   Components opt in by class (e.g. class="surface-2 elevation-2 shape-l"), so the
+   drawer, sheets, toasts and settings page all follow the theme editor.
+   Hand-rolled (no library, no web fonts); Chromium 106 safe. */
+
+/* ---- surfaces (fill + text) ---- */
+
+.surface-1 {
+  background: var(--surface-1);
+  color: var(--fg);
+}
+
+.surface-2 {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.surface-3 {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+
+/* ---- elevation ---- */
+
+.elevation-1 { box-shadow: var(--elevation-1); }
+.elevation-2 { box-shadow: var(--elevation-2); }
+.elevation-3 { box-shadow: var(--elevation-3); }
+
+/* ---- shape ---- */
+
+.shape-s { border-radius: var(--radius-s); }
+.shape-m { border-radius: var(--radius-m); }
+.shape-l { border-radius: var(--radius-l); }
+
+.outline { border: 1px solid var(--outline); }
+
+.divider {
+  height: 1px;
+  margin: 8px 0;
+  border: 0;
+  background: var(--outline);
+}
+
+/* ---- type scale ---- */
+
+.type-display {
+  font-size: var(--font-size-display);
+  font-weight: 400;
+  line-height: 1.1;
+}
+
+.type-title {
+  font-size: var(--font-size-title);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.type-body {
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+}
+
+.type-label {
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* ---- controls ---- */
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--font-size-label);
+  font-weight: 500;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.btn-filled {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.btn-tonal {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+
+/* ---- motion helpers: a surface sliding or fading in ---- */
+
+.motion-enter {
+  animation: m3-enter var(--motion-medium) var(--ease);
+}
+
+.motion-enter-slow {
+  animation: m3-enter var(--motion-slow) var(--ease);
+}
+
+@keyframes m3-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* ---- ripple (CSS only) ----
+   A circle centred on the element: hidden and shrunk to 0 while pressed, it grows
+   and fades out on release. transform + opacity only, so it is composited, not
+   repainted. Cards get it too (tap feedback); focused cards don't. */
+
+.ripple,
+.card:not(.focused) {
+  position: relative;
+  overflow: hidden;
+}
+
+.ripple::after,
+.card:not(.focused)::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 50%;
+  width: 200%;
+  padding-top: 200%;
+  margin: -100% 0 0 -100%;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: scale(1);
+  transition: transform var(--motion-slow) var(--ease), opacity var(--motion-medium) var(--ease);
+  pointer-events: none;
+}
+
+.ripple:active::after,
+.card:not(.focused):active::after {
+  opacity: 0.12;
+  transform: scale(0);
+  transition: none;
+}
+
+body.bare .card::after {
+  display: none;
+}
+
+/* ---- reduced motion: no animations, transitions are instant (this also turns the
+   slideshow crossfade, an inline transition, into a cut) ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .ripple::after,
+  .card::after {
+    display: none;
+  }
+}

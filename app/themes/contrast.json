@@ -1,0 +1,21 @@
+{
+  "label": "High contrast",
+  "preview": {"bg": "#000000", "card": "#000000", "accent": "#ffd400"},
+  "vars": {
+    "--bg": "#000000",
+    "--fg": "#ffffff",
+    "--muted": "#d6d6d6",
+    "--accent": "#ffd400",
+    "--ok": "#3dff8f",
+    "--warn": "#ffd400",
+    "--bad": "#ff5c5c",
+    "--card-bg": "#000000",
+    "--chip-bg": "#000000",
+    "--shadow": "none",
+    "--surface-1": "#000000",
+    "--surface-2": "#0d0d0d",
+    "--surface-3": "#1a1a1a",
+    "--outline": "#ffffff",
+    "--card-style": "outlined"
+  }
+}

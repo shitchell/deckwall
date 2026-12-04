@@ -26,6 +26,7 @@
   --surface-1: #161c2a;
   --surface-2: #1e2637;
   --surface-3: #273044;
+  --outline: #3a4459;
   --elevation-1: 0 1px 3px rgba(0, 0, 0, 0.3);
   --elevation-2: 0 3px 8px rgba(0, 0, 0, 0.35);
   --elevation-3: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -74,12 +75,41 @@ html, body {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  background: var(--bg);
   color: var(--fg);
   font-family: var(--font);
+  font-size: var(--font-size-body);
   -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* The colour sits on html (the canvas); body stays transparent so the image layer
+   below shows through. */
+html {
+  background: var(--bg);
+}
+
+/* ---- dashboard background (image or gradient, fit, dim, blur) ----
+   One fixed layer behind everything: it is painted once and composited, so neither
+   its blur nor the cards' glass re-rasterises it while cards change. The dim is a
+   flat gradient over the image in the same layer. The negative margin pushes the
+   blurred, faded edges off-screen (an invalid calc, e.g. a unitless 0, just leaves
+   the margin at 0). */
+body::before {
+  content: "";
+  position: fixed;
+  z-index: -1;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  margin: calc(var(--bg-blur) * -2);
+  background-image: linear-gradient(rgba(0, 0, 0, var(--bg-dim)), rgba(0, 0, 0, var(--bg-dim))), var(--bg-image);
+  background-size: auto, var(--bg-size);
+  background-repeat: no-repeat, var(--bg-repeat);
+  background-position: center, var(--bg-position);
+  filter: blur(var(--bg-blur));
+  pointer-events: none;
 }
 
 [hidden] {
@@ -138,10 +168,53 @@ body.bare #grid {
   transition: background var(--transition), color var(--transition);
 }
 
+/* ---- card styles: data-card-style is set by card.js from the resolved --card-style
+   (CSS cannot select on a custom property's value). solid = the rule above. ---- */
+
+.card[data-card-style="tonal"] {
+  background: var(--surface-2);
+  box-shadow: none;
+}
+
+.card[data-card-style="outlined"] {
+  background: var(--surface-1);
+  border: 1px solid var(--outline);
+  box-shadow: none;
+}
+
+/* Glass without backdrop-filter = the solid card plus the hairline edge. */
+.card[data-card-style="glass"] {
+  border: 1px solid var(--glass-border);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card[data-card-style="glass"] {
+    background: var(--glass-tint);
+    box-shadow: none;
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+  }
+}
+
+/* Opaque full-bleed views (photos, images, pages) hide the glass behind them, so a
+   blur there would re-run on every crossfade frame for nothing: solid instead. */
+.card[data-card-style="glass"][data-view="slideshow"],
+.card[data-card-style="glass"][data-view="image"],
+.card[data-card-style="glass"][data-view="html"] {
+  background: var(--card-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Bare (photo frame) dashboards: full-bleed, and never a blur behind a full-screen
+   slideshow. */
 body.bare .card {
   padding: 0;
+  border: 0;
   border-radius: 0;
   box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .card-title {
@@ -200,6 +273,15 @@ body.bare .card-title {
   width: 90vw;
   height: 90vh;
   z-index: 50;
+  box-shadow: var(--elevation-3);
+  animation: m3-focus-in var(--motion-medium) var(--ease);
+}
+
+@keyframes m3-focus-in {
+  from {
+    opacity: 0.6;
+    transform: scale(0.96);
+  }
 }
 
 body[data-focus-mode="fullscreen"] .card.focused {
@@ -220,7 +302,7 @@ body[data-focus-mode="fullscreen"] .card.focused {
 }
 
 .bn-value {
-  font-size: 3rem;
+  font-size: var(--font-size-display);
   font-weight: 600;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
@@ -289,6 +371,59 @@ body[data-focus-mode="fullscreen"] .card.focused {
 .view-kv .k {
   color: var(--muted);
   font-weight: normal;
+}
+
+.view-clock {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35em;
+  height: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-local {
+  margin-bottom: 0.2em;
+}
+
+.clock-big {
+  font-size: var(--font-size-display);
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.clock-date,
+.clock-label,
+.clock-hint {
+  color: var(--muted);
+}
+
+.clock-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 0.6em;
+  align-items: baseline;
+}
+
+.clock-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clock-time {
+  font-size: 1.4em;
+  font-weight: 600;
+  text-align: right;
+}
+
+.clock-hint {
+  grid-column: 1 / -1;
+  font-size: 0.8em;
+}
+
+.clock-hint:empty {
+  display: none;
 }
 
 .view-logtail {
