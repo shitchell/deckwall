@@ -209,7 +209,7 @@ DEFAULT_SETTINGS = {
   "node": {"role": "home", "name": None, "token": None},
   "nodes": {},                    # name -> {"url": ..., "token": ...}
   "discovery": {"enabled": True, "port": 8089, "every": "10s"},
-  "server": {"port": 8088, "maxBodyMB": 200},
+  "server": {"port": 8088, "maxBodyMB": 64},   # uploads are held in memory at ~2x; the tablet has 2 GB
 }
 ```
 
