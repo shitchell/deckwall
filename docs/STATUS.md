@@ -35,6 +35,8 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - T11: validate `when` up front with `expr.parse` and return 400 on a bad filter (the bus silently matches nothing).
 - T11: use `httpd.content_disposition()` for zip downloads; pass `max_body=maxBodyMB*1024*1024` (default now 64).
 - T11: emit snapshots, not live dicts (e.g. `screen.changed`).
+- T11: §1.9's `settings.auth.pin` / `settings.node.token` now live in secrets (`_auth.pin`, `_auth.tokens`, `_node.token`, `_nodes.<name>.token`), per the §1.6 T6-review decisions. `undo()` returns None when empty → 409. Map albums `.status` errors straight through. Run config writes, album media and zip in the executor.
+- T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
 
 ## Log
 - 00:05 Reviews returned fixes for T3, T4 and T5; maxBodyMB default lowered to 64. G3 (T6, T7) started early.
