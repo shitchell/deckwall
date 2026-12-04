@@ -242,6 +242,35 @@ async function main() {
     await waitFor(async () => !(await isOpen('.chrome-drawer')));
     await settled();
 
+    // ---- two-finger swipes switch dashboards, with a toast; one finger doesn't --
+    const touch2 = (type, pts) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1 })),
+    });
+    async function swipe2(dx, ms = 250, steps = 10) {
+      const p0 = [[W / 2 - 60, H / 2], [W / 2 + 60, H / 2 + 30]];
+      await touch2('touchStart', p0);
+      for (let i = 1; i <= steps; i++) {
+        await sleep(ms / steps);
+        await touch2('touchMove', p0.map(([x, y]) => [x + (dx * i) / steps, y]));
+      }
+      await touch2('touchEnd', []);
+    }
+    const dashNow = () => page.evaluate(() => document.body.dataset.dashboard);
+    const before = await dashNow();
+    await swipe(W / 2 + 200, H / 2, W / 2 - 200, H / 2);
+    await sleep(400);
+    check((await dashNow()) === before, `a one-finger swipe leaves the dashboard alone (${before})`);
+    await swipe2(-320);
+    check(await waitFor(async () => (await dashNow()) !== before), 'a two-finger swipe left switches dashboard');
+    const after = await dashNow();
+    const toastText = await waitFor(() => page.evaluate(() => [...document.querySelectorAll('.chrome-toast')].map((t) => t.textContent).join('|')));
+    check(toastText.includes(after), `the switch toasts the new dashboard (${toastText})`);
+    await swipe2(320);
+    check(await waitFor(async () => (await dashNow()) === before), 'a two-finger swipe right switches back');
+    await api('POST', '/api/screen', { dashboard: 'main' });
+    await waitFor(async () => (await dashNow()) === 'main');
+    await settled();
+
     // ---- the circle gesture: opens the drawer, with a glitter trail -------------
     async function circle(cx, cy, r, ms = 700, steps = 36, turns = 1) {
       await touch('touchStart', [[cx + r, cy]]);

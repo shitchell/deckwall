@@ -95,6 +95,16 @@ export function themePickNeedsConfirm(current) {
 const dashLabel = (d, id) => (d && (d.label || d.title)) || id;
 
 /**
+ * The toast text for a dashboard switch, or null. mode = settings.screen.dashboardSwitchToast: "all"
+ * (default), "manual" (switched by hand only) or "off". Never on first load.
+ */
+export function dashboardSwitchToast({ mode = 'all', prev, next, manual, dashboards = {} }) {
+  if (!prev || !next || prev === next || mode === 'off') return null;
+  if (mode === 'manual' && !manual) return null;
+  return dashLabel(dashboards[next], next);
+}
+
+/**
  * The drawer's content as data:
  * {dashboards: [{id, label, current, do}], auto, photoFrame | null,
  *  themes: [{id, label, current, swatch, do}], pages: [{label, do}],

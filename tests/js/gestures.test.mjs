@@ -6,6 +6,7 @@ import {
   createRecognizer,
   zonesAt,
   cardZonesAt,
+  twoFingerSwipe,
   gestureMatches,
   pickAction,
   dispatch,
@@ -287,11 +288,13 @@ test('the default settings gestures (app/config.py) behave as designed', () => {
   const tapC = { type: 'tap', zones: ['card', 'center-third'] };
   assert.equal(run(tapC, { card: { id: 'a', focused: false }, ui: { focused: false } }), 'focus');
   assert.equal(run(tapC, { card: { id: 'b', focused: false }, ui: { focused: true } }), 'unfocus');
-  const sl = { type: 'swipe', dir: 'left', zones: ['card', 'center-third'] };
-  const sr = { type: 'swipe', dir: 'right', zones: ['empty', 'center-third'] };
+  // Dashboards switch with a two-finger swipe; a one-finger drag is left to scrolling.
+  const sl = { type: 'swipe', dir: 'left', fingers: 2, zones: ['card', 'center-third'] };
+  const sr = { type: 'swipe', dir: 'right', fingers: 2, zones: ['empty', 'center-third'] };
   assert.deepEqual(run(sl, { card: { id: 'a', focused: false } }), { dashboard: 'next' });
   assert.deepEqual(run(sr), { dashboard: 'prev' });
   assert.equal(run(sl, { ui: { focused: true }, card: { id: 'a', focused: true } }), null, 'no switching while focused');
+  assert.equal(run({ type: 'swipe', dir: 'left', zones: ['card', 'center-third'] }, { card: { id: 'a' } }), null, 'one finger: no switch');
   // Edge swipes never switch dashboards. In from either edge opens the drawer
   // (Fully Kiosk takes the left edge, so the right one matters on the K88).
   const inL = { type: 'swipe', dir: 'right', zones: ['empty', 'left-edge', 'left-third'] };
@@ -360,4 +363,25 @@ test('cardZonesAt: 64 px corners of the card the finger landed on', () => {
   // a card smaller than two corners: the nearer corner only
   assert.deepEqual(cardZonesAt(10, 10, { left: 0, top: 0, width: 100, height: 100 }), ['card-tl']);
   assert.deepEqual(cardZonesAt(1, 1, null), []);
+});
+
+test('gestureMatches: fingers (default 1) must agree', () => {
+  const two = { type: 'swipe', dir: 'left', fingers: 2, zones: [] };
+  const one = { type: 'swipe', dir: 'left', zones: [] };
+  assert.equal(gestureMatches({ type: 'swipe', dir: 'left', fingers: 2 }, two), true);
+  assert.equal(gestureMatches({ type: 'swipe', dir: 'left', fingers: 2 }, one), false);
+  assert.equal(gestureMatches({ type: 'swipe', dir: 'left' }, two), false, 'a one-finger rule ignores two fingers');
+  assert.equal(gestureMatches({ type: 'swipe', dir: 'left' }, one), true);
+  assert.equal(gestureMatches('swipe', two), true, 'the bare type matches any finger count');
+});
+
+test('twoFingerSwipe: both fingers travel the same way, far and fast enough', () => {
+  const start = [{ x: 300, y: 600 }, { x: 420, y: 640 }];
+  const left = [{ x: 140, y: 610 }, { x: 250, y: 650 }];
+  assert.deepEqual(twoFingerSwipe(start, left, 300, 60), { dir: 'left', dx: -165, dy: 10 });
+  assert.equal(twoFingerSwipe(start, left, 900, 60), null, 'too slow');
+  assert.equal(twoFingerSwipe(start, [{ x: 280, y: 600 }, { x: 400, y: 640 }], 200, 60), null, 'too short');
+  // a pinch: the fingers move apart, not together
+  assert.equal(twoFingerSwipe(start, [{ x: 200, y: 600 }, { x: 520, y: 640 }], 200, 60), null, 'pinch');
+  assert.deepEqual(twoFingerSwipe(start, [{ x: 300, y: 400 }, { x: 420, y: 430 }], 200, 60).dir, 'up');
 });

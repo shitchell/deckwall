@@ -506,6 +506,16 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (total count, titles, hide the icon, right-edge swipe, a circle with a glittery trail); orchestrator (Claude) for the touch-event tracker, the recogniser thresholds and the sparkle look.
 * **Rationale**: "i agree on the jira chip count. can probably also reove the ": mine" from the title. I would switch "Today" to "To Do". i would like to look at a different gesture for the menu icon. maybe just hide it, and swipe in fro the right shows it? i was also thinking something like drawing a circle in the iddle of the screen with a glittery trailing effect around your finger which opens the menu would be cool :p"
 
+### Two-finger swipes switch dashboards; a toast names the new one; dashboard titles
+* **Status**: Accepted
+* **Decision**:
+  - Default dashboard switching moves from one-finger to two-finger swipes (`{"type": "swipe", "dir": …, "fingers": 2}`); one-finger drags are left to scrolling. Two-finger swipes are tracked from touch events (the pointer recogniser ignores multi-touch); a pinch doesn't count.
+  - `settings.screen.dashboardSwitchToast` (`all` default, `manual`, `off`) toasts the new dashboard's title through the one existing toast (`chrome.toast`), including on rule-driven switches.
+  - Dashboards take an optional `title` (menu and toast; default: the id).
+  - A behaviour choice asked of Shaun becomes a setting (rule added to `CLAUDE.md`).
+* **Decided by**: Shaun.
+* **Rationale**: "can we detect a 2 finger swipe? that way scrolling (even future horizontal) is fine?" / "i would have toasts show on every switch, even automatic. but i'd say that any tie you have to ask, it should be a config, even if an advanced one." ("tie" = "time") / "and sure, i can dig titles :)" / naming: "call it dashboardSwitchToast, though?" and "they should be the same name".
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

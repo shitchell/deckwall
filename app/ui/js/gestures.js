@@ -156,10 +156,29 @@ export function cardZonesAt(x, y, rect) {
   return v && h ? [`card-${v}${h}`] : [];
 }
 
-/** A rule's `gesture` ("tap" or {type, dir?, zone?}) against a recognised gesture {type, dir, zones}. */
+/**
+ * Two fingers down at `starts`, up at `ends` ([{x, y}, {x, y}]) after `ms`: a swipe when
+ * both moved the same way at least `minPx` (by their average) within SWIPE_MAX_MS, and
+ * their spread barely changed (not a pinch). -> {dir, dx, dy} or null.
+ */
+export function twoFingerSwipe(starts, ends, ms, minPx) {
+  if (!(starts?.length === 2 && ends?.length === 2) || !(ms < SWIPE_MAX_MS)) return null;
+  const d = [0, 1].map((i) => ({ x: ends[i].x - starts[i].x, y: ends[i].y - starts[i].y }));
+  const dx = (d[0].x + d[1].x) / 2;
+  const dy = (d[0].y + d[1].y) / 2;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < minPx) return null;
+  const spread = (p) => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  if (Math.abs(spread(ends) - spread(starts)) > Math.max(Math.abs(dx), Math.abs(dy)) * 0.6) return null;
+  if (d[0].x * d[1].x + d[0].y * d[1].y <= 0) return null; // fingers went different ways
+  const dir = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+  return { dir, dx: Math.round(dx), dy: Math.round(dy) };
+}
+
+/** A rule's `gesture` ("tap" or {type, dir?, zone?, fingers?}; fingers defaults to 1) against a recognised gesture {type, dir, zones}. */
 export function gestureMatches(spec, g) {
   if (typeof spec === 'string') return spec === g.type;
   if (!spec || typeof spec !== 'object' || spec.type !== g.type) return false;
+  if ((spec.fingers ?? 1) !== (g.fingers ?? 1)) return false;
   if (spec.dir != null && spec.dir !== g.dir) return false;
   if (spec.zone != null && !(g.zones || []).includes(spec.zone)) return false;
   return true;
@@ -271,10 +290,33 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     } else {
       ctx = store.context({ item: null });
     }
-    ctx.gesture = { type: g.type, dir: g.dir ?? null, zones: g.zones };
+    ctx.gesture = { type: g.type, dir: g.dir ?? null, zones: g.zones, fingers: g.fingers ?? 1 };
     const hit = dispatch(g, { cardRules, globalRules: settings().gestures, ctx });
     if (hit) run(hit.do, ctx, { trusted: hit.trusted });
   }
+
+  // Two-finger swipes: tracked from touch events like circles (the browser may pan or
+  // cancel pointers); the pointer recogniser ignores multi-touch on purpose.
+  let two = null; // {starts, t0, last, target}
+  const pts2 = (e) => [...e.touches].slice(0, 2).map((t) => ({ x: t.clientX, y: t.clientY }));
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) two = { starts: pts2(e), t0: e.timeStamp, last: pts2(e), target: e.target };
+    else if (e.touches.length > 2) two = null;
+  }, { passive: true, capture: true });
+  document.addEventListener('touchmove', (e) => {
+    if (two && e.touches.length === 2) two.last = pts2(e);
+  }, { passive: true, capture: true });
+  document.addEventListener('touchend', (e) => {
+    if (!two || e.touches.length) return; // wait for the last finger
+    const s = twoFingerSwipe(two.starts, two.last, e.timeStamp - two.t0, Number(settings().swipeMinPx) || 60);
+    const at = two.starts[0];
+    const target = two.target;
+    two = null;
+    if (s && !(target && target.closest && target.closest('[data-chrome], dialog'))) {
+      handle({ type: 'swipe', fingers: 2, dir: s.dir, x: at.x, y: at.y, target });
+    }
+  }, { passive: true, capture: true });
+  document.addEventListener('touchcancel', () => (two = null), { passive: true, capture: true });
 
   // The circle gesture has its own tracker (see circle.js); it is on while any rule
   // (global or card) uses it.

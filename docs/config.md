@@ -307,11 +307,13 @@ as `item` (the element of `data`; a string element becomes `{text, index}`).
   spans from their `size`.
 - `bare: true`: no card frames (titles, chips), e.g. a full-screen photo dashboard.
 - `theme`: a theme id that overrides `settings.theme` for this dashboard.
+- `title`: the name shown in the menu and in the switch toast (default: the id).
 
 Which dashboard shows: `settings.dashboard` (a rule spec, resolved on the server), unless
 a manual choice (menu, swipe, `deckwall screen --dashboard`) is being held
-(`settings.screen.manualHold`, default 30 min; `auto` ends it). Swipes cycle dashboards
-in id order (`claude` excluded).
+(`settings.screen.manualHold`, default 30 min; `auto` ends it). Two-finger swipes cycle
+dashboards in id order (`claude` excluded); a toast names the new one
+(`settings.screen.dashboardSwitchToast`).
 
 ## Themes
 
@@ -434,7 +436,7 @@ the keys above plus
 ## Gestures and actions
 
 A gesture rule: `{"gesture": G, "when": EXPR, "do": ACTION}`. `G` is `"tap"`,
-`"longpress"`, `"swipe"`, `"circle"` (one finger draws a circle anywhere; a glitter trail follows once the stroke curves; `gesture.dir` is `cw`/`ccw`), or `{type, dir?, zone?}` (`dir`: `left|right|up|down`).
+`"longpress"`, `"swipe"` (add `"fingers": 2` in the object form for a two-finger swipe; rules without `fingers` match one finger), `"circle"` (one finger draws a circle anywhere; a glitter trail follows once the stroke curves; `gesture.dir` is `cw`/`ccw`), or `{type, dir?, zone?}` (`dir`: `left|right|up|down`).
 The card's `on` rules are tried first (last match wins), then `settings.gestures`.
 
 `gesture.zones` (also matched by `zone`): `left-edge`, `right-edge`, `top-edge`,
@@ -509,6 +511,7 @@ where the default is an object means "use the default".
 | `chrome.<name>` | `{}` | merge rule spec for UI chrome: `menu-icon`, `drawer`, `sheet`, `scrim`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner` (v0's `menu` is now the drawer and sheet) |
 | `gestures` | see [defaults](#gestures-and-actions) | global gesture rules |
 | `screen.manualHold` | `"30m"` | how long a manual dashboard choice lasts |
+| `screen.dashboardSwitchToast` | `"all"` | toast the dashboard's title on a switch: `all`, `manual` (by hand only) or `off` |
 | `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
 | `photos.fit` | `"cover"` | `cover` (fill, cropping) or `contain` (show the whole photo) for slideshow cards (not `image` cards); see [photo fit](#photo-fit) |
 | `photos.letterbox` | `"black"` | with `contain`: `black`, `transparent` or `blur` (a blurred copy of the photo) |

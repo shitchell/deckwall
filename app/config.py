@@ -65,14 +65,15 @@ DEFAULT_SETTINGS = {
     "chrome": {},  # name -> style rule spec
     "gestures": [  # global gesture rules; card rules are tried first
         {"gesture": "longpress", "when": "!card.id", "do": {"menu": "global"}},
+        # Two fingers switch dashboards, so one-finger drags are free to scroll.
         {
-            "gesture": {"type": "swipe", "dir": "left"},
-            "when": "!ui.focused && 'left-edge' not in gesture.zones && 'right-edge' not in gesture.zones",
+            "gesture": {"type": "swipe", "dir": "left", "fingers": 2},
+            "when": "!ui.focused",
             "do": {"dashboard": "next"},
         },
         {
-            "gesture": {"type": "swipe", "dir": "right"},
-            "when": "!ui.focused && 'left-edge' not in gesture.zones && 'right-edge' not in gesture.zones",
+            "gesture": {"type": "swipe", "dir": "right", "fingers": 2},
+            "when": "!ui.focused",
             "do": {"dashboard": "prev"},
         },
         # In from the left edge opens the drawer; in from either side edge is Back.
@@ -103,7 +104,8 @@ DEFAULT_SETTINGS = {
         {"gesture": "longpress", "when": "card.id", "do": {"menu": "card"}},
         {"gesture": "tap", "when": "ui.focused && !card.focused", "do": "unfocus"},
     ],
-    "screen": {"manualHold": "30m"},
+    # dashboardSwitchToast: show the dashboard's title on a switch: "all", "manual" (by hand only), "off"
+    "screen": {"manualHold": "30m", "dashboardSwitchToast": "all"},
     "show": {"defaultTtl": "15m", "history": 20},
     # How slideshow cards fit photos; a card's options override. (Not the image view.)
     # fit: cover | contain; letterbox (empty space when contained): black | transparent | blur
@@ -322,6 +324,7 @@ def _validate_dashboard(obj, errors):
         errors.append("cards must be a list of card ids")
     _opt_type(obj, "theme", str, "a string", errors)
     _opt_type(obj, "bare", bool, "a boolean", errors)
+    _opt_type(obj, "title", str, "a string", errors)
     layouts = obj.get("layouts")
     if layouts is None:
         return

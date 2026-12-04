@@ -241,3 +241,17 @@ test('themePickNeedsConfirm: only a plain id (or nothing) is replaced silently',
   assert.equal(themePickNeedsConfirm(['midnight', { when: 'time.hour in 7..18', value: 'daylight' }]), true);
   assert.equal(themePickNeedsConfirm({ when: 'x', value: 'y' }), true);
 });
+
+test('dashboardSwitchToast: per settings.screen.dashboardSwitchToast (all / manual / off), with the title', async () => {
+  const { dashboardSwitchToast } = await import('../../app/ui/js/chrome.js');
+  const dashboards = { work: { title: 'Work' }, main: {} };
+  const t = (mode, prev, next, manual) => dashboardSwitchToast({ mode, prev, next, manual, dashboards });
+  assert.equal(t('all', 'main', 'work', false), 'Work');
+  assert.equal(t('all', 'work', 'main', true), 'main', 'no title: the id');
+  assert.equal(t('manual', 'main', 'work', false), null, 'automatic switches only toast on all');
+  assert.equal(t('manual', 'main', 'work', true), 'Work');
+  assert.equal(t('off', 'main', 'work', true), null);
+  assert.equal(t('all', null, 'work', true), null, 'not on first load');
+  assert.equal(t('all', 'work', 'work', true), null, 'not when unchanged');
+  assert.equal(t(undefined, 'main', 'work', false), 'Work', 'default all');
+});

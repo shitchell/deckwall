@@ -64,6 +64,7 @@ First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/
 - Never `pkill -f <pattern>` inside `bash -c`: it matches its own shell. Kill by PID, or put the command in a script file.
 
 ## Working rules
+- **A behaviour choice you had to ask Shaun about becomes a setting** (`advanced` level is fine), defaulting to his answer, rather than a hardcoded branch. His words: "any tie you have to ask, it should be a config, even if an advanced one." ("tie" = "time": "any time~") Register it in `spec/registry.json`.
 - TDD: write the test, watch it fail, implement, watch it pass.
 - Subagents don't commit. The orchestrator reviews, then commits through the `git` wrapper. Touch only your own files.
 - If the plan is wrong or impossible, say so with evidence instead of working around it.

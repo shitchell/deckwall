@@ -76,6 +76,27 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(d["focus"], {"mode": "zoom", "margin": 48})
         self.assertEqual(d["menuIcon"]["corner"], "tr")
         self.assertEqual(len(d["gestures"]), 11)
+        self.assertEqual(d["screen"]["dashboardSwitchToast"], "all")
+        # dashboards switch with two fingers, so one-finger drags stay free to scroll
+        for dir, which in (("left", "next"), ("right", "prev")):
+            self.assertIn(
+                {
+                    "gesture": {"type": "swipe", "dir": dir, "fingers": 2},
+                    "when": "!ui.focused",
+                    "do": {"dashboard": which},
+                },
+                d["gestures"],
+            )
+        one_finger_switch = [
+            g
+            for g in d["gestures"]
+            if isinstance(g["gesture"], dict)
+            and g["gesture"].get("type") == "swipe"
+            and not g["gesture"].get("fingers")
+            and isinstance(g["do"], dict)
+            and "dashboard" in g["do"]
+        ]
+        self.assertEqual(one_finger_switch, [])
         # a circle anywhere, or a swipe in from the right edge, opens the menu
         self.assertIn({"gesture": "circle", "do": {"menu": "global"}}, d["gestures"])
         self.assertIn(
@@ -95,7 +116,7 @@ class TestDefaults(unittest.TestCase):
             d["server"], {"port": 8088, "maxBodyMB": 64, "allowedHosts": []}
         )
         self.assertEqual(d["show"], {"defaultTtl": "15m", "history": 20})
-        self.assertEqual(d["screen"], {"manualHold": "30m"})
+        self.assertEqual(d["screen"], {"manualHold": "30m", "dashboardSwitchToast": "all"})
 
 
 class TestSettings(TmpStoreCase):
@@ -510,6 +531,7 @@ class TestValidateDashboard(unittest.TestCase):
             dash(cards="a"),
             dash(cards=[1]),
             dash(bare="yes"),
+            dash(title=3),
             dash(theme=1),
             dash(layouts={"sideways": {"grid": [1, 1], "place": {}}}),
             dash(layouts={"landscape": {"grid": [0, 3], "place": {}}}),

@@ -133,6 +133,14 @@ function renderAll() {
   const dashId = effectiveDashboardId(ctx);
   const dash = store.get(`config.dashboards.${dashId}`) || null;
   const orientation = ctx.orientation;
+  const said = dashboardSwitchToast({
+    mode: settings().screen?.dashboardSwitchToast ?? 'all',
+    prev: currentDashboard,
+    next: dashId,
+    manual: !!ctx.screen?.manual,
+    dashboards: store.get('config.dashboards') || {},
+  });
+  if (said && chrome) chrome.toast(said);
   currentDashboard = dashId;
 
   applyTheme(dash, ctx);
@@ -356,7 +364,7 @@ rerender();
 // ---- T15 wiring (gestures, actions, chrome): keep additions below this line ----
 import { bindGestures } from './gestures.js';
 import { createActions } from './actions.js';
-import { createChrome } from './chrome.js';
+import { createChrome, dashboardSwitchToast } from './chrome.js';
 
 // Actions and chrome reference each other; the closures resolve at call time.
 let chrome = null;
