@@ -279,6 +279,18 @@ All JSON. Errors are `{"error": str, "details"?: any}` with a 4xx/5xx status. **
 | `POST /api/sources/{id}/actions/{name}` `{args, item?}` | invoke a source action |
 | `GET /api/values` | the scheduler snapshot `{source_id: {value, at, state, error, ms}}` |
 | `GET /api/live` (SSE) | UI stream: first `event: snapshot` with `{config, values, screen, nodes}`, then `event: value` / `screen` / `config` / `nodes` deltas. Supports `Last-Event-ID`. |
+
+**Live-stream contract (pinned by T13/T13-review):**
+- `/api/live` events:
+  - `snapshot` `{config, values, screen, nodes}`
+  - `value` `{source, value, at, state, error, ms}`
+  - `screen` (the full screen state)
+  - `config` `{kind, id, op, obj?}`
+  - `nodes` (the `GET /api/nodes` body)
+  - **`ping`** `{}` every 15 s, with no id. The client watchdog reconnects after 40 s of silence.
+- Reconnect passes **`?last_event_id=N`** (the header wins if both are present), because EventSource can't set the header on a manual reconnect.
+- `client/state.battery` is a 0–100 percentage.
+- `nodes.paired[]` entries are `{name, url, online, last_seen}`.
 | `GET /api/events?when=&since=` (SSE); `GET /api/events/recent?when=&since=&limit=` | event bus |
 | `POST /api/client/state` `{orientation, screen_on, battery, charging, online, dashboard, visible_cards: [...]}` | the UI reports its context. Also tells the scheduler which sources are in use (the union over connected clients, expiring after 60 s without a report). |
 | `GET /api/screen`; `POST /api/screen` `{dashboard?, focus?, toast?}` | screen control |
@@ -299,7 +311,7 @@ All JSON. Errors are `{"error": str, "details"?: any}` with a 4xx/5xx status. **
   - `getJSON(path)`, `send(method, path, body)` (throws `ApiError` with `status` and `details`).
   - `live(onMessage)` opens `/api/live` with auto-reconnect (exponential backoff capped at 10 s, passing the last event id).
   - Base URL: `localStorage.serverUrl` if set (the "point the UI at another server" setting), else same-origin.
-- `store.js`: a single reactive store.
+- `store.js`: a single reactive store. `set(path, v, {for})` takes `for` as ms or a duration string. Focus: a present `ui.focus` key (even null) wins over `screen.focus`, and a changed server focus clears the local key.
   - State: `{config, values, screen, nodes, ui: {}, client: {}}`.
   - `get(path)`, `set(path, value, {for})` (with `for` auto-revert in ms), `subscribe(fn)`.
   - `context(extra) -> ctx` builds the `when` context:
