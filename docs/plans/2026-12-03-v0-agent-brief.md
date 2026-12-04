@@ -29,3 +29,10 @@ Completeness against your task's **Accept** line and §1 contracts; YAGNI (nothi
 - Test commands run + final result lines (counts)
 - Decisions made / deviations from the plan
 - Anything other tasks need to know (new helpers, contract clarifications)
+
+## v0.1 additions
+- Branch is `v0.1`.
+- A real **Chromium 106** (the K88 WebView's engine) is installed at `~/.cache/deckwall/c106/chrome-linux/chrome`. Run UI checks on it as well as the newest Playwright Chromium (`~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome`). playwright-core is at `/home/guy/git/github.com/shitchell/playlite/node_modules/playwright-core`.
+- The registry (`spec/registry.json`, `app/ui/js/registry.js`) is the single source of truth for theme variables and settings: labels, types and basic/advanced level. Any new `--var` or setting needs an entry, with its default in `base.css` `:root` / `DEFAULT_SETTINGS`. The completeness tests fail otherwise. Make small, targeted edits to `spec/registry.json`, because parallel tasks may also be adding entries.
+- Design constraint: "keep it lightweight for better performance on a wider range of devices". No new deps and no web fonts; CSS-only effects; respect `prefers-reduced-motion`.
+- Never use `pkill -f <pattern>` inline in a `bash -c`; it matches its own shell. Kill by PID.

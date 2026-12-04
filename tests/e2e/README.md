@@ -49,10 +49,10 @@ Exits 0 when every check passes.
 ## Chromium 106 (stand-in for the K88's WebView 106)
 
 ```sh
-mkdir -p /tmp/c106 && cd /tmp/c106
+mkdir -p ~/.cache/deckwall/c106 && cd ~/.cache/deckwall/c106
 curl -sO https://commondatastorage.googleapis.com/chromium-browser-snapshots/Linux_x64/1036826/chrome-linux.zip
 unzip -q chrome-linux.zip            # chrome-linux/chrome --version -> Chromium 106.0.5249.0
-cd - && CHROMIUM_PATH=/tmp/c106/chrome-linux/chrome SHOT_TAG=c106 node tests/e2e/screenshot.mjs
+cd - && CHROMIUM_PATH=~/.cache/deckwall/c106/chrome-linux/chrome SHOT_TAG=c106 node tests/e2e/screenshot.mjs
 ```
 
 Branch position 1036826 is the 106.0.5249 branch point. The current playwright-core
