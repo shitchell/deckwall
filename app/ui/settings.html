@@ -6,20 +6,23 @@
 <title>deckwall settings</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/ui/css/base.css">
+<link rel="stylesheet" href="/ui/css/m3.css">
 <link rel="stylesheet" href="/ui/css/settings.css">
+<link rel="stylesheet" href="/ui/css/theme-editor.css">
 </head>
 <body data-page="settings">
-<header class="page-head">
+<header class="page-head surface-1 elevation-1">
   <a class="back" href="/">&larr; dashboard</a>
-  <h1>Settings</h1>
+  <h1 class="type-title">Settings</h1>
   <a href="/albums">albums</a>
 </header>
-<form class="login" hidden></form>
-<main hidden>
-  <nav></nav>
+<form class="login surface-2 elevation-3 shape-l" hidden></form>
+<main class="settings" hidden>
+  <div class="rail-wrap"><nav class="rail" aria-label="Settings sections"></nav></div>
   <div id="sections"></div>
 </main>
-<div class="flash" hidden></div>
+<div class="flash surface-3 elevation-3 shape-s" role="status" aria-live="polite" hidden></div>
 <script type="module" src="/ui/js/settings.js"></script>
+<script type="module" src="/ui/js/theme-editor.js"></script>
 </body>
 </html>

@@ -1,9 +1,22 @@
-// Settings page (plan §2 "Settings UI v0"). A pure client of the HTTP API (api.js):
-// per-kind JSON editors with inline 422 details, a source Test panel, a "why?" view for
-// settings rule specs (rules.explain against the client context from store.js), secrets
-// (write-only), PIN and tokens, nodes, backups and undo, plugins and a log viewer.
+// Settings page (v0.1 design §3, plan U4). A pure client of the HTTP API (api.js).
+// A rail of the registry's settings groups (Appearance … System; a top tab bar when
+// narrow). Each section shows its basic settings, generated from the registry with
+// registry.control(), then an Advanced fold per section with the advanced settings and
+// that section's v0 panels: per-kind JSON editors with inline 422 details, the source
+// Test panel, secrets (write-only), PIN and tokens, nodes, webhooks, the stored-settings
+// JSON, backups and undo, logs and plugins. "why?" (rules.explain against the client
+// context from store.js) sits next to every rule-type setting.
+// A setting saves on commit (change/blur) via PATCH /api/config/settings with the dotted
+// key expanded; a toast offers Undo (POST /api/config/undo).
+// Each section carries data-state: loading | ready | error.
+// Hashes: #<group slug> (#data-sources), #<kind>/<id> (#cards/weather opens Cards ->
+// Advanced -> that card), and the v0 section names (#auth, #logs, ...).
+// U5 mounts the theme picker/editor into #appearance-themes, created once and kept.
+// The page wears the settings theme's vars (applyPageTheme) and m3.css's classes.
+// refresh() re-applies the theme and re-renders the visible section (U5 calls it).
 // Also exports the small DOM/login helpers albums.js shares.
 import { getJSON, send } from './api.js';
+import * as registry from './registry.js';
 import { explain, matching, resolve_value } from './rules.js';
 import { store } from './store.js';
 
@@ -20,7 +33,7 @@ export function h(tag, attrs = {}, ...kids) {
     if (k === 'class') el.className = v;
     else if (k === 'text') el.textContent = v;
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k.startsWith('data-') || k === 'for' || k === 'href' || k === 'download') el.setAttribute(k, v);
+    else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'role' || k === 'for' || k === 'href' || k === 'download') el.setAttribute(k, v);
     else el[k] = v;
   }
   for (const kid of kids.flat(Infinity)) {
@@ -31,15 +44,24 @@ export function h(tag, attrs = {}, ...kids) {
 }
 
 let flashTimer = null;
-/** A transient status line at the bottom of the page. */
-export function flash(msg, bad = false) {
+/**
+ * A transient toast at the bottom of the page. `action` ({label, run}) adds a button
+ * (e.g. Undo) and keeps the toast up longer.
+ */
+export function flash(msg, bad = false, action = null) {
   const el = document.querySelector('.flash');
   if (!el) return;
-  el.textContent = msg;
+  el.replaceChildren(h('span', { class: 'flash-text', text: msg }));
+  if (action) el.append(h('button', {
+    type: 'button',
+    class: 'flash-action',
+    text: action.label,
+    onclick: () => { el.hidden = true; action.run(); },
+  }));
   el.classList.toggle('bad', bad);
   el.hidden = false;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { el.hidden = true; }, 4000);
+  flashTimer = setTimeout(() => { el.hidden = true; }, action ? 8000 : 4000);
 }
 
 /** Fill `box` with an error list: an ApiError's `details` (422) or its message. */
@@ -227,13 +249,15 @@ export function ruleView({ path, spec, context = () => store.context() }) {
   return box;
 }
 
-// ---------------------------------------------------------------- sections
+// ---------------------------------------------------------------- panels (Advanced folds)
 
 const KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks'];
+const KIND_TITLES = { sources: 'Sources (JSON)', cards: 'Cards (JSON)', dashboards: 'Dashboards (JSON)', themes: 'Themes (JSON)', webhooks: 'Webhooks (JSON)' };
 
-async function settingsSection(sec) {
-  const [s] = await Promise.all([apiGet('/api/config/settings'), loadContext()]);
+async function settingsPanel(sec) {
+  const { s } = await data();
   const ta = textarea(s.raw);
+  ta.setAttribute('aria-label', 'Stored settings (JSON)');
   const errors = h('div', { class: 'errors' });
   let base = JSON.stringify(s.raw); // what the editor was loaded from
   // PUT replaces the stored settings wholesale. After a 401 + login, re-read them first
@@ -259,7 +283,7 @@ async function settingsSection(sec) {
       const r = await put(obj);
       showErrors(errors, null);
       flash(r.warnings?.length ? `saved (warnings: ${r.warnings.join('; ')})` : 'settings saved');
-      load(sec);
+      afterChange('settings'); // the fields above show these values
     } catch (err) {
       showErrors(errors, err);
     }
@@ -268,35 +292,34 @@ async function settingsSection(sec) {
     ? h('div', { class: 'problems' }, h('h3', { text: 'Config files that failed to load' }),
       h('ul', {}, s.problems.map((p) => h('li', { text: `${p.file}: ${p.error}` }))))
     : null;
+  // Rule specs no registry entry owns (custom keys); the rest show by their setting.
+  const other = ruleSpecs(s.effective).filter((r) => !registry.get(r.path) && !registry.get(r.path.split('.')[0]));
   const ctxView = h('details', {}, h('summary', { text: 'client context' }), h('pre', { text: pretty(store.context()) }));
-  sec.append(
-    h('div', { class: 'cols' },
-      h('div', { class: 'col' },
-        h('h2', { text: 'Stored settings' }),
-        h('p', { class: 'hint', text: 'Only what differs from the defaults. Save replaces the stored settings.' }),
-        ta, h('div', { class: 'row' }, h('button', { class: 'save', type: 'button', text: 'Save', onclick: save })), errors, problems),
-      h('div', { class: 'col' },
-        h('h2', { text: 'Rules' }),
-        h('p', { class: 'hint', text: '"why?" evaluates each rule against this browser\'s context: value rules mark the winning element, style rules every merged one.' }),
-        ruleSpecs(s.effective).map(ruleView), ctxView)));
+  sec.append(...[
+    h('h3', { text: 'Stored settings (JSON)' }),
+    h('p', { class: 'hint', text: 'Only what differs from the defaults. Save replaces the stored settings.' }),
+    ta, h('div', { class: 'row' }, h('button', { class: 'save', type: 'button', text: 'Save', onclick: save })), errors, problems,
+    ...(other.length ? [h('h4', { text: 'Other rules' }), ...other.map(ruleView)] : []),
+    ctxView].filter(Boolean)); // Element.append would print a null
 }
 
-function kindSection(kind) {
-  let selected = null;
+const selected = {}; // kind -> id picked in that kind's editor (also set by #kind/id)
+
+function kindPanel(kind) {
   return async function render(sec) {
-    const config = await loadContext(); // card "why?" needs config, values and screen
+    const { config } = await data(); // card "why?" needs config, values and screen
     const objs = config[kind] || {};
     const editor = h('div', { class: 'col editor' });
     const pick = (id, obj) => {
-      selected = id;
+      selected[kind] = id;
       sec.querySelectorAll('.ids button').forEach((b) => b.classList.toggle('active', b.dataset.id === id));
       editor.replaceChildren(...objEditor(kind, id, obj, sec));
     };
-    const newId = h('input', { class: 'new-id', placeholder: 'new id' });
+    const newId = h('input', { class: 'new-id', placeholder: 'new id', 'aria-label': `New ${kind.replace(/s$/, '')} id` });
     const ids = Object.keys(objs).sort();
     sec.append(h('div', { class: 'cols kind' },
       h('div', { class: 'col list' },
-        h('h2', { text: kind }),
+        h('h3', { text: KIND_TITLES[kind] }),
         h('div', { class: 'ids' }, ids.map((id) => h('button', { type: 'button', 'data-id': id, text: id, onclick: () => pick(id, objs[id]) }))),
         h('div', { class: 'row' }, newId, h('button', {
           type: 'button',
@@ -304,13 +327,15 @@ function kindSection(kind) {
           onclick: () => { const id = newId.value.trim(); if (id) pick(id, { id }); },
         }))),
       editor));
-    if (selected && objs[selected]) pick(selected, objs[selected]);
+    sec.pick = (id) => objs[id] && pick(id, objs[id]); // #kind/id on an already-rendered panel
+    if (objs[selected[kind]]) pick(selected[kind], objs[selected[kind]]);
     else editor.append(h('p', { class: 'hint', text: `Pick one of the ${kind}, or create a new one.` }));
   };
 }
 
 function objEditor(kind, id, obj, sec) {
   const ta = textarea(obj);
+  ta.setAttribute('aria-label', `${kind} / ${id} (JSON)`);
   const errors = h('div', { class: 'errors' });
   const testOut = h('div', { class: 'test-out' });
   const save = async () => {
@@ -320,7 +345,7 @@ function objEditor(kind, id, obj, sec) {
       const r = await apiSend('PUT', `/api/config/${kind}/${encodeURIComponent(id)}`, body);
       showErrors(errors, null);
       flash(r.warnings?.length ? `saved with warnings: ${r.warnings.join('; ')}` : `${id} saved`, !!r.warnings?.length);
-      load(sec);
+      afterChange(kind);
     } catch (err) {
       showErrors(errors, err);
     }
@@ -329,8 +354,8 @@ function objEditor(kind, id, obj, sec) {
     if (!confirm(`Delete ${kind}/${id}?`)) return;
     try {
       await apiSend('DELETE', `/api/config/${kind}/${encodeURIComponent(id)}`);
-      flash(`${id} deleted (undo in Backups)`);
-      load(sec);
+      flash(`${id} deleted (undo in System → Backups)`);
+      afterChange(kind);
     } catch (err) {
       showErrors(errors, err);
     }
@@ -346,15 +371,15 @@ function objEditor(kind, id, obj, sec) {
         h('div', { class: 'test-meta', text: `${r.ms} ms${r.truncated ? ' · raw truncated' : ''}` }),
         r.error ? h('div', { class: 'errors' }, h('ul', {}, h('li', { text: r.error }))) : null,
         h('div', { class: 'split' },
-          h('div', {}, h('h3', { text: 'raw' }), h('pre', { class: 'test-raw', text: pretty(r.raw) })),
-          h('div', {}, h('h3', { text: 'picked' }), h('pre', { class: 'test-picked', text: pretty(r.picked) })))));
+          h('div', {}, h('h4', { text: 'raw' }), h('pre', { class: 'test-raw', text: pretty(r.raw) })),
+          h('div', {}, h('h4', { text: 'picked' }), h('pre', { class: 'test-picked', text: pretty(r.picked) })))));
     } catch (err) {
       testOut.replaceChildren();
       showErrors(errors, err);
     }
   };
   return [
-    h('h2', { text: `${kind} / ${id}` }),
+    h('h3', { text: `${kind} / ${id}` }),
     ta,
     h('div', { class: 'row' },
       h('button', { class: 'save', type: 'button', text: 'Save', onclick: save }),
@@ -370,15 +395,15 @@ function objEditor(kind, id, obj, sec) {
 function cardRules(id, card) {
   const context = () => store.cardContext(card);
   return h('div', { class: 'card-rules' },
-    h('h3', { text: 'Rules (as saved)' }),
+    h('h4', { text: 'Rules (as saved)' }),
     ruleView({ path: 'style', spec: card.style, context }),
     ruleView({ path: 'visible', spec: card.visible, context }));
 }
 
-async function secretsSection(sec) {
+async function secretsPanel(sec) {
   const { names } = await apiGet('/api/secrets');
-  const name = h('input', { placeholder: 'name' });
-  const value = h('input', { type: 'password', placeholder: 'value', autocomplete: 'new-password' });
+  const name = h('input', { placeholder: 'name', 'aria-label': 'Secret name' });
+  const value = h('input', { type: 'password', placeholder: 'value', autocomplete: 'new-password', 'aria-label': 'Secret value' });
   const errors = h('div', { class: 'errors' });
   const act = (fn, msg) => async () => {
     try {
@@ -390,7 +415,7 @@ async function secretsSection(sec) {
     }
   };
   sec.append(
-    h('h2', { text: 'Secrets' }),
+    h('h3', { text: 'Secrets' }),
     h('p', { class: 'hint', text: 'Write-only: values are never shown. Use them in sources as {{secret:NAME}}.' }),
     names.length
       ? table(['name', ''], names.map((n) => [n, h('button', {
@@ -419,21 +444,40 @@ export function resetServerUrl(storage = globalThis.localStorage) {
   }
 }
 
-async function authSection(sec) {
+/** Run fn, showing its error (if any) in `errors`. */
+const guarded = (errors) => async (fn) => {
+  try {
+    showErrors(errors, null);
+    return await fn();
+  } catch (err) {
+    showErrors(errors, err);
+    return undefined;
+  }
+};
+
+/** Security, basic: set or clear the PIN, log out. */
+async function pinPanel(sec) {
   const errors = h('div', { class: 'errors' });
-  const pin = h('input', { type: 'password', inputMode: 'numeric', placeholder: 'new PIN', autocomplete: 'new-password' });
-  const tokenName = h('input', { placeholder: 'token name' });
+  const run = guarded(errors);
+  const pin = h('input', { type: 'password', inputMode: 'numeric', placeholder: 'new PIN', autocomplete: 'new-password', 'aria-label': 'New PIN' });
+  const health = await apiGet('/api/health');
+  const has = !!health.auth?.pin;
+  sec.append(
+    h('h3', { text: 'PIN' }),
+    h('p', { class: 'hint', text: has ? 'A PIN is set: changes need a login.' : 'No PIN: everything is open on the network.' }),
+    h('div', { class: 'row' }, pin,
+      h('button', { type: 'button', class: 'set-pin', text: has ? 'Change PIN' : 'Set PIN', onclick: () => run(async () => { await apiSend('POST', '/api/auth/pin', { pin: pin.value }); flash('PIN set'); load(sec); }) }),
+      has ? h('button', { class: 'danger', type: 'button', text: 'Clear PIN', onclick: () => run(async () => { await apiSend('POST', '/api/auth/pin', { pin: null }); flash('PIN cleared'); load(sec); }) }) : null,
+      has ? h('button', { type: 'button', text: 'Log out', onclick: () => run(async () => { await apiSend('POST', '/api/logout'); location.reload(); }) }) : null),
+    errors);
+}
+
+/** Security, advanced: API tokens and this browser's saved server URL. */
+async function tokensPanel(sec) {
+  const errors = h('div', { class: 'errors' });
+  const run = guarded(errors);
+  const tokenName = h('input', { placeholder: 'token name', 'aria-label': 'New token name' });
   const tokenOut = h('div', { class: 'token-out' });
-  const run = async (fn) => {
-    try {
-      showErrors(errors, null);
-      return await fn();
-    } catch (err) {
-      showErrors(errors, err);
-      return undefined;
-    }
-  };
-  const h2 = await apiGet('/api/health');
   // Only the token list re-renders on create/revoke; the shown-once token (tokenOut)
   // sits outside it, so it is never wiped by a refresh.
   const tokensBox = h('div', { class: 'tokens' });
@@ -450,15 +494,8 @@ async function authSection(sec) {
       : h('p', { class: 'hint', text: 'No tokens.' }));
   };
   await refreshTokens();
-
   sec.append(
-    h('h2', { text: 'PIN' }),
-    h('p', { class: 'hint', text: h2.auth?.pin ? 'A PIN is set: changes need a login.' : 'No PIN: everything is open on the network.' }),
-    h('div', { class: 'row' }, pin,
-      h('button', { type: 'button', text: 'Set PIN', onclick: () => run(async () => { await apiSend('POST', '/api/auth/pin', { pin: pin.value }); flash('PIN set'); load(sec); }) }),
-      h2.auth?.pin ? h('button', { class: 'danger', type: 'button', text: 'Clear PIN', onclick: () => run(async () => { await apiSend('POST', '/api/auth/pin', { pin: null }); flash('PIN cleared'); load(sec); }) }) : null,
-      h2.auth?.pin ? h('button', { type: 'button', text: 'Log out', onclick: () => run(async () => { await apiSend('POST', '/api/logout'); location.reload(); }) }) : null),
-    h('h2', { text: 'API tokens' }),
+    h('h3', { text: 'API tokens' }),
     tokensBox,
     h('div', { class: 'row' }, tokenName, h('button', {
       type: 'button', text: 'Create token',
@@ -470,7 +507,7 @@ async function authSection(sec) {
       }),
     })),
     tokenOut,
-    h('h2', { text: 'Server' }),
+    h('h3', { text: 'Server' }),
     h('p', { class: 'hint', text: 'Older builds could point this browser at another server. If the dashboard talks to the wrong server, reset it here (this browser only).' }),
     h('div', { class: 'row' }, h('button', {
       type: 'button', text: 'Reset this browser\'s saved server URL', 'data-action': 'reset-server-url',
@@ -479,68 +516,113 @@ async function authSection(sec) {
     errors);
 }
 
-async function nodesSection(sec) {
+const dot = (state, label) => h('span', { class: `dot state-${state}`, role: 'img', 'aria-label': label, title: label });
+
+/** Nodes, basic: paired satellites with their online state, and the pair form. */
+async function pairedPanel(sec) {
   const nodes = await apiGet('/api/nodes');
   const errors = h('div', { class: 'errors' });
-  const name = h('input', { placeholder: 'name' });
-  const nodeUrl = h('input', { placeholder: 'http://host:8090' });
-  const token = h('input', { type: 'password', placeholder: 'node token', autocomplete: 'off' });
-  const act = async (fn) => {
-    try {
-      await fn();
-      load(sec);
-    } catch (err) {
-      showErrors(errors, err);
-    }
-  };
+  const run = guarded(errors);
+  const name = h('input', { name: 'node-name', placeholder: 'name', 'aria-label': 'Satellite name' });
+  const nodeUrl = h('input', { name: 'node-url', placeholder: 'http://host:8090', 'aria-label': 'Satellite URL' });
+  const token = h('input', { name: 'node-token', type: 'password', placeholder: 'node token', autocomplete: 'off', 'aria-label': 'Satellite node token' });
   sec.append(
-    h('h2', { text: 'Paired nodes' }),
+    h('h3', { text: 'Paired satellites' }),
     nodes.paired?.length
-      ? table(['name', 'url', 'online', 'last seen', ''], nodes.paired.map((n) => [n.name, n.url, n.online ? 'yes' : 'no', when(n.last_seen),
-        h('button', { class: 'danger', type: 'button', text: 'unpair', onclick: () => confirm(`Unpair ${n.name}?`) && act(() => apiSend('DELETE', `/api/nodes/${encodeURIComponent(n.name)}`)) })]))
+      ? table(['', 'name', 'url', 'last seen', ''], nodes.paired.map((n) => [dot(n.online ? 'ok' : 'off', n.online ? 'online' : 'offline'), n.name, n.url, when(n.last_seen),
+        h('button', { class: 'danger', type: 'button', text: 'unpair', onclick: () => confirm(`Unpair ${n.name}?`) && run(async () => { await apiSend('DELETE', `/api/nodes/${encodeURIComponent(n.name)}`); load(sec); }) })]))
       : h('p', { class: 'hint', text: 'No paired satellites.' }),
-    h('h2', { text: 'Discovered on the LAN' }),
-    nodes.discovered?.length
-      ? table(['name', 'role', 'url', 'last seen', ''], nodes.discovered.map((n) => [n.name, n.role, n.url, when(n.last_seen),
-        n.paired ? 'paired' : h('button', { type: 'button', text: 'pair…', onclick: () => { name.value = n.name; nodeUrl.value = n.url; token.focus(); } })]))
-      : h('p', { class: 'hint', text: 'Nothing discovered.' }),
-    h('h2', { text: 'Pair a satellite' }),
+    h('h3', { text: 'Pair a satellite' }),
     h('div', { class: 'row' }, name, nodeUrl, token, h('button', {
       type: 'button', text: 'Pair',
-      onclick: () => act(() => apiSend('POST', '/api/nodes/pair', { name: name.value, url: nodeUrl.value, token: token.value })),
+      onclick: () => run(async () => { await apiSend('POST', '/api/nodes/pair', { name: name.value, url: nodeUrl.value, token: token.value }); load(sec); }),
     })),
     errors);
 }
 
-async function backupsSection(sec) {
-  const list = await apiGet('/api/config/backups');
+/** Nodes, advanced: what UDP discovery has seen; "pair…" fills the basic pair form. */
+async function discoveryPanel(sec) {
+  const nodes = await apiGet('/api/nodes');
+  const fill = (n) => {
+    const form = sec.closest('section')?.querySelector('[data-panel="paired"]');
+    if (!form) return;
+    form.querySelector('[name="node-name"]').value = n.name;
+    form.querySelector('[name="node-url"]').value = n.url;
+    form.querySelector('[name="node-token"]').focus();
+  };
   sec.append(
-    h('h2', { text: 'Backups' }),
-    h('div', { class: 'row' }, h('button', {
-      type: 'button', text: 'Undo newest change',
-      onclick: async () => {
-        try {
-          const r = await apiSend('POST', '/api/config/undo');
-          flash(`undid ${r.op} of ${r.kind}/${r.id}`);
-        } catch (err) {
-          flash(err.status === 409 ? 'nothing to undo' : err.message, true);
-        }
-        load(sec);
-      },
-    })),
-    list.length
-      ? table(['#', 'kind', 'id', 'op', 'at'], list.map((b) => [String(b.seq), b.kind, b.id, b.op, when(b.at)]))
-      : h('p', { class: 'hint', text: 'No backups yet.' }));
+    h('h3', { text: 'Discovered on the LAN' }),
+    nodes.discovered?.length
+      ? table(['name', 'role', 'url', 'last seen', ''], nodes.discovered.map((n) => [n.name, n.role, n.url, when(n.last_seen),
+        n.paired ? 'paired' : h('button', { type: 'button', text: 'pair…', onclick: () => fill(n) })]))
+      : h('p', { class: 'hint', text: 'Nothing discovered.' }));
 }
 
-async function pluginsSection(sec) {
+/** Data sources, basic: every source with its state, last update and a Test button. */
+async function sourceListPanel(sec) {
+  const { config } = await data();
+  const sources = config.sources || {};
+  const values = store.get('values') || {};
+  const ids = Object.keys(sources).sort();
+  const test = async (id, out) => {
+    out.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
+    try {
+      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, sources[id]);
+      out.replaceChildren(
+        h('div', { class: 'test-meta', text: `${r.error ? 'failed' : 'ok'} · ${r.ms} ms` }),
+        r.error ? h('div', { class: 'errors' }, h('ul', {}, h('li', { text: r.error }))) : h('pre', { class: 'test-picked', text: pretty(r.picked) }));
+    } catch (err) {
+      const errors = h('div', { class: 'errors' });
+      showErrors(errors, err);
+      out.replaceChildren(errors);
+    }
+  };
+  sec.append(
+    h('h3', { text: 'Sources' }),
+    ids.length ? h('ul', { class: 'source-list' }, ids.map((id) => {
+      const v = values[id] || {};
+      const state = v.state || 'pending';
+      const out = h('div', { class: 'source-test' });
+      return h('li', { class: 'source-row', 'data-source': id },
+        h('div', { class: 'source-line' },
+          dot(state === 'ok' ? 'ok' : state === 'error' ? 'bad' : 'off', state),
+          h('a', { class: 'source-id', href: `#sources/${encodeURIComponent(id)}`, text: id, title: 'Edit (Advanced)' }),
+          h('span', { class: 'hint source-kind', text: sources[id].kind || '' }),
+          h('span', { class: 'hint source-when', text: v.at ? `updated ${when(v.at)}` : 'not fetched yet' }),
+          h('button', { type: 'button', class: 'test', text: 'Test', 'aria-label': `Test ${id}`, onclick: () => test(id, out) })),
+        out);
+    })) : h('p', { class: 'hint', text: 'No sources yet: add one under Advanced.' }));
+}
+
+/** System, basic: what's running. */
+async function healthPanel(sec) {
+  const hl = await apiGet('/api/health');
+  const up = hl.uptime >= 86400 ? `${Math.floor(hl.uptime / 86400)} d` : hl.uptime >= 3600 ? `${Math.floor(hl.uptime / 3600)} h` : `${Math.floor(hl.uptime / 60)} min`;
+  sec.append(
+    h('h3', { text: 'Server' }),
+    h('p', { class: 'server-health' }, dot(hl.ok ? 'ok' : 'bad', hl.ok ? 'healthy' : 'unhealthy'),
+      ` deckwall ${hl.version} · ${hl.role}${hl.node ? ` "${hl.node}"` : ''} · up ${up}`));
+}
+
+/** System, basic: recent changes (newest first) and Undo newest. */
+async function backupsPanel(sec) {
+  const list = await apiGet('/api/config/backups');
+  sec.append(
+    h('h3', { text: 'Recent changes' }),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'undo-newest', text: 'Undo newest change', onclick: () => undoChange() })),
+    list.length
+      ? table(['#', 'change', 'at'], list.slice(0, 10).map((b) => [String(b.seq), describeBackup(b), when(b.at)]))
+      : h('p', { class: 'hint', text: 'No changes to undo.' }));
+}
+
+async function pluginsPanel(sec) {
   const plugins = await apiGet('/api/plugins');
-  sec.append(h('h2', { text: 'Plugins' }));
+  sec.append(h('h3', { text: 'Plugins' }));
   if (!plugins.length) sec.append(h('p', { class: 'hint', text: 'No plugins loaded.' }));
   for (const p of plugins) {
     const opts = Object.entries(p.options || {});
     sec.append(h('div', { class: 'plugin' },
-      h('h3', {}, h('code', { text: p.kind }), p.file ? h('span', { class: 'hint', text: `  ${p.file}` }) : null),
+      h('h4', {}, h('code', { text: p.kind }), p.file ? h('span', { class: 'hint', text: `  ${p.file}` }) : null),
       p.error ? h('div', { class: 'errors' }, h('pre', { text: p.error })) : null,
       opts.length
         ? table(['option', 'type', 'default', 'label'], opts.map(([k, o]) => [k, o?.type ?? '', JSON.stringify(o?.default ?? null), o?.label ?? '']))
@@ -549,62 +631,458 @@ async function pluginsSection(sec) {
   }
 }
 
-async function logsSection(sec) {
-  const lines = h('input', { type: 'number', min: 1, max: 5000, value: 200, class: 'lines' });
+async function logsPanel(sec) {
+  const lines = h('input', { type: 'number', min: 1, max: 5000, value: 200, class: 'lines', 'aria-label': 'Log lines to show' });
   const pre = h('pre', { class: 'log' });
   const refresh = async () => {
     const r = await apiGet(`/api/logs?lines=${encodeURIComponent(lines.value || 200)}`);
     pre.textContent = r.lines.join('\n') || '(empty)';
     pre.scrollTop = pre.scrollHeight;
   };
-  sec.append(h('h2', { text: 'Server log' }), h('div', { class: 'row' }, lines, h('button', { type: 'button', text: 'Refresh', onclick: refresh })), pre);
+  sec.append(h('h3', { text: 'Server log' }), h('div', { class: 'row' }, lines, h('button', { type: 'button', text: 'Refresh', onclick: refresh })), pre);
   await refresh();
+}
+
+// ---------------------------------------------------------------- page model (pure)
+
+/**
+ * Panels per settings group. `basic` panels are common tasks and show with the basic
+ * settings; `advanced` ones sit in the group's Advanced fold (loaded when it opens).
+ */
+export const PANELS = {
+  Appearance: { basic: [], advanced: ['themes'] },
+  Dashboards: { basic: [], advanced: ['dashboards'] },
+  Cards: { basic: [], advanced: ['cards'] },
+  'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
+  Nodes: { basic: ['paired'], advanced: ['discovery'] },
+  Security: { basic: ['pin'], advanced: ['tokens', 'secrets'] },
+  System: { basic: ['health', 'backups'], advanced: ['settings', 'webhooks', 'logs', 'plugins'] },
+};
+const ALIASES = { auth: 'pin', nodes: 'paired' }; // v0 section names
+
+const PANEL_FNS = {
+  settings: settingsPanel,
+  ...Object.fromEntries(KINDS.map((k) => [k, kindPanel(k)])),
+  sourceList: sourceListPanel,
+  secrets: secretsPanel,
+  pin: pinPanel,
+  tokens: tokensPanel,
+  paired: pairedPanel,
+  discovery: discoveryPanel,
+  health: healthPanel,
+  backups: backupsPanel,
+  plugins: pluginsPanel,
+  logs: logsPanel,
+};
+
+// Panels to reload after a change to a config kind (plus 'backups', always).
+const SHOWS = { sources: ['sources', 'sourceList'], cards: ['cards'], dashboards: ['dashboards'], themes: ['themes'], webhooks: ['webhooks'], settings: ['settings'] };
+
+/** 'Data sources' -> 'data-sources' (the section's hash). */
+export const slug = (group) => group.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** 'albums.screenMax', 1600 -> {albums: {screenMax: 1600}}. */
+export function expandKey(key, value) {
+  return key.split('.').reduceRight((v, k) => ({ [k]: v }), value);
+}
+
+/** The value at a dotted key, or undefined. */
+export function getPath(obj, key) {
+  let o = obj;
+  for (const k of key.split('.')) {
+    if (!isObj(o) || !(k in o)) return undefined;
+    o = o[k];
+  }
+  return o;
+}
+
+/**
+ * A PATCH body that turns `old` into `nw`. PATCH deep-merges objects, so keys missing
+ * from `nw` are sent as null (null deletes). Anything that isn't object-over-object
+ * replaces wholesale.
+ */
+export function objectPatch(old, nw) {
+  if (!isObj(old) || !isObj(nw)) return nw;
+  const out = {};
+  for (const k of Object.keys(old)) if (!(k in nw)) out[k] = null;
+  for (const [k, v] of Object.entries(nw)) out[k] = objectPatch(old[k], v);
+  return out;
+}
+
+/** PATCH body for setting `entry` to `value`; the default (or null) deletes the key. */
+export function settingPatch(entry, value, raw) {
+  if (value === null || value === undefined || JSON.stringify(value) === JSON.stringify(entry.default)) {
+    return expandKey(entry.name, null);
+  }
+  return expandKey(entry.name, objectPatch(getPath(raw, entry.name), value));
+}
+
+/**
+ * location.hash -> {group, panel, id}. '#data-sources'; '#cards/weather' (a kind panel
+ * with that object picked); a panel or v0 section name ('#auth', '#logs') shows its
+ * panel. Anything else -> the first group.
+ */
+export function route(hash, groups) {
+  const [head0, ...rest] = String(hash || '').replace(/^#/, '').split('/');
+  const id = rest.length ? decodeURIComponent(rest.join('/')) : null;
+  const head = ALIASES[head0] || head0;
+  const home = Object.keys(PANELS).find((g) => groups.includes(g)
+    && (PANELS[g].basic.includes(head) || PANELS[g].advanced.includes(head)));
+  if (id !== null && home) return { group: home, panel: head, id };
+  const g = groups.find((x) => slug(x) === head0);
+  if (g) return { group: g, panel: null, id: null };
+  if (home) return { group: home, panel: head, id: null };
+  return { group: groups[0], panel: null, id: null };
+}
+
+const NOUNS = { sources: 'source', cards: 'card', dashboards: 'dashboard', themes: 'theme', webhooks: 'webhook' };
+const VERBS = { put: 'saving', delete: 'deleting', create: 'creating' };
+
+/** A backup entry (or undo result) in words: 'saving card "weather"', 'a settings change'. */
+export function describeBackup(b) {
+  if (!b) return 'nothing';
+  if (b.kind === 'settings') return 'a settings change';
+  return `${VERBS[b.op] || b.op} ${NOUNS[b.kind] || b.kind} "${b.id}"`;
+}
+
+// ---------------------------------------------------------------- sections
+
+const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null };
+
+/**
+ * Settings + client context for the current render, fetched once and shared by the
+ * section and its panels. Reset (page.data = null) whenever something changed.
+ */
+function data() {
+  if (!page.data) {
+    page.data = Promise.all([apiGet('/api/config/settings'), loadContext()])
+      .then(([s, config]) => ({ s, config }), (err) => { page.data = null; throw err; });
+  }
+  return page.data;
+}
+
+// Saves and undos run one at a time, in order, so each PATCH is computed from the
+// previous response and an Undo can't overtake the save it belongs to.
+let queue = Promise.resolve();
+function enqueue(fn) {
+  const p = queue.then(fn);
+  queue = p.catch(() => {});
+  return p;
+}
+
+const visibleSection = () => document.querySelector('#sections > section:not([hidden])');
+
+/** Choices for a rule entry's select: the ids of config[kind] ('themes' | 'dashboards'). */
+function choiceList(objs) {
+  return Object.keys(objs || {}).sort().map((id) => ({ value: id, label: objs[id]?.label || objs[id]?.title || id }));
+}
+
+/** Show (or clear) a save problem in the field's own error line. */
+function fieldProblem(field, err) {
+  const box = field.querySelector('.field-error');
+  const msg = !err ? '' : Array.isArray(err.details) && err.details.length ? err.details.map(String).join('; ') : err.message || String(err);
+  box.textContent = msg;
+  box.hidden = !msg;
+  field.classList.toggle('invalid', !!msg);
+}
+
+const whyFor = (entry, specs) => specs.filter((r) => r.path === entry.name || r.path.startsWith(`${entry.name}.`));
+
+/** Re-show every setting field in `sec` from fresh settings; leaves a focused field alone. */
+async function refreshFields(sec) {
+  const s = await apiGet('/api/config/settings');
+  page.raw = s.raw;
+  page.effective = s.effective;
+  applyPageTheme(s.effective);
+  if (!sec) return;
+  const specs = ruleSpecs(s.effective);
+  for (const field of sec.querySelectorAll('.field[data-name]')) {
+    const entry = registry.get(field.dataset.name);
+    if (!entry || entry.kind !== 'settings') continue;
+    if (!field.contains(document.activeElement)) field.setValue?.(getPath(s.effective, entry.name));
+    field.why?.replaceChildren(...whyFor(entry, specs).map(ruleView));
+  }
+}
+
+/** After a change to config `kind`: refresh what shows it in the visible section. */
+async function afterChange(kind) {
+  page.data = null;
+  const sec = visibleSection();
+  if (kind === 'settings') await refreshFields(sec).catch(() => {});
+  const names = [...(SHOWS[kind] || []), 'backups'];
+  for (const box of sec?.querySelectorAll('.panel[data-loaded]') || []) {
+    if (names.includes(box.dataset.panel)) load(box);
+  }
+}
+
+/**
+ * Undo a change. With `mine` ({seq, what}), only when the newest backup is still that
+ * change; otherwise say so and leave the newer change alone. Without it, the newest.
+ */
+function undoChange(mine = null) {
+  return enqueue(async () => {
+    try {
+      if (mine) {
+        const [top] = await apiGet('/api/config/backups');
+        if (!top || top.seq !== mine.seq) {
+          flash(`Not undone: ${describeBackup(top)} came after the ${mine.what}. Undo that first (System → Recent changes).`, true);
+          return;
+        }
+      }
+      const r = await apiSend('POST', '/api/config/undo');
+      flash(mine ? `Undid the ${mine.what}` : `Undid ${describeBackup(r)}`);
+      await afterChange(r.kind);
+    } catch (err) {
+      flash(err.status === 409 ? 'Nothing to undo' : err.message, true);
+    }
+  });
+}
+
+function saveSetting(entry, value, field) {
+  return enqueue(async () => {
+    try {
+      const r = await apiSend('PATCH', '/api/config/settings', settingPatch(entry, value, page.raw));
+      page.raw = r.obj;
+      fieldProblem(field, null);
+      const [top] = await apiGet('/api/config/backups'); // this save's backup, for Undo
+      const mine = { seq: top?.seq, what: `${entry.label} change` };
+      const warn = r.warnings?.length ? ` (warnings: ${r.warnings.join('; ')})` : '';
+      flash(`${entry.label} saved${warn}`, !!warn, { label: 'Undo', run: () => undoChange(mine) });
+      page.data = null;
+      if (field.why || entry.name === 'theme') await refreshFields(null);
+      if (field.why) field.why.replaceChildren(...whyFor(entry, ruleSpecs(page.effective)).map(ruleView));
+      for (const box of visibleSection()?.querySelectorAll('.panel[data-loaded]') || []) {
+        if (['settings', 'backups'].includes(box.dataset.panel)) load(box);
+      }
+    } catch (err) {
+      fieldProblem(field, err);
+      flash(`${entry.label}: not saved`, true);
+    }
+  });
+}
+
+/** One registry setting: the shared control, plus "why?" for its rule specs. */
+function settingField(entry, specs) {
+  const opts = entry.choices ? { choices: choiceList(store.get('config')?.[entry.choices]) } : {};
+  const field = registry.control(entry, getPath(page.effective, entry.name), (v, { final }) => {
+    if (final) saveSetting(entry, v, field);
+  }, opts);
+  const mine = whyFor(entry, specs);
+  if (mine.length) {
+    field.why = h('div', { class: 'field-why' }, mine.map(ruleView));
+    field.append(field.why);
+  }
+  return field;
+}
+
+let themed = [];
+/**
+ * Give this page the settings theme's variables (the settings `theme` rule resolved in
+ * this browser's context; dashboard themes don't apply here), so the m3.css surfaces
+ * follow the theme editor. Only `--*` vars; a theme's `css` is for the dashboard.
+ */
+function applyPageTheme(settings) {
+  const id = resolve_value(settings.theme, store.context(), 'midnight');
+  const vars = store.get('config')?.themes?.[id]?.vars || {};
+  const root = document.documentElement;
+  for (const k of themed) if (!(k in vars)) root.style.removeProperty(k);
+  themed = Object.keys(vars).filter((k) => k.startsWith('--'));
+  for (const k of themed) root.style.setProperty(k, String(vars[k]));
+  root.dataset.theme = id ?? '';
+}
+
+/** Content a group shows above its settings; `counts` says whether it is a task. */
+function basicExtras(group) {
+  if (group === 'Appearance') return { nodes: [page.themesMount], counts: true };
+  if (group === 'Photos') return { nodes: [h('p', { class: 'row' }, h('a', { class: 'button btn-tonal ripple', href: '/albums', text: 'Manage albums' }))], counts: false };
+  return { nodes: [], counts: false };
+}
+
+/**
+ * (Re)render one panel from fresh API data. The panel function fills a new
+ * div.panel-body, swapped in when done (so a slower older load never wins); panel code
+ * may call load() with that body.
+ */
+async function load(box) {
+  if (box.classList.contains('panel-body')) box = box.parentElement;
+  if (!box) return;
+  box.dataset.loaded = '1';
+  const seq = (box.seq = (box.seq || 0) + 1);
+  const fresh = h('div', { class: 'panel-body' });
+  try {
+    await PANEL_FNS[box.dataset.panel](fresh);
+  } catch (err) {
+    const errors = h('div', { class: 'errors' });
+    showErrors(errors, err);
+    fresh.replaceChildren(errors);
+  }
+  if (seq !== box.seq) return; // a newer load of this panel won
+  box.replaceChildren(fresh);
+  box.pick = fresh.pick;
+  if (box.pendingPick) {
+    box.pick?.(box.pendingPick);
+    box.pendingPick = null;
+  }
+}
+
+async function renderSection(sec, r) {
+  const group = sec.dataset.group;
+  const seq = (sec.seq = (sec.seq || 0) + 1);
+  sec.dataset.state = 'loading'; // 'ready' once rendered (tests and U5 can wait on it)
+  page.data = null;
+  let d;
+  try {
+    d = await data();
+  } catch (err) {
+    const errors = h('div', { class: 'errors' });
+    showErrors(errors, err);
+    sec.replaceChildren(h('h2', { text: group }), errors);
+    sec.dataset.state = 'error';
+    return;
+  }
+  if (seq !== sec.seq) return; // a newer render started meanwhile
+  page.raw = d.s.raw;
+  page.effective = d.s.effective;
+  applyPageTheme(d.s.effective);
+  const specs = ruleSpecs(d.s.effective);
+  const fields = (level) => registry.entries('settings', { group, level }).map((e) => settingField(e, specs));
+  const panel = (name) => h('div', { class: 'panel', 'data-panel': name });
+  const extras = basicExtras(group);
+  const basicFields = fields('basic');
+  const basicPanels = (PANELS[group]?.basic || []).map(panel);
+  const adv = fields('advanced');
+  const advPanels = (PANELS[group]?.advanced || []).map(panel);
+  if (r.panel && r.id !== null) selected[r.panel] = r.id;
+  const hasBasic = extras.counts || basicFields.length > 0 || basicPanels.length > 0;
+  const routed = !!r.panel && advPanels.some((b) => b.dataset.panel === r.panel);
+  const open = !hasBasic || page.open.has(group) || routed;
+  const fold = h('details', { class: 'advanced surface-1 elevation-1 shape-m', open },
+    h('summary', { class: 'ripple' }, h('span', { text: 'Advanced' })),
+    adv.length ? h('div', { class: 'fields' }, adv) : null,
+    advPanels);
+  let loaded = false;
+  const loadAdvanced = () => {
+    if (loaded) return;
+    loaded = true;
+    advPanels.forEach(load);
+  };
+  fold.addEventListener('toggle', () => {
+    if (fold.open) {
+      page.open.add(group);
+      loadAdvanced();
+    } else {
+      page.open.delete(group);
+    }
+  });
+  const basic = [...extras.nodes, ...basicFields, ...basicPanels];
+  sec.replaceChildren(...[
+    h('h2', { class: 'type-title', text: group }),
+    basic.length ? h('div', { class: 'fields surface-1 elevation-1 shape-m' }, basic) : null,
+    adv.length || advPanels.length ? fold : null,
+  ].filter(Boolean));
+  sec.dirty = false;
+  sec.dataset.state = 'ready';
+  basicPanels.forEach(load);
+  if (open) loadAdvanced();
+  if (r.panel) sec.querySelector(`[data-panel="${r.panel}"]`)?.scrollIntoView?.({ block: 'start' });
+}
+
+/**
+ * A section with unsaved typing is not re-rendered when shown again: it is revealed
+ * as it was, with only the route applied (open the fold, pick #kind/id).
+ */
+function reveal(sec, r) {
+  if (!r.panel) return;
+  const box = sec.querySelector(`[data-panel="${r.panel}"]`);
+  if (!box) return;
+  const fold = box.closest('details');
+  if (fold && !fold.open) fold.open = true; // its toggle handler loads the panels
+  if (r.id !== null) {
+    selected[r.panel] = r.id;
+    if (box.pick) box.pick(r.id);
+    else box.pendingPick = r.id;
+  }
+  box.scrollIntoView?.({ block: 'start' });
+}
+
+/** Keep the active tab in view in the narrow tab bar, and fade the clipped edges. */
+function railScroll(nav, active) {
+  if (active && nav.scrollWidth > nav.clientWidth) {
+    const a = active.getBoundingClientRect();
+    const n = nav.getBoundingClientRect();
+    nav.scrollLeft += a.left - n.left - (n.width - a.width) / 2;
+  }
+  railFades(nav);
+}
+
+function railFades(nav) {
+  const wrap = nav.parentElement;
+  wrap.classList.toggle('fade-l', nav.scrollLeft > 1);
+  wrap.classList.toggle('fade-r', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1);
+}
+
+function show() {
+  const r = route(location.hash, page.groups);
+  const nav = document.querySelector('nav.rail');
+  let active = null;
+  nav.querySelectorAll('a').forEach((a) => {
+    const on = a.dataset.group === r.group;
+    a.classList.toggle('active', on);
+    if (on) {
+      a.setAttribute('aria-current', 'page');
+      active = a;
+    } else {
+      a.removeAttribute('aria-current');
+    }
+  });
+  railScroll(nav, active);
+  document.querySelectorAll('#sections > section').forEach((s) => {
+    const on = s.dataset.group === r.group;
+    s.hidden = !on;
+    if (!on) return;
+    if (s.dirty && s.dataset.state === 'ready') reveal(s, r);
+    else renderSection(s, r);
+  });
+}
+
+/**
+ * Re-read config, re-apply the page theme and re-render the visible section (for U5,
+ * after it applies or saves a theme). #appearance-themes is moved, never rebuilt, so
+ * the picker is untouched. A section with unsaved typing only gets its field values
+ * refreshed (focused field left alone). Resolves when done.
+ */
+export async function refresh() {
+  page.data = null;
+  const sec = visibleSection();
+  if (!sec) return;
+  if (sec.dirty && sec.dataset.state === 'ready') {
+    await loadContext();
+    await refreshFields(sec);
+    return;
+  }
+  await renderSection(sec, { ...route(location.hash, page.groups), panel: null, id: null });
 }
 
 // ---------------------------------------------------------------- boot
 
-const SECTIONS = {
-  settings: settingsSection,
-  ...Object.fromEntries(KINDS.map((k) => [k, kindSection(k)])),
-  secrets: secretsSection,
-  auth: authSection,
-  nodes: nodesSection,
-  backups: backupsSection,
-  plugins: pluginsSection,
-  logs: logsSection,
-};
-
-/** (Re)render one section from fresh API data. */
-async function load(sec) {
-  const name = sec.dataset.section;
-  sec.replaceChildren();
-  try {
-    await SECTIONS[name](sec);
-  } catch (err) {
-    sec.replaceChildren();
-    const errors = h('div', { class: 'errors' });
-    showErrors(errors, err);
-    sec.append(errors);
-  }
-}
-
-function show() {
-  const name = SECTIONS[location.hash.slice(1)] ? location.hash.slice(1) : 'settings';
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#${name}`));
-  document.querySelectorAll('#sections > section').forEach((s) => {
-    const on = s.dataset.section === name;
-    s.hidden = !on;
-    if (on) load(s);
-  });
-}
-
-function boot() {
-  const nav = document.querySelector('nav');
+async function boot() {
+  await registry.load();
+  page.groups = registry.groups('settings');
+  // Created once and moved, never rebuilt, so U5's picker survives re-renders.
+  page.themesMount = h('div', { id: 'appearance-themes', class: 'themes-mount' },
+    h('p', { class: 'hint', text: 'The theme in use is under Advanced → Theme.' }));
+  const nav = document.querySelector('nav.rail');
   const box = document.querySelector('#sections');
-  for (const name of Object.keys(SECTIONS)) {
-    nav.append(h('a', { href: `#${name}`, text: name }));
-    box.append(h('section', { 'data-section': name, hidden: true }));
+  for (const g of page.groups) {
+    nav.append(h('a', { href: `#${slug(g)}`, class: 'ripple shape-l', 'data-group': g, text: g }));
+    const sec = h('section', { 'data-section': slug(g), 'data-group': g, hidden: true });
+    // Typing marks the section dirty until its next render (see reveal()).
+    // The theme editor (#appearance-themes) keeps its own draft; its typing is not ours.
+    sec.addEventListener('input', (e) => { if (!e.target?.closest?.('#appearance-themes')) sec.dirty = true; });
+    box.append(sec);
   }
+  nav.addEventListener('scroll', () => railFades(nav), { passive: true });
+  window.addEventListener('resize', () => railFades(nav));
   window.addEventListener('hashchange', show);
   show();
 }

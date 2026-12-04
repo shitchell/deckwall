@@ -303,12 +303,42 @@ async function main() {
     await shot(port_, 'dashboard-portrait');
 
     // ---- settings ---------------------------------------------------------------
+    // Sections render async; data-state="ready" marks a finished render.
+    const ready = (page, sec) => page.waitForSelector(`section[data-section="${sec}"][data-state="ready"]:not([hidden])`);
+    const goSection = async (page, sec) => {
+      await page.click(`nav.rail a[href="#${sec}"]`);
+      await ready(page, sec);
+    };
+    const openFold = (page, sec) => page.$eval(`section[data-section="${sec}"] details.advanced`, (d) => { d.open = true; });
+
     const st = await newPage({ width: 1280, height: 800 });
     await st.goto(base + '/settings');
-    await st.waitForSelector('[data-section="settings"] textarea');
-    const raw = JSON.parse(await st.inputValue('[data-section="settings"] textarea'));
-    check(Array.isArray(raw.theme), 'settings editor shows the stored settings JSON');
-    await st.click('[data-rule="theme"] button.why');
+    await ready(st, 'appearance');
+    const rail = await st.$$eval('nav.rail a', (as) => as.map((a) => a.textContent));
+    check(rail.join(',') === 'Appearance,Dashboards,Cards,Data sources,Photos,Gestures,Nodes,Security,System',
+      `the rail lists the registry's settings groups (${rail.join(', ')})`);
+    check(!!(await st.$('section[data-section="appearance"] #appearance-themes')), 'Appearance exposes the #appearance-themes mount');
+    const pageTheme = await st.evaluate(() => ({ id: document.documentElement.dataset.theme, m3: [...document.styleSheets].some((x) => /m3\.css$/.test(x.href || '')) }));
+    const wantTheme = (() => { const hr = new Date().getHours(); return hr >= 7 && hr <= 18 ? 'daylight' : 'midnight'; })();
+    check(pageTheme.id === wantTheme && pageTheme.m3, `the settings page wears the settings theme "${wantTheme}" and m3.css (${JSON.stringify(pageTheme)})`);
+    // refresh() (for U5): re-applies the theme from fresh config, keeps #appearance-themes.
+    await st.$eval('#appearance-themes', (m) => { m.marker = 1; });
+    await api('PATCH', '/api/config/settings', { theme: 'contrast' });
+    const refreshed = await st.evaluate(async () => {
+      const mod = await import('/ui/js/settings.js');
+      await mod.refresh();
+      return { id: document.documentElement.dataset.theme, kept: document.querySelector('#appearance-themes')?.marker === 1 };
+    });
+    await api('POST', '/api/config/undo');
+    await st.evaluate(() => import('/ui/js/settings.js').then((m) => m.refresh()));
+    check(refreshed.id === 'contrast' && refreshed.kept, `refresh() re-applies the theme and keeps the #appearance-themes mount (${JSON.stringify(refreshed)})`);
+    const themeFolded = await st.$eval('section[data-section="appearance"] .field[data-name="theme"]',
+      (f) => !!f.closest('details.advanced') && !f.closest('details.advanced').open);
+    check(themeFolded, 'the advanced "theme" setting sits in Appearance\'s closed Advanced fold');
+
+    // "why?" next to rule-type settings (value rules: one winner; merge rules: all matches).
+    await openFold(st, 'appearance');
+    await st.click('.field[data-name="theme"] [data-rule="theme"] button.why');
     const win = await st.$$eval('[data-rule="theme"] .rule-el', (els) => els.map((e) => e.classList.contains('winner')));
     const hour = await st.evaluate(() => new Date().getHours());
     const want = hour >= 7 && hour <= 18 ? 1 : 0;
@@ -317,46 +347,140 @@ async function main() {
     await st.click('[data-rule="menuIcon.style"] button.why');
     const merged = await st.$$eval('[data-rule="menuIcon.style"] .rule-el', (els) => els.map((e) => e.querySelector('.tag').textContent));
     check(JSON.stringify(merged) === '["merged",""]', `merge-style menuIcon.style marks every matching element "merged" (${JSON.stringify(merged)})`);
+    await shot(st, 'settings-appearance-advanced');
+
+    await goSection(st, 'dashboards');
+    const dashField = await st.$eval('section[data-section="dashboards"] .field[data-name="dashboard"]', (f) => ({
+      basic: !f.closest('details'), choices: !!f.querySelector('button.field-mode'),
+    }));
+    check(dashField.basic && dashField.choices, `the basic "dashboard" setting gets the dashboard choices (${JSON.stringify(dashField)})`);
     await st.click('[data-rule="dashboard"] button.why');
     const dnote = await st.textContent('[data-rule="dashboard"] .note');
     check(/manually/.test(dnote) && /"main"/.test(dnote), 'dashboard "why?" says the held manual dashboard overrides the rule');
+    await goSection(st, 'data-sources');
+    await openFold(st, 'data-sources');
     check((await st.textContent('[data-rule="sourceEvery"]')).includes('no rules'), 'an empty spec shows "no rules"');
-    await shot(st, 'settings');
+    const basicSrc = await st.$eval('[data-panel="sourceList"] [data-source="weather"]', (li) => ({
+      basic: !li.closest('details'), ok: !!li.querySelector('.dot.state-ok'), when: li.querySelector('.source-when').textContent,
+    }));
+    check(basicSrc.basic && basicSrc.ok && /updated/.test(basicSrc.when), `Data sources lists each source in the basic area with its state (${JSON.stringify(basicSrc)})`);
+    await st.click('[data-panel="sourceList"] [data-source="weather"] button.test');
+    const basicPicked = await st.waitForSelector('[data-panel="sourceList"] [data-source="weather"] .test-picked', { timeout: 10000 })
+      .then((el) => el.textContent(), () => '');
+    check(/45\.4/.test(basicPicked), 'the basic source list\'s Test button shows the picked result');
+    await shot(st, 'settings-data-sources');
 
-    // 422 inline: an invalid settings value. Chromium logs the 422 as a console error.
+    // A basic control saves on commit (PATCH, dotted key expanded); the toast's Undo reverts it.
+    await goSection(st, 'gestures');
+    const lp = 'section[data-section="gestures"] .field[data-name="longPressMs"] input.field-number';
+    await st.fill(lp, '750');
+    await st.press(lp, 'Tab');
+    const lpSaved = await waitFor('longPressMs saved', async () => (await api('GET', '/api/config/settings')).body.raw.longPressMs === 750, 5000).catch(() => false);
+    check(lpSaved, 'a basic control saves on blur via PATCH /api/config/settings (longPressMs 750)');
+    await st.waitForSelector('.flash:not([hidden]) .flash-action');
+    check(/saved/.test(await st.textContent('.flash')), `a toast confirms the save (${await st.textContent('.flash')})`);
+    await shot(st, 'settings');
+    await st.click('.flash .flash-action');
+    const lpUndone = await waitFor('longPressMs undone', async () => !('longPressMs' in (await api('GET', '/api/config/settings')).body.raw), 5000).catch(() => false);
+    const lpShown = await waitFor('field shows the default', async () => (await st.inputValue(lp)) === '600', 5000).catch(() => false);
+    check(lpUndone && lpShown, 'the toast\'s Undo reverts it (POST /api/config/undo) and the field shows the default');
+    check(/Undid the Long-press time change/.test(await st.textContent('.flash')), `the undo toast says what it undid (${await st.textContent('.flash')})`);
+
+    // Undo belongs to its own change: after a newer change, it refuses instead of undoing that.
+    await st.fill(lp, '700');
+    await st.press(lp, 'Tab');
+    await waitFor('longPressMs 700', async () => (await api('GET', '/api/config/settings')).body.raw.longPressMs === 700, 5000);
+    await st.waitForSelector('.flash:not([hidden]) .flash-action');
+    await api('PATCH', '/api/config/settings', { swipeMinPx: 61 });
+    await st.click('.flash .flash-action');
+    const refused = await waitFor('undo refused', async () => /Not undone/.test(await st.textContent('.flash')), 5000).catch(() => false);
+    const after = (await api('GET', '/api/config/settings')).body.raw;
+    check(refused && after.longPressMs === 700 && after.swipeMinPx === 61, `a stale Undo says so and undoes nothing (${await st.textContent('.flash')})`);
+    await api('POST', '/api/config/undo');
+    await api('POST', '/api/config/undo');
+    const clean = (await api('GET', '/api/config/settings')).body.raw;
+    check(!('longPressMs' in clean) && !('swipeMinPx' in clean), 'cleanup: both changes undone through the API');
+
+    // System -> Advanced: the stored-settings JSON editor; 422 inline. Chromium logs the 422.
+    await goSection(st, 'system');
+    await openFold(st, 'system');
+    await st.waitForSelector('[data-panel="settings"] textarea.json');
+    const raw = JSON.parse(await st.inputValue('[data-panel="settings"] textarea.json'));
+    check(Array.isArray(raw.theme), 'the stored settings JSON editor (System, Advanced) shows the stored settings');
     expected.push(/status of 422/);
-    await st.fill('[data-section="settings"] textarea', JSON.stringify({ ...raw, auth: { pin: 'x' } }));
-    await st.click('[data-section="settings"] button.save');
-    const err422 = await st.waitForSelector('[data-section="settings"] .errors li', { timeout: 5000 }).then(() => true, () => false);
+    await st.fill('[data-panel="settings"] textarea.json', JSON.stringify({ ...raw, auth: { pin: 'x' } }));
+    await st.click('[data-panel="settings"] button.save');
+    const err422 = await st.waitForSelector('[data-panel="settings"] .errors li', { timeout: 5000 }).then(() => true, () => false);
     check(err422, 'saving invalid settings shows the 422 details inline');
     expected.pop();
 
-    // Source test panel (raw vs picked).
-    await st.click('nav a[href="#sources"]');
-    await st.click('[data-section="sources"] [data-id="weather"]');
-    await st.click('[data-section="sources"] button.test');
-    const picked = await st.waitForSelector('[data-section="sources"] .test-picked', { timeout: 10000 })
+    // Source test panel (raw vs picked), reached by a #kind/id deep link.
+    await st.evaluate(() => { location.hash = '#sources/weather'; });
+    await st.waitForSelector('[data-panel="sources"] [data-id="weather"].active');
+    await st.click('[data-panel="sources"] button.test');
+    const picked = await st.waitForSelector('[data-panel="sources"] .test-picked', { timeout: 10000 })
       .then((el) => el.textContent());
-    check(/45\.4/.test(picked) && /"temp"/.test(picked), 'source Test shows the picked result');
-    const rawTxt = await st.textContent('[data-section="sources"] .test-raw');
+    check(/45\.4/.test(picked) && /"temp"/.test(picked), 'source Test (opened by #sources/weather) shows the picked result');
+    const rawTxt = await st.textContent('[data-panel="sources"] .test-raw');
     check(/temperature_2m/.test(rawTxt), 'source Test shows the raw response');
     await shot(st, 'settings-source-test');
 
     // Card style is merge-style: weather's "--card-bg when data.temp < 50" (stub: 45.4).
-    await st.click('nav a[href="#cards"]');
-    await st.click('[data-section="cards"] [data-id="weather"]');
-    await st.click('[data-section="cards"] [data-rule="style"] button.why');
-    const cardTag = await st.textContent('[data-section="cards"] [data-rule="style"] .rule-el[data-index="0"] .tag');
+    // #cards/<id> is the drawer's "edit card" link.
+    await st.evaluate(() => { location.hash = '#cards/weather'; });
+    await st.waitForSelector('[data-panel="cards"] [data-id="weather"].active');
+    await st.click('[data-panel="cards"] [data-rule="style"] button.why');
+    const cardTag = await st.textContent('[data-panel="cards"] [data-rule="style"] .rule-el[data-index="0"] .tag');
     check(cardTag === 'merged', `card style "why?" uses the card's data and labels the match "merged" (${cardTag})`);
 
-    for (const sec of ['secrets', 'auth', 'nodes', 'backups', 'plugins', 'logs']) {
-      await st.click(`nav a[href="#${sec}"]`);
-      await st.waitForSelector(`[data-section="${sec}"]:not([hidden])`);
+    for (const [sec, panel] of [['security', 'secrets'], ['security', 'pin'], ['security', 'tokens'], ['nodes', 'paired'],
+      ['nodes', 'discovery'], ['system', 'health'], ['system', 'webhooks'], ['system', 'backups'], ['system', 'plugins'], ['system', 'logs']]) {
+      await goSection(st, sec);
+      await openFold(st, sec);
+      await st.waitForSelector(`[data-panel="${panel}"] h3`);
     }
-    await st.waitForSelector('[data-section="logs"] pre');
-    check((await st.textContent('[data-section="plugins"]')).includes('hackernews'), 'plugins section lists hackernews');
-    await st.click('nav a[href="#plugins"]');
+    await st.waitForSelector('[data-panel="logs"] pre');
+    check((await st.textContent('[data-panel="plugins"]')).includes('hackernews'), 'plugins panel (System, Advanced) lists hackernews');
+    await st.$eval('[data-panel="plugins"]', (p) => p.scrollIntoView());
     await shot(st, 'settings-plugins');
+    const basics = await st.evaluate(() => Object.fromEntries(['pin', 'tokens', 'paired', 'discovery', 'health', 'backups', 'logs']
+      .map((p) => [p, !document.querySelector(`[data-panel="${p}"]`).closest('details')])));
+    check(JSON.stringify(basics) === JSON.stringify({ pin: true, tokens: false, paired: true, discovery: false, health: true, backups: true, logs: false }),
+      `common tasks are basic, the rest Advanced (${JSON.stringify(basics)})`);
+    check(/deckwall \d/.test(await st.textContent('[data-panel="health"]')), 'System shows the server version and health');
+    await goSection(st, 'photos');
+    check(await st.$eval('section[data-section="photos"] details.advanced', (d) => d.open), 'a group with no basic settings (Photos) opens its Advanced fold');
+    await goSection(st, 'security');
+    await shot(st, 'settings-security');
+
+    // Unsaved typing survives switching sections (no re-render of a dirty section).
+    await goSection(st, 'gestures');
+    await st.evaluate(() => { location.hash = '#cards/weather'; });
+    await ready(st, 'cards');
+    await st.waitForSelector('[data-panel="cards"] [data-id="weather"].active');
+    await st.fill('[data-panel="cards"] textarea.json', '{"id": "weather", "unsaved": true}');
+    await goSection(st, 'gestures');
+    await st.click('nav.rail a[href="#cards"]');
+    await ready(st, 'cards');
+    check((await st.inputValue('[data-panel="cards"] textarea.json')).includes('unsaved'), 'unsaved typing in a section survives leaving and coming back');
+
+    // Narrow: portrait tablet and phone get a top tab bar instead of the rail.
+    for (const [name, viewport] of [['portrait', { width: 800, height: 1280 }], ['phone', { width: 390, height: 844 }]]) {
+      const np = await newPage(viewport);
+      await np.goto(base + '/settings#gestures');
+      await ready(np, 'gestures');
+      const geo = await np.evaluate(() => {
+        const [a, b] = [...document.querySelectorAll('nav.rail a')].map((x) => x.getBoundingClientRect());
+        const sec = document.querySelector('section[data-section="gestures"]').getBoundingClientRect();
+        const railBox = document.querySelector('nav.rail').getBoundingClientRect();
+        const act = document.querySelector('nav.rail a.active').getBoundingClientRect();
+        return { row: b.left > a.left && Math.abs(b.top - a.top) < 2, above: railBox.bottom <= sec.top + 1, scroll: document.documentElement.scrollWidth - innerWidth,
+          activeInView: act.left >= railBox.left - 1 && act.right <= railBox.right + 1 };
+      });
+      check(geo.row && geo.above && geo.scroll <= 0 && geo.activeInView, `${name}: the rail is a top tab bar with the active tab in view, no sideways page scroll (${JSON.stringify(geo)})`);
+      await shot(np, `settings-${name}`);
+      await np.context().close();
+    }
 
     // ---- albums -----------------------------------------------------------------
     const al = await newPage({ width: 1280, height: 800 });
@@ -386,6 +510,10 @@ async function main() {
     await shot(al, 'albums-upload');
 
     // ---- PIN: login box first ---------------------------------------------------
+    // A settings page opened before the PIN existed, for the PATCH-after-401 check below.
+    const pp = await newPage({ width: 1280, height: 800 });
+    await pp.goto(base + '/settings#gestures');
+    await ready(pp, 'gestures');
     // The dashboard pages stay open: their POST /api/client/state reports are exempt
     // from the PIN on a home node, so they must not log 401s either.
     const pin = await api('POST', '/api/auth/pin', { pin: PIN });
@@ -403,14 +531,26 @@ async function main() {
     check(retried, 'a 401 mid-session shows the login box, then the write is retried');
 
     // Settings PUT after a 401: log in, re-read the stored settings, retry (unchanged).
-    await st.click('nav a[href="#settings"]');
-    await st.waitForSelector('[data-section="settings"]:not([hidden]) textarea');
-    await st.click('[data-section="settings"] button.save');
+    await goSection(st, 'system');
+    await openFold(st, 'system');
+    await st.waitForSelector('[data-panel="settings"] textarea.json');
+    // The editor still holds the invalid text from the 422 step (unsaved typing is kept).
+    await st.fill('[data-panel="settings"] textarea.json', JSON.stringify(raw, null, 2));
+    await st.click('[data-panel="settings"] button.save');
     await st.waitForSelector('form.login input[type=password]');
     await st.fill('form.login input[type=password]', PIN);
     await st.click('form.login button');
     const saved = await waitFor('settings saved flash', async () => /settings saved/.test(await st.textContent('.flash')), 10000).catch(() => false);
     check(saved, 'a settings save that hit 401 re-reads the settings after login and retries');
+
+    // A basic control's PATCH after a 401: log in, then the same save is retried.
+    await pp.fill(lp, '800');
+    await pp.press(lp, 'Tab');
+    await pp.waitForSelector('form.login input[type=password]');
+    await pp.fill('form.login input[type=password]', PIN);
+    await pp.click('form.login button');
+    const patched = await waitFor('longPressMs 800 after login', async () => (await api('GET', '/api/config/settings')).body.raw.longPressMs === 800, 10000).catch(() => false);
+    check(patched && !(await pp.$eval('main', (m) => m.hidden)), 'a basic setting save that hit 401 shows the login box, then retries the PATCH');
     expected.pop();
     const lg = await newPage({ width: 1280, height: 800 });
     await lg.goto(base + '/settings');
@@ -420,7 +560,7 @@ async function main() {
     await shot(lg, 'settings-login');
     await lg.fill('form.login input[type=password]', PIN);
     await lg.click('form.login button');
-    await lg.waitForSelector('[data-section="settings"] textarea');
+    await ready(lg, 'appearance');
     check(true, 'login with the PIN opens settings');
 
     check(errors.length === 0, `zero console errors${errors.length ? ':\n  ' + errors.join('\n  ') : ''}`);
