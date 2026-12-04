@@ -14,15 +14,16 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 
 ## The work satellite example
 
-`examples/satellite-work/` is a ready-made satellite for Jira Cloud and Azure DevOps:
+`examples/satellite-work/` is a ready-made satellite for Jira Cloud, Azure DevOps and Microsoft 365:
 
 | File | Kind | Returns |
 |---|---|---|
 | `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority}]` |
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
-| `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url}]` |
+| `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]` |
+| `plugins/m365.py` | `m365-unread` | `{value, label, count, items}`; mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
-| `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds` |
+| `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365-mail`, `m365-teams` |
 
 The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
 
@@ -38,6 +39,9 @@ The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
 | | `max` | 20 (clamped to 1–200) |
 | `ado-pipelines` | `project` | the `ado_project` secret |
 | | `max` | 10 (clamped to 1–100) |
+| `m365-unread` | `what` | `mail` (Focused Inbox unread) or `teams` (unread chats) |
+| | `max` | 5 items (0–25); the count is always the full count |
+| | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
 
 ### Secrets
 
@@ -53,6 +57,11 @@ or `deckwall secret set NAME` reading stdin). Never put them in config files.
 | `ado_project` | `Platform` | the default project; spaces are fine |
 | `ado_pat` | | a PAT with *Work Items: Read* and *Build: Read* (basic auth, empty user) |
 
+`m365-unread` uses no deckwall secrets: it reuses the
+[o365 CLI](https://github.com/shitchell/o365-cli)'s sign-in (run `o365 auth login` once on
+the satellite). It refreshes an expired token itself and writes it back to the CLI's
+token file (mode 600, atomically), so both stay signed in.
+
 ### APIs used
 
 - Jira: `GET {jira_url}/rest/api/3/search/jql?jql=…&fields=…&maxResults=N`. The old
@@ -63,6 +72,17 @@ or `deckwall secret set NAME` reading stdin). Never put them in config files.
   project: `{org}/{System.TeamProject}/_workitems/edit/{id}`.
 - ADO builds: `GET {org}/{project}/_apis/build/builds?$top=N&api-version=7.0`. `branch`
   drops `refs/heads/`, `result` is null while a build runs, and `url` is `_links.web.href`.
+
+- Outlook: `GET /v1.0/me/mailFolders/inbox/messages?$filter=receivedDateTime ge 1900-01-01T00:00:00Z and isRead eq false and inferenceClassification eq 'focused'&$orderby=receivedDateTime desc&$count=true&$top=N`
+  with `ConsistencyLevel: eventual`; the count is `@odata.count`. (`$orderby` needs its
+  property first in `$filter`.)
+- Teams: `GET /v1.0/me` once (your id), then `GET /v1.0/me/chats?$expand=members,lastMessagePreview&$orderby=lastMessagePreview/createdDateTime desc&$top=50`.
+  A chat is unread when its last message is newer than `viewpoint.lastMessageReadDateTime`,
+  isn't from you, is a `message` (not a system event), and the chat isn't hidden. Only
+  the 50 most recent chats are checked.
+- Token refresh: `POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`
+  (`grant_type=refresh_token`, the token file's scopes plus `offline_access`), when the
+  token is within 5 minutes of expiry or Graph answers 401.
 
 ### Errors
 

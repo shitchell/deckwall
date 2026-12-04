@@ -275,10 +275,15 @@ class _Base(unittest.TestCase):
 
 
 class LoadTest(_Base):
-    def test_all_three_plugins_load(self):
+    def test_all_work_plugins_load(self):
         self.assertEqual(
             sorted((e["kind"], e["error"]) for e in self.pm.list()),
-            [("ado-pipelines", None), ("ado-workitems", None), ("jira-search", None)],
+            [
+                ("ado-pipelines", None),
+                ("ado-workitems", None),
+                ("jira-search", None),
+                ("m365-unread", None),
+            ],
         )
 
 
@@ -522,6 +527,8 @@ class ExampleConfigTest(unittest.TestCase):
                 ("ado-builds", "ado-pipelines"),
                 ("ado-items", "ado-workitems"),
                 ("jira-mine", "jira-search"),
+                ("m365-mail", "m365-unread"),
+                ("m365-teams", "m365-unread"),
             ],
         )
         for s in sources.values():

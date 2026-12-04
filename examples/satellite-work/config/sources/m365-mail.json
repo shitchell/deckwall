@@ -1,0 +1,10 @@
+{
+  "id": "m365-mail",
+  "kind": "plugin",
+  "plugin": "m365-unread",
+  "options": {
+    "what": "mail",
+    "max": 5
+  },
+  "every": "2m"
+}

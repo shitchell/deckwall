@@ -436,6 +436,17 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun asked for a general fit solution; orchestrator (Claude) chose container query units with a character estimate.
 * **Rationale**: "some fields, like the BTC one, should probably have some sort of `font-size: 13em; max-font-size: 100% [parent width]` or something. i'm not familiar with an easy solution to "this size OR smaller to fit the parent" sort of thing outside JS, so maybe that's not the go, but some such general solution would be nice." Orchestrator: cq units follow resizes and rotation in CSS with no reflow on the tablet; `justify-content: safe center` needs Chromium 115.
 
+### Outlook and Teams unread counters via the o365 CLI's sign-in
+* **Status**: Accepted
+* **Context**: The work dashboard on the K88. His Inbox had 2,344 unread (1,048 in Focused) on 2026-12-04.
+* **Decision**:
+  - A satellite plugin `m365-unread` (`what: mail | teams`) returns `{value, label, count, items}`. The cards show only the count (`bignum`); `items` carry names, a snippet, the time and a link, so richer cards need only card JSON.
+  - Outlook counts unread in the **Focused** Inbox. Teams counts chats whose last message (from someone else) is newer than his read marker.
+  - Auth reuses the o365 CLI's token file and config; the plugin refreshes and writes the token file back. No new app registration and no deckwall secrets.
+  - The work dashboard drops BTC, ADO work items, weather and Todo. Portrait: Jira 2×3, Builds 2×3, Teams and Outlook 1×1 each, the world clock 1×2.
+* **Decided by**: Shaun (counters, Focused, counts now with names/snippets later, data in reach of card JSON, which cards go, world clock 1×2); orchestrator (Claude) for reusing the o365 sign-in, the item fields, giving Jira and Builds the freed rows, and dropping Todo from the work layout.
+* **Rationale**: "i'll want to look at Teams / Outlook unread counters" / "go ahead and keep outlook for now; i honestly do need to go through my inbox. but it should check unread in focused. it will still be crazy high; i need to clean it up :p" / "let's go with unread count for both for now, although i do want to leave open the door for names and maybe even a snippet for both. let's make that data accessible so that in the future we need only modify the card json as i decide what info to show" / "i don't want BTC on the work dashboard" / "we'll drop ADO work items. we don't use those" / "probably removing the weather thing" / "world clock gets smaller. i' thinking 1 wide, 2 tall." Orchestrator: the o365 CLI was already signed in with Mail.Read and Chat.Read. Jira/Builds taking the freed rows and Todo leaving: TBD (pending his review).
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables
