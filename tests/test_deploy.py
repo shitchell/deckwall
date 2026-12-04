@@ -126,6 +126,9 @@ class AdbStepsTest(unittest.TestCase):
         self.assertIn("--boot-script", r.stdout)
 
 
+@unittest.skipUnless(
+    shutil.which("git"), "deploy ships `git archive` output; needs git"
+)
 class LocalDeployTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="deploy-")

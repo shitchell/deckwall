@@ -6,6 +6,7 @@ binaries). Tests that need a real resize skip when ImageMagick is absent.
 
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -26,6 +27,21 @@ from app.albums import (
 )
 
 TOOL = albums_mod.find_tool()
+
+
+def magick_version():
+    """(major, minor, patch) of the ImageMagick in use, or None."""
+    if not TOOL:
+        return None
+    try:
+        out = subprocess.run(
+            [TOOL[0], "-version"], capture_output=True, text=True, timeout=10
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"ImageMagick (\d+)\.(\d+)\.(\d+)", out)
+    return tuple(int(x) for x in m.groups()) if m else None
+
 
 MAGIC = {
     "jpg": b"\xff\xd8\xff\xe0",
@@ -234,8 +250,9 @@ class TestPhotos(Base):
 
     def test_add_photo_when_os_has_no_link(self):
         # Android's Python (Termux) has no os.link at all; found on the K88.
-        real = os.link
-        del os.link
+        real = getattr(os, "link", None)
+        if real is not None:
+            del os.link
         try:
             self.assertEqual(
                 self.a.add_photo("photos", "a.jpg", fake("a.jpg")), "a.jpg"
@@ -244,11 +261,14 @@ class TestPhotos(Base):
                 self.a.add_photo("photos", "a.jpg", fake("a.jpg")), "a (2).jpg"
             )
         finally:
-            os.link = real
+            if real is not None:
+                os.link = real
 
     def test_add_photo_without_hard_links(self):
         # e.g. a FAT-formatted SD card: os.link fails, rename is used instead.
-        with mock.patch("app.albums.os.link", side_effect=PermissionError("no")):
+        with mock.patch(
+            "app.albums.os.link", side_effect=PermissionError("no"), create=True
+        ):
             self.assertEqual(
                 self.a.add_photo("photos", "a.jpg", fake("a.jpg")), "a.jpg"
             )
@@ -591,6 +611,10 @@ class TestResize(Base):
                 self.assertNotEqual(out, orig)
                 self.assertEqual(identify(out), (320, 240))
 
+    @unittest.skipIf(
+        (magick_version() or (99,)) < (7, 1),
+        "ImageMagick < 7.1 ignores %% escapes in output paths (resize falls back to the original)",
+    )
     def test_percent_in_cache_dir(self):
         self.a.cache_dir = os.path.join(self.tmp, "c%dache")
         self.add(self.big_jpg, "big.jpg")
