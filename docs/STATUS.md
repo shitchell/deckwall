@@ -12,19 +12,19 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | T | name | state |
 |---|---|---|
 | 1 | scaffold | ✅ 30f1041 |
-| 2 | expr + rules | in review |
-| 3 | template + pick | fixing review items |
-| 4 | events | fixing review items |
-| 5 | httpd | fixing review items (auth-bypass path, header injection, memory) |
-| 6 | config | implementing |
-| 7 | albums | implementing |
-| 8 | sources + actions | — |
-| 9 | plugins | — |
-| 10 | scheduler | — |
+| 2 | expr + rules | ✅ e8cea30 |
+| 3 | template + pick | ✅ b8875c4 |
+| 4 | events | ✅ 1d13ca7 |
+| 5 | httpd | ✅ 61a348c |
+| 6 | config | fixing review items (settings API + secrets move) |
+| 7 | albums | fixing review items (ImageMagick content-sniff CRITICAL, concurrency) |
+| 8 | sources + actions | in review |
+| 9 | plugins | implementing |
+| 10 | scheduler | implementing |
 | 11 | api/server | — |
 | 12 | cli | — |
-| 13 | ui core | — |
-| 14 | views | — |
+| 13 | ui core | implementing |
+| 14 | views | implementing |
 | 15 | gestures/demo | — |
 | 16 | settings/e2e | — |
 | 17 | deploy K88 | deferred (tablet dead) |
@@ -39,6 +39,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
 
 ## Log
+- 00:40 G2 complete (T2–T5 committed). T8 in review; T9, T10, T13 and T14 implementing; T6 and T7 fixing review findings.
 - 00:05 Reviews returned fixes for T3, T4 and T5; maxBodyMB default lowered to 64. G3 (T6, T7) started early.
 - 23:35 Session restart wiped the scratchpad, so the brief moved to `docs/plans/2026-12-03-v0-agent-brief.md` and this board moved here. G2 (T2–T5) is running in parallel.
 - 23:25 Found that the run had stalled after T1: the orchestrator ended its turn without launching G2. Resumed.
