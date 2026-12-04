@@ -3,6 +3,8 @@
 Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 
 ## Open items for Shaun
+- ✅ **On the K88 (2026-12-04 morning):** deployed and running from Termux under the Termux:Boot supervisor (cert matched; reboot untested). 3 photos in album `photos`. Paired with the laptop satellite `libre`, now on the LAN at 10.0.0.20:8090 (token required; unauthenticated gets 401), so the work dashboard shows live Jira and ADO data. Those cards go grey when the laptop is away or asleep. The `~/Pictures` copies from the speed test were deleted from the SD card at your request.
+- Found on the device: Termux's Python has no `os.link` (Android forbids hard links), so photo upload 500'd. Fixed with a test (rename fallback).
 - ✅ **Live now on this laptop:** home node http://127.0.0.1:8088/ (tablet stand-in) + work satellite `libre` on :8090 (127.0.0.1 only), serving REAL Jira (20 issues) and ADO builds (10, one failed) on the `work` dashboard. Screenshots: `~/.local/share/deckwall-home/screenshots/` (kept out of git — work data). Running as PIDs 815906 (satellite :8090) and 815908 (home :8088), started with nohup from the repo with `bin/deckwall serve [--role satellite] --data ~/.local/share/deckwall-{satellite,home} --port … --host 127.0.0.1`; output in each data dir's serve.out/serve.err; they won't survive a reboot.
 - ADO work items card is empty because nothing is assigned to you in ADO (you track work in Jira). Give the satellite's `ado-items` source a different `wiql` if you want it populated.
 - Another self-inflicted token print: the T18B agent printed the satellite's own auto-generated node token while tailing its stderr. It was rotated immediately (the old token gets 401). Follow-up: `serve` should write the generated node token to a mode-600 file (`DIR/node-token`) and print only the path.
@@ -47,6 +49,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - Webhook pause/failure status and node-token management in the settings UI.
 
 ## Log
+- 07:30 Deployed to the K88; Termux:Boot installed; fixed the missing os.link on Android; 3 photos uploaded; tablet paired with the work satellite (satellite now listens on 0.0.0.0:8090, auth required).
 - 04:45 Final-review fixes committed (README + docs/config.md, demo on 127.0.0.1, serverUrl removed, 2 KB event values, cached settings, connection cap). 569 Python + 552 JS tests green; e2e passes on Chromium 158 and 106. 41 commits on `v0`, not merged to `main`. Both local nodes restarted on the final code.
 - 04:15 Final review: no Critical issues. Fixing README/config docs, demo binding to 127.0.0.1, the dead serverUrl setting, event-buffer memory and cached settings reads; the rest is listed as v0.1 follow-ups.
 - 04:00 All v0 tasks committed except the on-device deploy. Full suite: 559 Python + 545 JS tests green. Both local nodes restarted on the final code (Jira 20 / ADO builds 10 ok). Final cross-module review running.
