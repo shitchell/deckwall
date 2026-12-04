@@ -1,0 +1,9 @@
+{
+  "id": "jira-mine",
+  "kind": "plugin",
+  "plugin": "jira-search",
+  "options": {
+    "max": 20
+  },
+  "every": "5m"
+}

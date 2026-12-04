@@ -1,0 +1,463 @@
+"""Work-satellite plugins (Jira, ADO work items, ADO pipelines) against local stubs.
+
+The stubs mimic the response shapes of the real APIs:
+- Jira Cloud ``GET /rest/api/3/search/jql``
+- ADO ``POST {project}/_apis/wit/wiql`` + ``GET _apis/wit/workitems``
+- ADO ``GET {project}/_apis/build/builds``
+"""
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from app.config import Store, settings_warnings, validate
+from app.plugins import PluginManager
+from app.sources import SourceContext, SourceError, run_source
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXAMPLE = os.path.join(REPO, "examples", "satellite-work")
+PLUGINS = os.path.join(EXAMPLE, "plugins")
+
+JIRA_TOKEN = "jira-FAKE-token-123"
+ADO_PAT = "ado-FAKE-pat-456"
+DEFAULT_JQL = (
+    "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+)
+DEFAULT_WIQL = (
+    "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND "
+    "[System.State] NOT IN ('Closed','Done','Removed') ORDER BY [System.ChangedDate] DESC"
+)
+
+
+def run(coro):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+def basic(user, password):
+    raw = ("%s:%s" % (user, password)).encode()
+    return "Basic " + base64.b64encode(raw).decode()
+
+
+JIRA_ISSUES = {
+    "issues": [
+        {
+            "id": "10001",
+            "key": "OPS-12",
+            "self": "https://x/rest/api/3/issue/10001",
+            "fields": {
+                "summary": "Fix the thing",
+                "status": {
+                    "name": "In Progress",
+                    "statusCategory": {"key": "indeterminate"},
+                },
+                "assignee": {"displayName": "Guy Hitchell", "accountId": "abc"},
+                "priority": {"name": "High", "id": "2"},
+                "labels": ["infra"],
+            },
+        },
+        {
+            "id": "10002",
+            "key": "OPS-7",
+            "fields": {
+                "summary": "Unassigned, no priority",
+                "status": {"name": "To Do"},
+                "assignee": None,
+                "priority": None,
+            },
+        },
+    ],
+    "nextPageToken": "tok",
+    "isLast": False,
+}
+
+ADO_ITEMS = {
+    5: {
+        "System.Title": "Login page",
+        "System.State": "Active",
+        "System.WorkItemType": "Bug",
+    },
+    9: {
+        "System.Title": "Epic thing",
+        "System.State": "New",
+        "System.WorkItemType": "Epic",
+    },
+}
+
+ADO_BUILDS = {
+    "count": 2,
+    "value": [
+        {
+            "id": 301,
+            "buildNumber": "20261203.1",
+            "status": "completed",
+            "result": "succeeded",
+            "definition": {"id": 4, "name": "web-ci"},
+            "sourceBranch": "refs/heads/main",
+            "finishTime": "2026-12-03T10:00:00.123Z",
+            "_links": {
+                "web": {
+                    "href": "https://dev.azure.com/org/proj/_build/results?buildId=301"
+                }
+            },
+        },
+        {
+            "id": 302,
+            "buildNumber": "20261203.2",
+            "status": "inProgress",
+            "definition": {"id": 5, "name": "api-ci"},
+            "sourceBranch": "refs/pull/17/merge",
+            "finishTime": None,
+            "_links": {
+                "web": {
+                    "href": "https://dev.azure.com/org/proj/_build/results?buildId=302"
+                }
+            },
+        },
+    ],
+}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _record(self, body=None):
+        u = urllib.parse.urlsplit(self.path)
+        req = {
+            "method": self.command,
+            "path": u.path,
+            "query": dict(urllib.parse.parse_qsl(u.query)),
+            "auth": self.headers.get("Authorization"),
+            "body": body,
+        }
+        self.server.requests.append(req)
+        return req
+
+    def do_GET(self):
+        req = self._record()
+        p, q = req["path"], req["query"]
+        mode = self.server.mode
+        if p == "/jira/rest/api/3/search/jql":
+            if mode == "401":
+                return self._send(401, {"errorMessages": ["Unauthorized"]})
+            return self._send(200, JIRA_ISSUES)
+        if p == "/org/_apis/wit/workitems":
+            ids = [int(i) for i in q["ids"].split(",")]
+            # the real API returns the items in id order, not WIQL order
+            value = [
+                {"id": i, "rev": 1, "fields": ADO_ITEMS[i]}
+                for i in sorted(ids)
+                if i in ADO_ITEMS
+            ]
+            return self._send(200, {"count": len(value), "value": value})
+        if p.endswith("/_apis/build/builds"):
+            if mode == "203":
+                return self._send(203, b"<html>Sign in</html>", "text/html")
+            return self._send(200, ADO_BUILDS)
+        self._send(404, {"message": "no route %s" % p})
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"null")
+        req = self._record(body)
+        if req["path"].endswith("/_apis/wit/wiql"):
+            if self.server.mode == "empty":
+                items = []
+            else:
+                items = [{"id": 9, "url": "x"}, {"id": 5, "url": "y"}]
+            return self._send(
+                200,
+                {
+                    "queryType": "flat",
+                    "asOf": "2026-12-03T10:00:00Z",
+                    "columns": [{"referenceName": "System.Id"}],
+                    "workItems": items,
+                },
+            )
+        self._send(404, {"message": "no route"})
+
+
+class _Base(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.server.requests = []
+        self.server.mode = "ok"
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.05,), daemon=True
+        ).start()
+        root = "http://127.0.0.1:%d" % self.server.server_address[1]
+        self.secrets = {
+            "jira_url": root + "/jira/",
+            "jira_email": "me@example.com",
+            "jira_token": JIRA_TOKEN,
+            "ado_org_url": root + "/org/",
+            "ado_project": "My Project",
+            "ado_pat": ADO_PAT,
+        }
+        self.root = root
+        self.dir = tempfile.mkdtemp()
+        for name in os.listdir(PLUGINS):
+            if name.endswith(".py"):
+                shutil.copy(os.path.join(PLUGINS, name), self.dir)
+        self.pm = PluginManager(self.dir, logging.getLogger("test.work"))
+        self.pm.load_all()
+        self.ctx = SourceContext(
+            secrets=self.secrets.get, plugins=self.pm, data_dir=self.dir
+        )
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def fetch(self, kind, options=None):
+        src = {"id": "s", "kind": "plugin", "plugin": kind, "options": options or {}}
+        return run(run_source(src, self.ctx))
+
+    def fetch_error(self, kind, options=None):
+        # call the plugin directly: no central redaction, so the plugin's own
+        # message must already be token-free
+        mod = self.pm.get(kind)
+        with self.assertRaises(SourceError) as cm:
+            run(mod.fetch(options or {}, self.ctx))
+        msg = str(cm.exception)
+        for secret in (JIRA_TOKEN, ADO_PAT):
+            self.assertNotIn(secret, msg)
+        return msg
+
+
+class LoadTest(_Base):
+    def test_all_three_plugins_load(self):
+        self.assertEqual(
+            sorted((e["kind"], e["error"]) for e in self.pm.list()),
+            [("ado-pipelines", None), ("ado-workitems", None), ("jira-search", None)],
+        )
+
+
+class JiraTest(_Base):
+    def test_default_search_maps_issues(self):
+        out = self.fetch("jira-search")
+        jira = self.root + "/jira"
+        self.assertEqual(
+            out,
+            [
+                {
+                    "key": "OPS-12",
+                    "title": "Fix the thing",
+                    "status": "In Progress",
+                    "assignee": "Guy Hitchell",
+                    "url": jira + "/browse/OPS-12",
+                    "priority": "High",
+                },
+                {
+                    "key": "OPS-7",
+                    "title": "Unassigned, no priority",
+                    "status": "To Do",
+                    "assignee": None,
+                    "url": jira + "/browse/OPS-7",
+                    "priority": None,
+                },
+            ],
+        )
+        (req,) = self.server.requests
+        self.assertEqual(req["method"], "GET")
+        self.assertEqual(req["path"], "/jira/rest/api/3/search/jql")
+        self.assertEqual(
+            req["query"],
+            {
+                "jql": DEFAULT_JQL,
+                "fields": "summary,status,assignee,priority",
+                "maxResults": "20",
+            },
+        )
+        self.assertEqual(req["auth"], basic("me@example.com", JIRA_TOKEN))
+
+    def test_options_override_jql_max_and_add_fields(self):
+        out = self.fetch(
+            "jira-search", {"jql": "project = OPS", "max": 5, "fields": "labels"}
+        )
+        (req,) = self.server.requests
+        self.assertEqual(req["query"]["jql"], "project = OPS")
+        self.assertEqual(req["query"]["maxResults"], "5")
+        self.assertEqual(
+            req["query"]["fields"], "summary,status,assignee,priority,labels"
+        )
+        self.assertEqual(out[0]["fields"], {"labels": ["infra"]})
+        self.assertEqual(out[1]["fields"], {"labels": None})
+
+    def test_bad_max(self):
+        msg = self.fetch_error("jira-search", {"max": "lots"})
+        self.assertIn("max", msg)
+
+    def test_missing_secret_names_it(self):
+        del self.secrets["jira_token"]
+        msg = self.fetch_error("jira-search")
+        self.assertIn("jira_token", msg)
+        self.assertEqual(self.server.requests, [])
+
+    def test_http_error_is_clear_and_token_free(self):
+        self.server.mode = "401"
+        msg = self.fetch_error("jira-search")
+        self.assertIn("jira", msg.lower())
+        self.assertIn("HTTP 401", msg)
+
+
+class AdoWorkItemsTest(_Base):
+    def test_default_wiql_then_batch_get_keeps_wiql_order(self):
+        out = self.fetch("ado-workitems")
+        org = self.root + "/org"
+        self.assertEqual(
+            out,
+            [
+                {
+                    "id": 9,
+                    "title": "Epic thing",
+                    "state": "New",
+                    "type": "Epic",
+                    "url": org + "/My%20Project/_workitems/edit/9",
+                },
+                {
+                    "id": 5,
+                    "title": "Login page",
+                    "state": "Active",
+                    "type": "Bug",
+                    "url": org + "/My%20Project/_workitems/edit/5",
+                },
+            ],
+        )
+        wiql, items = self.server.requests
+        self.assertEqual(wiql["method"], "POST")
+        self.assertEqual(wiql["path"], "/org/My%20Project/_apis/wit/wiql")
+        self.assertEqual(wiql["query"], {"api-version": "7.0", "$top": "20"})
+        self.assertEqual(wiql["body"], {"query": DEFAULT_WIQL})
+        self.assertEqual(wiql["auth"], basic("", ADO_PAT))
+        self.assertEqual(items["method"], "GET")
+        self.assertEqual(items["path"], "/org/_apis/wit/workitems")
+        self.assertEqual(
+            items["query"],
+            {
+                "ids": "9,5",
+                "fields": "System.Title,System.State,System.WorkItemType",
+                "api-version": "7.0",
+            },
+        )
+        self.assertEqual(items["auth"], basic("", ADO_PAT))
+
+    def test_options_override_project_wiql_and_max(self):
+        self.fetch(
+            "ado-workitems",
+            {"project": "Other", "wiql": "SELECT [System.Id] FROM WorkItems", "max": 1},
+        )
+        wiql, items = self.server.requests
+        self.assertEqual(wiql["path"], "/org/Other/_apis/wit/wiql")
+        self.assertEqual(wiql["query"]["$top"], "1")
+        self.assertEqual(wiql["body"], {"query": "SELECT [System.Id] FROM WorkItems"})
+        # $top is a server-side hint; the plugin also trims to max itself
+        self.assertEqual(items["query"]["ids"], "9")
+
+    def test_no_matches_skips_second_call(self):
+        self.server.mode = "empty"
+        self.assertEqual(self.fetch("ado-workitems"), [])
+        self.assertEqual(len(self.server.requests), 1)
+
+    def test_missing_secret_names_it(self):
+        del self.secrets["ado_pat"]
+        self.assertIn("ado_pat", self.fetch_error("ado-workitems"))
+
+
+class AdoPipelinesTest(_Base):
+    def test_latest_builds(self):
+        out = self.fetch("ado-pipelines")
+        self.assertEqual(
+            out,
+            [
+                {
+                    "id": 301,
+                    "pipeline": "web-ci",
+                    "result": "succeeded",
+                    "status": "completed",
+                    "branch": "main",
+                    "finished": "2026-12-03T10:00:00.123Z",
+                    "url": "https://dev.azure.com/org/proj/_build/results?buildId=301",
+                },
+                {
+                    "id": 302,
+                    "pipeline": "api-ci",
+                    "result": None,
+                    "status": "inProgress",
+                    "branch": "refs/pull/17/merge",
+                    "finished": None,
+                    "url": "https://dev.azure.com/org/proj/_build/results?buildId=302",
+                },
+            ],
+        )
+        (req,) = self.server.requests
+        self.assertEqual(req["path"], "/org/My%20Project/_apis/build/builds")
+        self.assertEqual(req["query"], {"$top": "10", "api-version": "7.0"})
+        self.assertEqual(req["auth"], basic("", ADO_PAT))
+
+    def test_options_override_project_and_max(self):
+        self.fetch("ado-pipelines", {"project": "P2", "max": 3})
+        (req,) = self.server.requests
+        self.assertEqual(req["path"], "/org/P2/_apis/build/builds")
+        self.assertEqual(req["query"]["$top"], "3")
+
+    def test_html_sign_in_page_explains_bad_pat(self):
+        self.server.mode = "203"
+        msg = self.fetch_error("ado-pipelines")
+        self.assertIn("PAT", msg)
+
+    def test_missing_project(self):
+        del self.secrets["ado_project"]
+        self.assertIn("ado_project", self.fetch_error("ado-pipelines"))
+
+
+class ExampleConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.store = Store(EXAMPLE)
+
+    def test_config_loads_cleanly(self):
+        self.assertEqual(self.store.problems(), [])
+        raw = self.store.raw_settings()
+        self.assertEqual(raw["node"], {"role": "satellite", "name": "libre"})
+        self.assertEqual(settings_warnings(raw), [])
+
+    def test_sources_use_the_plugins_and_hold_no_secrets(self):
+        sources = self.store.all()["sources"]
+        self.assertEqual(
+            sorted((s["id"], s["plugin"]) for s in sources.values()),
+            [
+                ("ado-builds", "ado-pipelines"),
+                ("ado-items", "ado-workitems"),
+                ("jira-mine", "jira-search"),
+            ],
+        )
+        for s in sources.values():
+            self.assertEqual(validate("sources", s), [])
+        self.assertFalse(
+            os.path.exists(os.path.join(EXAMPLE, "config", "secrets.json"))
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

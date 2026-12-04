@@ -1,0 +1,6 @@
+{
+  "node": {
+    "role": "satellite",
+    "name": "libre"
+  }
+}

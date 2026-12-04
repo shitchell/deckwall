@@ -1,0 +1,9 @@
+{
+  "id": "ado-builds",
+  "kind": "plugin",
+  "plugin": "ado-pipelines",
+  "options": {
+    "max": 10
+  },
+  "every": "2m"
+}

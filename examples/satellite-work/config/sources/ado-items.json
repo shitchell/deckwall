@@ -1,0 +1,9 @@
+{
+  "id": "ado-items",
+  "kind": "plugin",
+  "plugin": "ado-workitems",
+  "options": {
+    "max": 20
+  },
+  "every": "5m"
+}
