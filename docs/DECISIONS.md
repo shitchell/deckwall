@@ -427,6 +427,15 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: orchestrator (Claude), a bug fix found while previewing on the K88.
 * **Rationale**: Orchestrator: with no layout, autoflow gave the claude card one grid slot (half the screen in portrait), cutting off content. User rationale: TBD.
 
+### Big numbers shrink to fit; centred views overflow downward
+* **Status**: Accepted
+* **Context**: On the K88, the Bitcoin `bignum` overflowed its card (`49827.845 US…`), and the world clock's big time was clipped at the top.
+* **Decision**:
+  - `bignum` values use `fitFontSize`: `min(theme display size, 100cqw / (chars × 0.6), height cap)`, inside a `container-type: size` view. JS supplies only the character count; nothing is measured. Without cq units the declaration is dropped and the theme size applies.
+  - `bignum` and `clock` centre with auto margins (a "safe center"), so overflow goes down and can scroll, never past the top.
+* **Decided by**: Shaun asked for a general fit solution; orchestrator (Claude) chose container query units with a character estimate.
+* **Rationale**: "some fields, like the BTC one, should probably have some sort of `font-size: 13em; max-font-size: 100% [parent width]` or something. i'm not familiar with an easy solution to "this size OR smaller to fit the parent" sort of thing outside JS, so maybe that's not the go, but some such general solution would be nice." Orchestrator: cq units follow resizes and rotation in CSS with no reflow on the tablet; `justify-content: safe center` needs Chromium 115.
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

@@ -46,3 +46,14 @@ export function getPath(obj, path) {
 const NO_OPTIONS = Object.freeze({});
 export const opts = (card) => (card && card.options) || NO_OPTIONS;
 export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// A font-size that is `max` or smaller, so about `chars` characters fit the width of
+// the nearest size container (`container-type`, cq units: Chromium 105+), and under
+// an optional height cap such as '60cqh'. No measuring, so no reflow: it follows
+// resizes and rotation in pure CSS. 0.6em is about one bold tabular digit. Browsers
+// without cq units drop the declaration and keep the stylesheet size.
+export function fitFontSize(chars, max = 'var(--font-size-display)', heightCap = '') {
+  const parts = [max, `calc(100cqw / ${(Math.max(1, chars) * 0.6).toFixed(2)})`];
+  if (heightCap) parts.push(heightCap);
+  return `min(${parts.join(', ')})`;
+}

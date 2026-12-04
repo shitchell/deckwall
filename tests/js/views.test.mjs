@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeDOM } from './fakedom.mjs';
 import { readFileSync } from 'node:fs';
-import { parseDuration, durationSeconds } from '../../app/ui/js/views/util.js';
+import { parseDuration, durationSeconds, fitFontSize } from '../../app/ui/js/views/util.js';
 import { sparkPoints, sparkPath } from '../../app/ui/js/views/sparkline.js';
 import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js';
 import { tailLines } from '../../app/ui/js/views/logtail.js';
@@ -281,6 +281,25 @@ test('a table with an ago column ticks every minute; others never', () => {
   assert.equal(views.table.tick(card('table', { columns: [{ key: 'w', type: 'ago' }] })), 60000);
   assert.equal(views.table.tick(card('table', { columns: ['a'] })), 0);
   assert.equal(views.table.tick(card('table')), 0);
+});
+
+test('fitFontSize: the max, capped by container width per character and an optional height cap', () => {
+  assert.equal(fitFontSize(5), 'min(var(--font-size-display), calc(100cqw / 3.00))');
+  assert.equal(fitFontSize(10, '4rem', '60cqh'), 'min(4rem, calc(100cqw / 6.00), 60cqh)');
+  assert.equal(fitFontSize(0), 'min(var(--font-size-display), calc(100cqw / 0.60))');
+});
+
+test('bignum sizes its value to fit: longer values and units get a smaller cap', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.bignum.render(el, { value: '49824.415', unit: 'USD', label: 'BTC' }, card('bignum'), {});
+  const short = doc.createElement('div');
+  views.bignum.render(short, 42, card('bignum'), {});
+  const width = (e) => Number(/100cqw \/ ([\d.]+)/.exec(e.querySelector('.bn-value').style.fontSize)[1]);
+  assert.ok(width(el) > width(short) * 3, `${width(el)} vs ${width(short)}`);
+  // a label shares the height, so the value gets a lower height cap
+  assert.match(el.querySelector('.bn-value').style.fontSize, /60cqh\)$/);
+  assert.match(short.querySelector('.bn-value').style.fontSize, /80cqh\)$/);
 });
 
 test('html view uses a sandboxed iframe without allow-same-origin', () => {

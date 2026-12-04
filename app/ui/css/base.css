@@ -316,11 +316,34 @@ body[data-focus-mode="fullscreen"] .card.focused {
 
 /* ---- views (class names emitted by js/views/*.js) ---- */
 
-.view-bignum {
+/* Centred, but content taller than the card overflows downward (scrollable) rather
+   than past the top: auto margins collapse to 0 when there is no free space. This is
+   `justify-content: safe center`, which Chromium only has from 115. */
+.view-bignum,
+.view-clock {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: flex-start;
   height: 100%;
+}
+
+.view-bignum > :first-child,
+.view-clock > :first-child {
+  margin-top: auto;
+}
+
+.view-bignum > :last-child,
+.view-clock > :last-child {
+  margin-bottom: auto;
+}
+
+/* A size container, so .bn-value can shrink to fit (fitFontSize in views/util.js). */
+.view-bignum {
+  container-type: size;
+}
+
+.bn-value {
+  white-space: nowrap;
 }
 
 .bn-value {
@@ -474,11 +497,7 @@ body[data-focus-mode="fullscreen"] .card.focused {
 }
 
 .view-clock {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
   gap: 0.35em;
-  height: 100%;
   font-variant-numeric: tabular-nums;
 }
 
