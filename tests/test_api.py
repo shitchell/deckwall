@@ -70,6 +70,12 @@ class BasicsTest(ApiTestBase):
         self.assertEqual(
             self.req("GET", "/api/config/cards/claude")[2]["view"], "claude"
         )
+        # the claude card fills the screen in both orientations
+        layouts = self.req("GET", "/api/config/dashboards/claude")[2]["layouts"]
+        for o in ("landscape", "portrait"):
+            self.assertEqual(
+                layouts[o], {"grid": [1, 1], "place": {"claude": [0, 0, 1, 1]}}, o
+            )
         status, _, body = self.req("POST", "/api/config/undo")
         self.assertEqual(status, 409)
         self.assertEqual(body["error"], "nothing to undo")

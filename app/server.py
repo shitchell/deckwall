@@ -300,7 +300,19 @@ class App:
         reserved = (
             ("sources", {"id": CLAUDE, "kind": "static", "value": None}),
             ("cards", {"id": CLAUDE, "view": "claude", "source": CLAUDE}),
-            ("dashboards", {"id": CLAUDE, "cards": [CLAUDE], "bare": True}),
+            (
+                "dashboards",
+                {
+                    "id": CLAUDE,
+                    "cards": [CLAUDE],
+                    "bare": True,
+                    # One full-screen cell; autoflow would give it a single grid slot.
+                    "layouts": {
+                        o: {"grid": [1, 1], "place": {CLAUDE: [0, 0, 1, 1]}}
+                        for o in ("landscape", "portrait")
+                    },
+                },
+            ),
         )
         # Seeded as plain files, not via store.put: a first run should not leave
         # undo entries whose undo would delete the reserved objects.
