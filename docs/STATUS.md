@@ -44,6 +44,9 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - `cardStyleOf` reads only `:root` (per-selector `--card-style` in theme css isn't supported);
 - `docs/config.md`'s example user `midnight` theme now overlays the preset.
 
+## Before merging v0.1
+- Make commit ae189c0 self-contained: move the `nowTickOf`/`viewTick`/tick-slot part of card.js from 6b36c09 into it (fixup rebase while no agents are editing the tree), or squash-merge v0.1.
+
 ## v0.1 follow-ups (from the final cross-module review)
 - DRY: one outbound HTTP helper (sources/webhooks/nodes); `parse_duration(x, default=)` instead of four fallback copies; shared JS helpers (`isObj` ×7, dashboard list, a `page.js` for the settings/albums helpers, `api.sendForm`).
 - Trim the tolerant shape handling in `app.js`/`chrome.js` now that the live contract is pinned; rename `visible_cards` (it carries source ids); rename the `__dw*` DOM expandos (a grep for the name won't find them).
