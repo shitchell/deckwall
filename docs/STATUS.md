@@ -3,7 +3,7 @@
 Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 
 ## Open items for Shaun
-- ✅ **Live now on this laptop:** home node http://127.0.0.1:8088/ (tablet stand-in) + work satellite `libre` on :8090 (127.0.0.1 only), serving REAL Jira (20 issues) and ADO builds (10, one failed) on the `work` dashboard. Screenshots: `~/.local/share/deckwall-home/screenshots/` (kept out of git — work data). PIDs/commands in the T18B report; started with nohup, so they won't survive a reboot.
+- ✅ **Live now on this laptop:** home node http://127.0.0.1:8088/ (tablet stand-in) + work satellite `libre` on :8090 (127.0.0.1 only), serving REAL Jira (20 issues) and ADO builds (10, one failed) on the `work` dashboard. Screenshots: `~/.local/share/deckwall-home/screenshots/` (kept out of git — work data). Running as PIDs 815906 (satellite :8090) and 815908 (home :8088), started with nohup from the repo with `bin/deckwall serve [--role satellite] --data ~/.local/share/deckwall-{satellite,home} --port … --host 127.0.0.1`; output in each data dir's serve.out/serve.err; they won't survive a reboot.
 - ADO work items card is empty because nothing is assigned to you in ADO (you track work in Jira). Give the satellite's `ado-items` source a different `wiql` if you want it populated.
 - Another self-inflicted token print: the T18B agent printed the satellite's own auto-generated node token while tailing its stderr. It was rotated immediately (the old token gets 401). Follow-up: `serve` should write the generated node token to a mode-600 file (`DIR/node-token`) and print only the path.
 - Default node name = hostname, so home and satellite on the same machine collide (`libre`). The tablet will have a different hostname, but the default should probably be `<hostname>-<role>`.
@@ -47,6 +47,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - Webhook pause/failure status and node-token management in the settings UI.
 
 ## Log
+- 04:45 Final-review fixes committed (README + docs/config.md, demo on 127.0.0.1, serverUrl removed, 2 KB event values, cached settings, connection cap). 569 Python + 552 JS tests green; e2e passes on Chromium 158 and 106. 41 commits on `v0`, not merged to `main`. Both local nodes restarted on the final code.
 - 04:15 Final review: no Critical issues. Fixing README/config docs, demo binding to 127.0.0.1, the dead serverUrl setting, event-buffer memory and cached settings reads; the rest is listed as v0.1 follow-ups.
 - 04:00 All v0 tasks committed except the on-device deploy. Full suite: 559 Python + 545 JS tests green. Both local nodes restarted on the final code (Jira 20 / ADO builds 10 ok). Final cross-module review running.
 - 03:40 T18B live: real Jira and ADO data on the work dashboard via the satellite. Fixed the ado-workitems cross-project link bug. T16 passes e2e on real Chromium 106.
