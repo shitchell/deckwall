@@ -150,6 +150,26 @@ class StructureTest(unittest.TestCase):
         styles = [o["value"] for o in self.reg["themeVars"]["--card-style"]["options"]]
         self.assertEqual(styles, ["solid", "tonal", "outlined", "glass"])
 
+    def test_photo_fit_settings(self):
+        from app import config
+
+        self.assertEqual(
+            config.DEFAULT_SETTINGS["photos"], {"fit": "cover", "letterbox": "black"}
+        )
+        fit = self.reg["settings"]["photos.fit"]
+        box = self.reg["settings"]["photos.letterbox"]
+        for e in (fit, box):
+            self.assertEqual(
+                (e["group"], e["level"], e["type"]), ("Photos", "basic", "select")
+            )
+        self.assertEqual([o["value"] for o in fit["options"]], ["cover", "contain"])
+        self.assertEqual(
+            [o["value"] for o in box["options"]], ["black", "transparent", "blur"]
+        )
+        self.assertIn("Fit", box["help"])
+        lb = self.reg["themeVars"]["--letterbox-blur"]
+        self.assertEqual((lb["type"], lb["level"]), ("blur", "advanced"))
+
 
 class CompletenessTest(unittest.TestCase):
     def setUp(self):

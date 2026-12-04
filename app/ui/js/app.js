@@ -83,6 +83,7 @@ ticker.setActive(document.visibilityState === 'visible');
 /** Render one card -> {visible, ok}; ok is false when its render threw. */
 function drawCard(el, card) {
   const ctx = cardContext(card.id);
+  ctx.photos = settings().photos; // photo views' global fit/letterbox (views/photo.js)
   const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
   let visible = true;
   let ok = true;

@@ -12,9 +12,15 @@
 //   2. counts requestAnimationFrame callbacks over 3 s during the crossfade for:
 //      midnight (solid cards, no image), glass over a photo, and the same with
 //      --glass-blur: 0px, and prints fps plus how many crossfades ran in the window;
-//   3. fails on any console error.
-// Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY, PERF_MS (default 3000).
-import { spawn } from 'node:child_process';
+//   3. photo fit (photos.fit / photos.letterbox): a slideshow of PORTRAIT photos in a
+//      landscape card, in cover, contain+black, contain+transparent and contain+blur
+//      -> out/fit-<mode>-<build>.png, plus see-through on a glass card and on a bare
+//      dashboard; checks what each mode really rendered and measures crossfade fps;
+//   4. fails on any console error.
+// Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY, PERF_MS (default 3000),
+// PERF_UNCAPPED=1 (launch without vsync / the 60 fps cap, so fps tell apart workloads
+// that all reach 60 on this machine).
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -112,6 +118,28 @@ function makeData() {
   c('sources/note.json', { id: 'note', kind: 'static', value: 'Glass cards blur the background behind them.' });
   c('cards/note.json', { id: 'note', source: 'note', view: 'text', title: 'Note' });
   c('cards/num2.json', { id: 'num2', source: 'num', view: 'bignum', title: 'Again' });
+  // Portrait photos for the photo-fit checks: in a landscape card, "contain" leaves
+  // empty space left and right for the letterbox.
+  const album = path.join(dir, 'albums', 'portrait');
+  fs.mkdirSync(album, { recursive: true });
+  for (const [name, grad, dot] of [['tall-a', '#ff7e5f-#2b5876', '#ffd166'], ['tall-b', '#43cea2-#185a9d', '#f72585']]) {
+    execFileSync('convert', ['-size', '600x1000', `gradient:${grad}`, '-fill', dot,
+      '-draw', 'circle 300,330 300,200', '-quality', '80', path.join(album, `${name}.jpg`)]);
+  }
+  c('sources/portrait.json', { id: 'portrait', kind: 'album', albums: ['portrait'], every: '5m' });
+  c('cards/tall.json', {
+    id: 'tall', source: 'portrait', view: 'slideshow', title: 'Portrait photos',
+    options: { interval: '1s', duration: '1s' },
+  });
+  const fitPlace = { tall: [0, 0, 3, 3], note: [3, 0, 1, 3] };
+  c('dashboards/fit.json', {
+    id: 'fit', cards: Object.keys(fitPlace),
+    layouts: { landscape: { grid: [4, 3], place: fitPlace }, portrait: { grid: [4, 3], place: fitPlace } },
+  });
+  c('dashboards/fit-bare.json', {
+    id: 'fit-bare', bare: true, cards: ['tall'],
+    layouts: { landscape: { grid: [1, 1], place: { tall: [0, 0, 1, 1] } }, portrait: { grid: [1, 1], place: { tall: [0, 0, 1, 1] } } },
+  });
   const place = { photos: [0, 0, 2, 2], num: [2, 0, 1, 1], items: [3, 0, 1, 2], note: [2, 1, 1, 1], num2: [0, 2, 4, 1] };
   c('dashboards/perf.json', {
     id: 'perf', cards: Object.keys(place),
@@ -231,7 +259,8 @@ async function main() {
     await api('PUT', '/api/config/themes/glass-noblur', { label: 'Glass, no blur', vars: { ...vars, '--glass-blur': '0px' } });
 
     for (const [name, exe] of builds()) {
-      browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+      const uncapped = process.env.PERF_UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
+      browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...uncapped] });
       const version = browser.version();
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
       const errors = [];
@@ -280,6 +309,86 @@ async function main() {
         check(m.fades >= 1, `${id}: a crossfade ran during the measurement (${m.fades})`);
       }
       check(await page.evaluate(() => /blur the background/.test(document.querySelector('[data-card="note"]').textContent)), `${name}: note card shows its text`);
+
+      // ---- photo fit: portrait photos in a landscape card, set by the global settings
+      await apply('midnight', 'solid');
+      await api('PATCH', '/api/config/settings', { dashboard: 'fit' });
+      await waitFor('fit dashboard', () => page.evaluate(() => !!document.querySelector('.card[data-card="tall"] .slide-photo')));
+      const fitProbe = () => page.evaluate(() => {
+        const card = document.querySelector('.card[data-card="tall"]');
+        const slide = [...card.querySelectorAll('.slide')].find((l) => l.style.opacity === '1');
+        const photo = slide && slide.querySelector('.slide-photo');
+        const bd = slide && slide.querySelector('.slide-backdrop');
+        const cs = getComputedStyle(card);
+        return {
+          size: photo && photo.style.backgroundSize,
+          img: photo && photo.style.backgroundImage,
+          fill: slide && getComputedStyle(slide).backgroundColor,
+          backdrop: bd ? { img: bd.style.backgroundImage, filter: getComputedStyle(bd).filter, transform: getComputedStyle(bd).transform } : null,
+          letterbox: card.dataset.letterbox || '',
+          cardBg: cs.backgroundColor,
+          cardBackdrop: cs.backdropFilter || cs.webkitBackdropFilter || 'none',
+        };
+      });
+      const MODES = [
+        ['cover', { fit: 'cover', letterbox: 'black' }],
+        ['contain-black', { fit: 'contain', letterbox: 'black' }],
+        ['contain-transparent', { fit: 'contain', letterbox: 'transparent' }],
+        ['contain-blur', { fit: 'contain', letterbox: 'blur' }],
+      ];
+      // Screenshots under reduced motion: the crossfade becomes a cut, so a shot shows
+      // one photo rather than two mid-blend (the show advances every second).
+      const shot = async (file) => {
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await sleep(1200);
+        await page.screenshot({ path: path.join(OUT, file) });
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+      };
+      const setPhotos = async (photos, ok) => {
+        await api('PATCH', '/api/config/settings', { photos });
+        const p = await waitFor(`photos ${JSON.stringify(photos)}`, async () => {
+          const q = await fitProbe();
+          return q.size === (photos.fit === 'cover' ? 'cover' : 'contain') && ok(q) && q;
+        });
+        return p;
+      };
+      const fitWant = {
+        cover: (q) => !q.backdrop && q.letterbox === '',
+        'contain-black': (q) => !q.backdrop && q.letterbox === 'black' && q.fill === 'rgb(0, 0, 0)',
+        'contain-transparent': (q) => !q.backdrop && q.letterbox === 'transparent' && q.fill === 'rgba(0, 0, 0, 0)',
+        'contain-blur': (q) => !!q.backdrop && /size=thumb/.test(q.backdrop.img) && /blur\(24px\)/.test(q.backdrop.filter),
+      };
+      for (const [mode, photos] of MODES) {
+        const q = await setPhotos(photos, fitWant[mode]);
+        check(fitWant[mode](q), `fit ${mode}: ${JSON.stringify(q)}`);
+        await shot(`fit-${mode}-${name}.png`);
+        const m = await measure(page, PERF_MS);
+        results.push({ build: name, version, theme: `fit ${mode}`, ...m });
+        console.log(`perf ${name} fit-${mode}: ${m.fps.toFixed(1)} fps (${m.frames} frames / ${Math.round(m.ms)} ms, ${m.fades} crossfades)`);
+        check(m.fades >= 1, `fit ${mode}: a crossfade ran during the measurement (${m.fades})`);
+      }
+      // See-through on a glass card: the card is glass again (tint + backdrop blur).
+      await setPhotos({ fit: 'contain', letterbox: 'transparent' }, fitWant['contain-transparent']);
+      await api('PATCH', '/api/config/settings', { theme: 'glass-photo' });
+      const gq = await waitFor('glass see-through', async () => {
+        const q = await fitProbe();
+        return /blur/.test(q.cardBackdrop) && q;
+      }).catch(() => fitProbe());
+      check(/blur/.test(gq.cardBackdrop), `fit see-through on glass: the card is glass (${gq.cardBg}, ${gq.cardBackdrop})`);
+      await shot(`fit-contain-transparent-glass-${name}.png`);
+      // ...and on a bare dashboard the dashboard background shows through.
+      await api('PATCH', '/api/config/settings', { dashboard: 'fit-bare' });
+      await waitFor('bare fit dashboard', () => page.evaluate(() => document.body.classList.contains('bare')));
+      const bq = await waitFor('bare see-through', async () => {
+        const q = await fitProbe();
+        return q.cardBg === 'rgba(0, 0, 0, 0)' && q;
+      });
+      check(bq.cardBackdrop === 'none', `fit see-through on bare: card transparent, no backdrop blur (${bq.cardBg}, ${bq.cardBackdrop})`);
+      await shot(`fit-contain-transparent-bare-${name}.png`);
+      await setPhotos({ fit: 'contain', letterbox: 'blur' }, fitWant['contain-blur']);
+      await shot(`fit-contain-blur-bare-${name}.png`);
+      await api('PATCH', '/api/config/settings', { dashboard: 'perf', photos: null, theme: 'midnight' });
+
       check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
       await browser.close();
       browser = null;

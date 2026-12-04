@@ -51,3 +51,17 @@ test('renderCard re-renders a template body that uses now when its slot changes'
   renderCard(el, t, { now: 1700000000 });
   assert.equal(el.querySelector('.card-title').textContent, '13');
 });
+
+test('renderCard passes a changed global photos setting to the body (key changes)', () => {
+  // Slideshows read ctx.photos in update(); the body cache key must include it, or a
+  // settings change would never reach them. (Any view shows the key at work.)
+  const el = doc.createElement('div');
+  const card = { id: 'p', view: 'text', options: {} };
+  renderCard(el, card, { now: 1, data: 'x', photos: { fit: 'cover', letterbox: 'black' } });
+  const body = () => el.__dwBody;
+  const first = body();
+  renderCard(el, card, { now: 2, data: 'x', photos: { fit: 'cover', letterbox: 'black' } });
+  assert.equal(body(), first); // same key: body state untouched
+  renderCard(el, card, { now: 3, data: 'x', photos: { fit: 'contain', letterbox: 'black' } });
+  assert.notEqual(body(), first); // new key: the view is asked to update
+});

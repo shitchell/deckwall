@@ -468,7 +468,16 @@ async function main() {
       `common tasks are basic, the rest Advanced (${JSON.stringify(basics)})`);
     check(/deckwall \d/.test(await st.textContent('[data-panel="health"]')), 'System shows the server version and health');
     await goSection(st, 'photos');
-    check(await st.$eval('section[data-section="photos"] details.advanced', (d) => d.open), 'a group with no basic settings (Photos) opens its Advanced fold');
+    // Photos has basic settings now (photos.fit / photos.letterbox): shown outside the
+    // Advanced fold, which stays shut. (No group is all-advanced any more.)
+    const photos = await st.$eval('section[data-section="photos"]', (sec) => ({
+      fold: sec.querySelector('details.advanced').open,
+      basic: [...sec.querySelectorAll('select')].filter((s) => !s.closest('details'))
+        .map((s) => [...s.options].map((o) => o.value).join('|')),
+    }));
+    check(!photos.fold && photos.basic.includes('cover|contain') && photos.basic.includes('black|transparent|blur'),
+      `Photos shows the fit and letterbox selects as basic settings, Advanced folded (${JSON.stringify(photos)})`);
+    await shot(st, 'settings-photos');
     await goSection(st, 'security');
     await shot(st, 'settings-security');
 

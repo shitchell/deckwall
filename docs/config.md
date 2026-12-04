@@ -251,10 +251,40 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `table` | a list of objects | `columns: ["key" | {key, label}]` (dotted keys ok; default: every key seen) |
 | `kv` | an object, or `[[k, v], ...]` | |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
-| `image` | a URL, or `{src, fit}` | `fit` (object-fit, default `contain`) |
-| `slideshow` | album items `[{url, ...}]` | `interval` (`20s`, min 1 s), `duration` (crossfade, `1.2s`), `transition` (`fade` or `none`), `fit` (`cover`/`contain`), `order` (`sequential`/`shuffle`/`random`), `caption` (template with `{item, data, card}`) |
+| `image` | a URL, or `{src, fit}` | `fit` (any CSS object-fit: `cover`, `contain`, `fill`, `none`, `scale-down`; `data.fit` wins; default `contain`), `letterbox` (`black`/`transparent`/`blur`; default: no fill). Not affected by the `photos.*` settings; see [photo fit](#photo-fit) |
+| `slideshow` | album items `[{url, ...}]` | `interval` (`20s`, min 1 s), `duration` (crossfade, `1.2s`), `transition` (`fade` or `none`), `fit` (`cover`/`contain`, default: setting `photos.fit`), `letterbox` (`black`/`transparent`/`blur`, default: setting `photos.letterbox`), `order` (`sequential`/`shuffle`/`random`), `caption` (template with `{item, data, card}`) |
 | `sparkline` | numbers, or `[{t, v}]` | `showValue` (true), `unit`, `strokeWidth` (2) |
 | `html` | an HTML string | shown in a sandboxed iframe (scripts allowed, no network, no access to the app); theme vars are injected into `:root` |
+
+### Photo fit
+
+The `slideshow` and `image` views share how a picture fits its card. The settings
+`photos.fit` and `photos.letterbox` set it for every **slideshow** (Settings → Photos);
+a slideshow's own `options.fit` / `options.letterbox` override them for that card.
+
+The `image` view is also used for charts and diagrams, where cropping is wrong, so it
+ignores those settings: it uses only its own `options.fit` (default `contain`, as in v0)
+and `options.letterbox` (default: no fill, as in v0).
+
+- `fit: "cover"` (Fill, the slideshow default): the photo fills the card and is cropped to its shape.
+- `fit: "contain"` (Fit): the whole photo shows; a portrait photo in a landscape card (or
+  the other way round) leaves empty space, filled by `letterbox`:
+  - `black` (the slideshow default);
+  - `transparent` (See-through): the card's own background shows. A glass card stays
+    glass (its backdrop blur then re-runs during crossfades, so it costs more on slow
+    devices); on a `bare` dashboard, the dashboard background shows;
+  - `blur` (Blurred copy): the same photo's thumbnail (`?size=thumb`; for an `image`
+    URL outside the albums, the URL itself) stretched to cover the card, blurred by the
+    theme variable `--letterbox-blur` (default `24px`) and dimmed. It crossfades with its
+    photo; its blur is painted once per photo, not every frame.
+
+`letterbox` does nothing with `cover` (or the image view's `fill`), which leave no
+empty space.
+
+```json
+{"id": "frame", "view": "slideshow", "source": "photos",
+ "options": {"fit": "contain", "letterbox": "blur"}}
+```
 
 Rows of `list` and `table` carry their index, so gesture rules see the tapped element
 as `item` (the element of `data`; a string element becomes `{text, index}`).
@@ -330,7 +360,7 @@ main ones:
 
 | group | variables |
 |---|---|
-| Background | `--bg`, `--bg-image` (`url(...)`, a gradient or `none`), `--bg-size` (`cover`/`contain`/`auto`), `--bg-repeat`, `--bg-position`, `--bg-dim` (0–1), `--bg-blur` |
+| Background | `--bg`, `--bg-image` (`url(...)`, a gradient or `none`), `--bg-size` (`cover`/`contain`/`auto`), `--bg-repeat`, `--bg-position`, `--bg-dim` (0–1), `--bg-blur`, `--letterbox-blur` (photo cards' [blurred letterbox](#photo-fit)) |
 | Cards | `--card-style` (`solid`, `tonal`, `outlined`, `glass`), `--card-bg`, `--card-fg`, `--chip-bg`, `--shadow`, `--surface-1..3`, `--outline` |
 | Text & fonts | `--fg`, `--muted`, `--font`, `--font-mono`, `--font-size-body/display/title/label`, `--title-size`, `--chip-size` |
 | Accent & status | `--accent`, `--ok`, `--warn`, `--bad` |
@@ -479,6 +509,8 @@ where the default is an object means "use the default".
 | `gestures` | see [defaults](#gestures-and-actions) | global gesture rules |
 | `screen.manualHold` | `"30m"` | how long a manual dashboard choice lasts |
 | `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
+| `photos.fit` | `"cover"` | `cover` (fill, cropping) or `contain` (show the whole photo) for slideshow cards (not `image` cards); see [photo fit](#photo-fit) |
+| `photos.letterbox` | `"black"` | with `contain`: `black`, `transparent` or `blur` (a blurred copy of the photo) |
 | `albums.root`, `albums.cache` | `DIR/albums`, `DIR/cache` | |
 | `albums.screenMax`, `albums.thumbMax`, `albums.quality` | `1280`, `320`, `85` | resize limits (px) and JPEG quality |
 | `albums.scanEvery` | `"60s"` | album rescan (emits `album.added` / `album.removed`) |
@@ -489,7 +521,7 @@ where the default is an object means "use the default".
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
 | `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 
-Lists replace; objects merge with the defaults. `PATCH /api/settings` deep-merges and a
+Lists replace; objects merge with the defaults. `PATCH /api/config/settings` deep-merges and a
 `null` deletes a key (back to the default).
 
 ## Registry

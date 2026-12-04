@@ -264,7 +264,8 @@ function slideshowHarness({ broken = () => false, hang = () => false } = {}) {
   return { doc, timers, images, flush, fire, restore };
 }
 
-const shown = (el) => el.querySelectorAll('.slide').find((l) => l.style.opacity === '1')?.style.backgroundImage;
+const front = (el) => el.querySelectorAll('.slide').find((l) => l.style.opacity === '1');
+const shown = (el) => front(el)?.querySelector('.slide-photo').style.backgroundImage;
 const items3 = [{ url: '/m/1.jpg' }, { url: '/m/2.jpg' }, { url: '/m/3.jpg' }];
 
 test('slideshow: screen-size URLs, decode before fade, preloaded Image reused, caption', async () => {
@@ -348,6 +349,96 @@ test('slideshow: stall watchdog max(interval, 30s) moves past a hung load', asyn
   } finally {
     H.restore();
   }
+});
+
+test('slideshow: fit + letterbox from the card, else the global photos settings (ctx.photos)', async () => {
+  const H = slideshowHarness();
+  try {
+    const mk = (options, photos) => {
+      const el = H.doc.createElement('div');
+      views.slideshow.render(el, items3, card('slideshow', { interval: '5s', ...options }), photos ? { photos } : {});
+      return el;
+    };
+    const cover = mk({});
+    const black = mk({ fit: 'contain' });
+    const clear = mk({}, { fit: 'contain', letterbox: 'transparent' });
+    const blur = mk({ letterbox: 'blur' }, { fit: 'contain', letterbox: 'black' });
+    const coverOverride = mk({ fit: 'cover' }, { fit: 'contain', letterbox: 'blur' });
+    await H.flush();
+    await H.flush();
+    const photo = (el) => front(el).querySelector('.slide-photo');
+    const backdrop = (el) => front(el).querySelector('.slide-backdrop');
+    assert.equal(photo(cover).style.backgroundSize, 'cover');
+    assert.equal(front(cover).style.backgroundColor, '');
+    assert.equal(backdrop(cover), null);
+    assert.equal(photo(black).style.backgroundSize, 'contain');
+    assert.equal(front(black).style.backgroundColor, '#000');
+    assert.equal(backdrop(black), null);
+    assert.equal(photo(clear).style.backgroundSize, 'contain');
+    assert.equal(front(clear).style.backgroundColor, '');
+    assert.equal(backdrop(clear), null);
+    assert.equal(photo(blur).style.backgroundSize, 'contain');
+    assert.equal(front(blur).style.backgroundColor, '#000'); // under the blurred copy's edges
+    assert.equal(backdrop(blur).style.backgroundImage, 'url("/m/1.jpg?size=thumb")');
+    assert.equal(photo(blur).style.backgroundImage, 'url("/m/1.jpg?size=screen")');
+    assert.equal(photo(coverOverride).style.backgroundSize, 'cover');
+    assert.equal(backdrop(coverOverride), null);
+    // the blur's thumbnail is decoded (and the next one preloaded) with its photo
+    assert.ok(H.images.some((i) => i.src === '/m/1.jpg?size=thumb' && i.decodes === 1));
+    assert.ok(H.images.some((i) => i.src === '/m/2.jpg?size=thumb'));
+    for (const el of [cover, black, clear, blur, coverOverride]) views.slideshow.destroy(el);
+  } finally {
+    H.restore();
+  }
+});
+
+test('slideshow: a changed global photos setting restarts the show in the new mode', async () => {
+  const H = slideshowHarness();
+  try {
+    const el = H.doc.createElement('div');
+    const c = card('slideshow', { interval: '5s' });
+    views.slideshow.render(el, items3, c, { photos: { fit: 'cover', letterbox: 'black' } });
+    await H.flush();
+    assert.equal(front(el).querySelector('.slide-photo').style.backgroundSize, 'cover');
+    views.slideshow.update(el, items3, c, { photos: { fit: 'cover', letterbox: 'black' } });
+    assert.equal(front(el).querySelector('.slide-photo').style.backgroundSize, 'cover'); // no restart
+    views.slideshow.update(el, items3, c, { photos: { fit: 'contain', letterbox: 'blur' } });
+    await H.flush();
+    await H.flush();
+    assert.equal(front(el).querySelector('.slide-photo').style.backgroundSize, 'contain');
+    assert.ok(front(el).querySelector('.slide-backdrop'));
+    views.slideshow.destroy(el);
+  } finally {
+    H.restore();
+  }
+});
+
+test('image view: its own fit + letterbox only (not the global photos settings); data.fit still wins', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const img = () => el.querySelector('img');
+  const global = { photos: { fit: 'cover', letterbox: 'blur' } };
+  views.image.render(el, '/media/a/x.jpg', card('image'), global);
+  assert.equal(img().style.objectFit, 'contain'); // the v0 default; globals ignored
+  assert.equal(img().getAttribute('src'), '/media/a/x.jpg');
+  assert.equal(el.querySelector('.slide-backdrop'), null);
+  assert.equal(el.firstChild.style.backgroundColor, ''); // no fill, as in v0
+  views.image.render(el, '/media/a/x.jpg', card('image', { letterbox: 'blur' }), {});
+  assert.equal(img().style.objectFit, 'contain');
+  assert.equal(el.querySelector('.slide-backdrop').style.backgroundImage, 'url("/media/a/x.jpg?size=thumb")');
+  views.image.render(el, '/media/a/x.jpg', card('image', { letterbox: 'transparent' }), {});
+  assert.equal(el.querySelector('.slide-backdrop'), null);
+  assert.equal(el.firstChild.style.backgroundColor, '');
+  views.image.render(el, '/media/a/x.jpg', card('image', { letterbox: 'black' }), global);
+  assert.equal(el.firstChild.style.backgroundColor, '#000');
+  views.image.render(el, '/media/a/x.jpg', card('image', { fit: 'cover' }), {});
+  assert.equal(img().style.objectFit, 'cover');
+  views.image.render(el, { src: 'https://cam/x.jpg', fit: 'scale-down' }, card('image', { fit: 'cover', letterbox: 'blur' }), {});
+  assert.equal(img().style.objectFit, 'scale-down');
+  assert.equal(el.querySelector('.slide-backdrop').style.backgroundImage, 'url("https://cam/x.jpg")');
+  views.image.render(el, '/media/a/y.jpg', card('image', { fit: 'fill' }), {});
+  assert.equal(img().style.objectFit, 'fill'); // object-fit values other than cover/contain still work
+  assert.equal(el.querySelectorAll('img').length, 1); // one <img>, reused
 });
 
 test('cssUrl escapes quotes, backslashes and CSS newlines', () => {

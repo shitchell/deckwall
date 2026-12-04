@@ -97,6 +97,9 @@ DEFAULT_SETTINGS = {
     ],
     "screen": {"manualHold": "30m"},
     "show": {"defaultTtl": "15m", "history": 20},
+    # How slideshow cards fit photos; a card's options override. (Not the image view.)
+    # fit: cover | contain; letterbox (empty space when contained): black | transparent | blur
+    "photos": {"fit": "cover", "letterbox": "black"},
     "albums": {
         "root": None,
         "cache": None,

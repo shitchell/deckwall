@@ -1,21 +1,25 @@
 // slideshow view: album items ({url, name, ...}) shown full-bleed on two
 // stacked layers that crossfade via opacity. options:
 //   interval="20s", transition="fade" (the only one in v0), duration="1.2s",
-//   fit="cover"|"contain", order="sequential"|"shuffle"|"random",
+//   fit="cover"|"contain", letterbox="black"|"transparent"|"blur" (fit and
+//   letterbox default to the global photos.fit / photos.letterbox, ctx.photos;
+//   see photo.js), order="sequential"|"shuffle"|"random",
 //   caption = a template rendered with {item, data, card, now}.
 // Each image is loaded with new Image() and decoded before the crossfade; the
-// next one is preloaded. Broken photos are skipped, and a watchdog
-// (max(interval, 30s)) unsticks a load that never settles. Each card instance
-// owns its timers; destroy(el) (or the root leaving the DOM, noticed at the
-// next tick) stops them.
+// next one is preloaded. With letterbox="blur" its thumbnail is loaded alongside
+// and drawn, blurred, under the photo inside the same slide layer, so the two
+// crossfade together (the layer is composited; the blur is painted into it once).
+// Broken photos are skipped, and a watchdog (max(interval, 30s)) unsticks a
+// load that never settles. Each card instance owns its timers; destroy(el) (or
+// the root leaving the DOM, noticed at the next tick) stops them.
 import { render as renderTemplate } from '../template.js';
 import { h, toStr, opts, parseDuration, isObj } from './util.js';
+import { photoMode, sizedUrl, cssUrl, applyLetterbox, markCard } from './photo.js';
 
-export function screenUrl(item) {
-  const url = toStr(isObj(item) ? item.url : item);
-  if (!url) return '';
-  return url + (url.includes('?') ? '&' : '?') + 'size=screen';
-}
+export { cssUrl };
+const itemUrl = (item) => toStr(isObj(item) ? item.url : item);
+export const screenUrl = (item) => sizedUrl(itemUrl(item), 'screen');
+const thumbOf = (item) => sizedUrl(itemUrl(item), 'thumb');
 
 // Picks the next index for an order mode. peek() always equals the next next().
 export class Sequencer {
@@ -75,13 +79,19 @@ export class Sequencer {
 }
 
 const states = new WeakMap();
-export const cssUrl = (u) => 'url("' + u.replace(/["\\\n\r\f]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ') + '")';
 const WATCHDOG_MIN = 30000;
 
 function loadImage(url) {
   const img = new Image();
   img.src = url;
   return img;
+}
+
+// The photo, plus its thumbnail when the letterbox is a blurred copy.
+function loadPhoto(st, item) {
+  const url = screenUrl(item);
+  const thumb = st.mode.boxed && st.mode.letterbox === 'blur' ? thumbOf(item) : '';
+  return { url, thumb, img: loadImage(url), thumbImg: thumb ? loadImage(thumb) : null };
 }
 
 // Resolves once the image is decoded (so the crossfade doesn't jank), rejects
@@ -95,17 +105,26 @@ function ready(img) {
   });
 }
 
+// A slide layer (crossfaded via opacity) holding the photo, and under it the
+// letterbox backdrop when there is one (applyLetterbox).
 function makeLayer(st) {
   const l = h('div', 'slide');
   Object.assign(l.style, {
     position: 'absolute',
     inset: '0',
-    backgroundSize: st.fit,
-    backgroundPosition: 'center',
-    backgroundRepeat: 'no-repeat',
+    overflow: 'hidden',
     opacity: '0',
     transition: `opacity ${st.duration}ms ease-in-out`,
   });
+  const photo = h('div', 'slide-photo');
+  Object.assign(photo.style, {
+    position: 'absolute',
+    inset: '0',
+    backgroundSize: st.mode.fit,
+    backgroundPosition: 'center',
+    backgroundRepeat: 'no-repeat',
+  });
+  l.appendChild(photo);
   return l;
 }
 
@@ -126,7 +145,7 @@ function advance(st) {
   const item = st.items[idx];
   const url = screenUrl(item);
   const gen = ++st.gen;
-  const img = st.pre && st.pre.url === url ? st.pre.img : loadImage(url);
+  const p = st.pre && st.pre.url === url ? st.pre : loadPhoto(st, item);
   st.pre = null;
   const settle = () => {
     clearTimeout(st.watchdog);
@@ -136,12 +155,9 @@ function advance(st) {
     if (st.dead || gen !== st.gen) return;
     settle();
     st.failures = 0;
-    show(st, item, url);
+    show(st, item, p);
     const nxt = st.seq.peek();
-    if (nxt >= 0 && nxt !== idx) {
-      const u = screenUrl(st.items[nxt]);
-      st.pre = { url: u, img: loadImage(u) }; // preload; reused by the next advance
-    }
+    if (nxt >= 0 && nxt !== idx) st.pre = loadPhoto(st, st.items[nxt]); // reused by the next advance
     if (st.items.length > 1) schedule(st);
   };
   const failed = () => {
@@ -160,13 +176,16 @@ function advance(st) {
   // Stall watchdog: a load that never settles must not freeze the show.
   clearTimeout(st.watchdog);
   st.watchdog = setTimeout(failed, Math.max(st.interval, WATCHDOG_MIN));
-  ready(img).then(ok, failed);
+  // A missing thumbnail only costs the blur (the backdrop stays black), never the photo.
+  const thumbReady = p.thumbImg ? ready(p.thumbImg).catch(() => {}) : null;
+  ready(p.img).then(() => thumbReady, null).then(ok, failed);
 }
 
-function show(st, item, url) {
+function show(st, item, p) {
   const back = st.layers[1 - st.front];
   const front = st.layers[st.front];
-  back.style.backgroundImage = url ? cssUrl(url) : 'none';
+  applyLetterbox(back, st.mode, p.thumb);
+  back.lastChild.style.backgroundImage = p.url ? cssUrl(p.url) : 'none';
   back.style.opacity = '1';
   front.style.opacity = '0';
   st.front = 1 - st.front;
@@ -184,7 +203,7 @@ function stop(st) {
   st.pre = null;
 }
 
-function render(el, data, card) {
+function render(el, data, card, ctx) {
   destroy(el);
   const o = opts(card);
   const items = Array.isArray(data) ? data : [];
@@ -193,7 +212,7 @@ function render(el, data, card) {
     items,
     interval: Math.max(1000, parseDuration(o.interval, 20000)),
     duration: o.transition === 'none' ? 0 : parseDuration(o.duration, 1200),
-    fit: o.fit === 'contain' ? 'contain' : 'cover',
+    mode: photoMode(o, ctx && ctx.photos),
     caption: typeof o.caption === 'string' ? o.caption : '',
     seq: new Sequencer(items.length, o.order || 'sequential'),
     front: 0,
@@ -215,15 +234,19 @@ function render(el, data, card) {
     st.root.appendChild(st.captionEl);
   }
   el.replaceChildren(st.root);
+  markCard(el, st.mode);
   states.set(el, st);
   advance(st);
 }
 
 // New album listing: keep the current photo and timer, just swap the items.
-// Changed options (interval, fit, caption, ...) restart the show.
+// Changed options (interval, fit, caption, ...) or global photos settings restart
+// the show.
 function update(el, data, card, ctx) {
   const st = states.get(el);
-  if (!st || st.dead || JSON.stringify(opts(st.card)) !== JSON.stringify(opts(card))) return render(el, data, card, ctx);
+  const o = opts(card);
+  if (!st || st.dead || JSON.stringify(opts(st.card)) !== JSON.stringify(o)
+    || JSON.stringify(st.mode) !== JSON.stringify(photoMode(o, ctx && ctx.photos))) return render(el, data, card, ctx);
   const wasEmpty = st.items.length === 0;
   st.items = Array.isArray(data) ? data : [];
   st.card = card;
@@ -235,6 +258,7 @@ function update(el, data, card, ctx) {
 function destroy(el) {
   const st = states.get(el);
   if (st) stop(st);
+  markCard(el, null);
   states.delete(el);
 }
 

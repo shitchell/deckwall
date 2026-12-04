@@ -48,6 +48,8 @@
   --bg-position: center;
   --bg-dim: 0;
   --bg-blur: 0px;
+  /* Photo cards: blur of the copy behind a fitted ("contain") photo. */
+  --letterbox-blur: 24px;
   /* Cards: solid | tonal | outlined | glass (glass falls back to solid). */
   --card-style: solid;
   --glass-blur: 12px;
@@ -206,6 +208,19 @@ body.bare #grid {
   backdrop-filter: none;
 }
 
+/* ...unless a fitted photo leaves see-through space: then it is a glass card again.
+   (The glass blur re-runs during crossfades there: the price of see-through glass.) */
+.card[data-card-style="glass"][data-letterbox="transparent"] {
+  background: var(--glass-tint);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .card[data-card-style="glass"][data-letterbox="transparent"] {
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+  }
+}
+
 /* Bare (photo frame) dashboards: full-bleed, and never a blur behind a full-screen
    slideshow. */
 body.bare .card {
@@ -213,6 +228,13 @@ body.bare .card {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* A see-through letterbox on a bare dashboard shows the dashboard background. */
+body.bare .card[data-letterbox="transparent"] {
+  background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -455,6 +477,24 @@ body[data-focus-mode="fullscreen"] .card.focused {
   width: 100%;
   height: 100%;
   border: 0;
+}
+
+/* Photo views: each slide layer is its own compositing layer, so a crossfade only
+   changes that layer's opacity. The blurred letterbox copy (photo.js) is NOT
+   promoted: its blur is painted into the slide's layer once per photo instead of
+   being re-filtered every frame. scale() pushes the blur's soft edges out of view. */
+.view-slideshow .slide {
+  will-change: opacity;
+}
+
+.slide-backdrop {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  filter: blur(var(--letterbox-blur)) brightness(0.7);
+  transform: scale(1.1);
 }
 
 .view-slideshow .caption {

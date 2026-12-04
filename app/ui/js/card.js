@@ -235,11 +235,13 @@ export function renderCard(el, card, ctx) {
   frame.title.textContent = title;
   frame.title.hidden = !title;
   renderChips(frame, card.chips, ctx);
-  // Body cache key: anything besides card/data that views may read (focus, theme vars).
+  // Body cache key: anything besides card/data that views may read (focus, theme vars,
+  // the global photos settings in ctx.photos).
   // A view that ticks (clock, template rendering `now`) re-renders when its slot changes.
   const tick = viewTick(card);
   const slot = tick ? Math.floor(((ctx.now ?? Date.now() / 1000) * 1000) / tick) : '';
-  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}`;
+  const photos = ctx.photos ? `${ctx.photos.fit}/${ctx.photos.letterbox}` : '';
+  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}`;
   renderBody(frame.body, card, ctx.data ?? null, ctx, key);
   el.__dwBody = frame.body.__dwState;
   return true;

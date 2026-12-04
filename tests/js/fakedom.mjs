@@ -23,6 +23,13 @@ class Node {
   append(...ns) {
     for (const n of ns) this.appendChild(typeof n === 'string' ? new Text(n) : n);
   }
+  insertBefore(n, ref) {
+    if (!ref) return this.appendChild(n);
+    if (n.parentNode) n.parentNode.removeChild(n);
+    n.parentNode = this;
+    this.childNodes.splice(this.childNodes.indexOf(ref), 0, n);
+    return n;
+  }
   removeChild(n) {
     this.childNodes = this.childNodes.filter((c) => c !== n);
     n.parentNode = null;
