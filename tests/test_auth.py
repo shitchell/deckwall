@@ -55,7 +55,11 @@ class AuthTest(unittest.TestCase):
         self.auth.set_pin("4321")
         self.assertTrue(self.auth.pin_set())
         stored = self.store.secrets.get(SECRET_PIN)
-        self.assertNotIn("4321", stored)
+        # Field-wise, not substring: a random hex salt/hash can contain "4321" by chance
+        # (it did once on the K88, ~1 in 700 runs).
+        self.assertTrue(stored.startswith("pbkdf2_sha256$"))
+        self.assertNotIn("4321", stored.split("$"))
+        self.assertNotEqual(stored, "4321")
         self.assertNotIn(SECRET_PIN, self.store.secrets.names())  # reserved, hidden
         self.assertTrue(self.auth.check_pin("4321"))
         self.assertFalse(self.auth.check_pin("0000"))
