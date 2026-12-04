@@ -38,22 +38,31 @@ class SmokeTest(unittest.TestCase):
         env = dict(os.environ, PY=sys.executable)
         out = subprocess.run(
             [os.path.join(ROOT, "bin", "deckwall"), "version"],
-            cwd="/", env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            universal_newlines=True, timeout=30,
+            cwd="/",
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            timeout=30,
         )
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn(app.VERSION, out.stdout)
 
     def test_bin_shim_via_symlink(self):
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             link = os.path.join(tmp, "dw")
             os.symlink(os.path.join(ROOT, "bin", "deckwall"), link)
             env = dict(os.environ, PY=sys.executable)
             out = subprocess.run(
-                [link, "version"], cwd=tmp, env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                universal_newlines=True, timeout=30,
+                [link, "version"],
+                cwd=tmp,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                timeout=30,
             )
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn(app.VERSION, out.stdout)

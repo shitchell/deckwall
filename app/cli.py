@@ -20,7 +20,9 @@ def cmd_serve(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(prog=PROG, description="Dashboard server and client.")
+    parser = argparse.ArgumentParser(
+        prog=PROG, description="Dashboard server and client."
+    )
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
     sub.required = True
 
