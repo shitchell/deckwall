@@ -3,6 +3,8 @@
 Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 
 ## Open items for Shaun
+- Security posture to confirm: the home node with no PIN lets anyone on the LAN run anything (command sources via the API), per your "can trust the lan if wanted". Browser-based attacks (rebinding, CSRF) are blocked by the Host and Origin checks. Satellites always require their token. Set a PIN on the tablet if the Wi-Fi isn't yours alone.
+- UI follow-up: with a PIN set, the kiosk needs one login (365-day session). The UI should route 401s to a login screen (T16 is adding the login box to the settings page).
 - ⚠️ **Rotate leaked work secrets.** The credential-discovery agent printed them into the session transcript (masking regex failed): WORK_AZURE_PAT/AZURE_PAT, JIRA_TOKEN/JIRA_PAT, CLIENT_AZURE_PAT, TAILSCALE_TOKEN, AZURE_EMAIL_CLIENT_SECRET, plus an old commented-out AZURE_PAT. The local log copies are scrubbed, but the values already reached the model API. Rotating the Jira or work PAT means re-staging them for the satellite.
 - This laptop's `~/.config/jira/config` token is stale (it differs from work-laptop's JIRA_TOKEN). Left unchanged.
 - The K88 died (battery) at ~23:30. Task 17 (deploy) is deferred until it's charged.

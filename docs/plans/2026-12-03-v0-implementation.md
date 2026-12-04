@@ -160,7 +160,7 @@ Functions (identical in Python and JS):
 | `card.tap` | `card`, `dashboard`, `item` |
 | `screen.changed` | `screen` (the full screen state) |
 | `show.dismissed` | `show_id`, `reason` (`timeout` / `tap` / `api` / `replaced`) |
-| `config.changed` | `kind`, `id`, `op` |
+| `config.changed` | `kind`, `config_id`, `op` (`id` is reserved for the event id) |
 | `album.added` / `album.removed` | `album`, `path` |
 | `node.online` / `node.offline` | `node` |
 | `client.state` | the client's reported context |
@@ -279,6 +279,17 @@ All JSON. Errors are `{"error": str, "details"?: any}` with a 4xx/5xx status. **
 | `POST /api/sources/{id}/actions/{name}` `{args, item?}` | invoke a source action |
 | `GET /api/values` | the scheduler snapshot `{source_id: {value, at, state, error, ms}}` |
 | `GET /api/live` (SSE) | UI stream: first `event: snapshot` with `{config, values, screen, nodes}`, then `event: value` / `screen` / `config` / `nodes` deltas. Supports `Last-Event-ID`. |
+
+**Security decisions from the T11 review (binding):**
+- **Satellite role:** every route except `GET /api/health` requires auth (the node token as a Bearer, an API token, or a PIN session). The node token is auto-generated on first start and printed once to stderr.
+- **Both roles:**
+  - a `Host` allowlist: IP literals, localhost, the node name, `<name>.local`, and `settings.server.allowedHosts`. Anything else gets 421. This defeats DNS rebinding.
+  - a non-GET request with an `Origin` that doesn't match `Host` gets 403 (cross-site requests are blocked).
+  - `Origin: null` gets 403, and a non-JSON body gets 415.
+  - login throttling is per IP, reserved before hashing, and escalating.
+- **The home role without a PIN** is open to the LAN by the owner's decision ("can trust the lan if wanted"). Browser-borne attacks are still blocked by the Host and Origin checks.
+- **Reserved `_` secrets** never resolve in templates.
+- **Sessions** use a random `_auth.session_key`.
 
 **Live-stream contract (pinned by T13/T13-review):**
 - `/api/live` events:
