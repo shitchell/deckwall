@@ -3,6 +3,10 @@
 Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 
 ## Open items for Shaun
+- ✅ **Live now on this laptop:** home node http://127.0.0.1:8088/ (tablet stand-in) + work satellite `libre` on :8090 (127.0.0.1 only), serving REAL Jira (20 issues) and ADO builds (10, one failed) on the `work` dashboard. Screenshots: `~/.local/share/deckwall-home/screenshots/` (kept out of git — work data). PIDs/commands in the T18B report; started with nohup, so they won't survive a reboot.
+- ADO work items card is empty because nothing is assigned to you in ADO (you track work in Jira). Give the satellite's `ado-items` source a different `wiql` if you want it populated.
+- Another self-inflicted token print: the T18B agent printed the satellite's own auto-generated node token while tailing its stderr. It was rotated immediately (the old token gets 401). Follow-up: `serve` should write the generated node token to a mode-600 file (`DIR/node-token`) and print only the path.
+- Default node name = hostname, so home and satellite on the same machine collide (`libre`). The tablet will have a different hostname, but the default should probably be `<hostname>-<role>`.
 - Security posture to confirm: the home node with no PIN lets anyone on the LAN run anything (command sources via the API), per your "can trust the lan if wanted". Browser-based attacks (rebinding, CSRF) are blocked by the Host and Origin checks. Satellites always require their token. Set a PIN on the tablet if the Wi-Fi isn't yours alone.
 - UI follow-up: with a PIN set, the kiosk needs one login (365-day session). The UI should route 401s to a login screen (T16 is adding the login box to the settings page).
 - ⚠️ **Rotate leaked work secrets.** The credential-discovery agent printed them into the session transcript (masking regex failed): WORK_AZURE_PAT/AZURE_PAT, JIRA_TOKEN/JIRA_PAT, CLIENT_AZURE_PAT, TAILSCALE_TOKEN, AZURE_EMAIL_CLIENT_SECRET, plus an old commented-out AZURE_PAT. The local log copies are scrubbed, but the values already reached the model API. Rotating the Jira or work PAT means re-staging them for the satellite.
@@ -23,14 +27,14 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 8 | sources + actions | ✅ 39f07bf |
 | 9 | plugins | ✅ e7db839 |
 | 10 | scheduler | ✅ 2806cb5 |
-| 11 | api/server | implementing |
-| 12 | cli | — |
+| 11 | api/server | fixed + re-checked; commits with T7 |
+| 12 | cli | fixed (token binding); commits with T11 |
 | 13 | ui core | ✅ d86955b |
 | 14 | views | ✅ d86955b |
 | 15 | gestures/demo | ✅ d86955b |
-| 16 | settings/e2e | — |
-| 17 | deploy K88 | deferred (tablet dead) |
-| 18 | work satellite | A (plugins) ✅ 6ce2b0e; B (live run) waits on T11 |
+| 16 | settings/e2e | fixing review items (passes on real Chromium 106) |
+| 17 | deploy K88 | A (script, local dry run) done; device steps wait for the tablet |
+| 18 | work satellite | ✅ A 6ce2b0e, B live run + fix b2b0588 |
 
 ## Notes to pass to later tasks
 - T11: the SSE writer must skip the `id:` line when an event has no `id` (the bus's `subscriber.dropped` marker carries `last_id` instead).
@@ -44,6 +48,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
 
 ## Log
+- 03:40 T18B live: real Jira and ADO data on the work dashboard via the satellite. Fixed the ado-workitems cross-project link bug. T16 passes e2e on real Chromium 106.
 - 02:40 UI batch committed (T13–T15; 544 JS tests). Review catches: cubic markdown regex (24 s → 35 ms), sandboxed-iframe API access (CSP + server checks), touch swipes swallowed by scrollable cards, prototype pollution via ui keys. Remaining: T7 fixes, T11 implementing, then T12, T16, T18B.
 - 01:30 T6, T8 and T9 committed (secret redaction, stale-checklist guard, same-second reload fix). T11 started. T14 in review; T7 and T10 fixing.
 - 00:40 G2 complete (T2–T5 committed). T8 in review; T9, T10, T13 and T14 implementing; T6 and T7 fixing review findings.
