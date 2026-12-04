@@ -2,7 +2,8 @@
 # Run the demo: copy examples/demo to a data dir (./data-demo unless
 # DECKWALL_DEMO_DATA is set) when it is absent, generate three small demo photos
 # with ImageMagick when the album is empty, then serve it. Extra arguments go to
-# `deckwall serve` (e.g. --port 8099).
+# `deckwall serve` (e.g. --port 8099). Binds 127.0.0.1 unless the arguments
+# include --host: a home node without a PIN is open to anyone who can reach it.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 data="${DECKWALL_DEMO_DATA:-$root/data-demo}"
@@ -41,4 +42,15 @@ if [[ -z "$(ls -A "$data/albums/photos")" ]]; then
     fi
 fi
 
-exec "$root/bin/deckwall" serve --data "$data" "$@"
+host_args=(--host 127.0.0.1)
+for arg in "$@"; do
+    if [[ "$arg" == "--host" || "$arg" == --host=* ]]; then
+        host_args=()
+        break
+    fi
+done
+if ((${#host_args[@]})); then
+    echo "serve-demo: listening on 127.0.0.1 only; pass --host 0.0.0.0 to expose it on the LAN (set a PIN first)" >&2
+fi
+
+exec "$root/bin/deckwall" serve --data "$data" "${host_args[@]}" "$@"

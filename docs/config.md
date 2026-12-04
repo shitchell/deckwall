@@ -1,0 +1,448 @@
+# deckwall config
+
+Everything deckwall shows is plain JSON in a data dir. You can edit the files by hand
+(the server notices), in `/settings`, with `deckwall config set KIND ID @file.json`, or
+over the API (`PUT /api/config/KIND/ID`). Writes through the server are validated (422
+with a list of errors), backed up and undoable (`deckwall config undo`).
+
+Working examples: `examples/demo/config/` (run it with `scripts/serve-demo`).
+
+Contents: [data dir](#data-dir) · [conventions](#conventions) · [sources](#sources) ·
+[templates](#templates) · [cards](#cards) · [dashboards](#dashboards) ·
+[themes](#themes) · [rules and `when`](#rules-and-when) ·
+[gestures and actions](#gestures-and-actions) · [settings](#settings) ·
+[secrets](#secrets) · [webhooks](#webhooks) · [plugins](#plugins) ·
+[limitations](#limitations)
+
+## Data dir
+
+```
+DIR/
+  config/
+    settings.json              # optional; missing keys use the defaults below
+    sources/<id>.json
+    cards/<id>.json
+    dashboards/<id>.json
+    themes/<id>.json
+    webhooks/<id>.json
+    secrets.json               # mode 600, {name: value}; never backed up
+    .backups/                  # the last 100 changes (manifest.jsonl, seq, <seq>-<kind>-<id>.json)
+    .event-seq                 # event id counter (survives restarts)
+  plugins/*.py                 # plugin source kinds (files starting with _ are ignored)
+  albums/<album>/...           # photos (settings.albums.root overrides)
+  cache/                       # resized photos (settings.albums.cache overrides)
+  logs/server.log
+```
+
+Relative paths in `file` sources and the working dir of `command` sources are the data
+dir. A file that isn't valid JSON is ignored and reported (`/settings`, `GET /api/config`
+`problems`).
+
+## Conventions
+
+- **ids**: `^[a-z0-9][a-z0-9_-]{0,63}$`, and equal to the file name. Every object has
+  `"id"` (filled in from the path when you omit it on a write).
+- **Durations**: `"500ms"`, `"1.2s"`, `".5s"`, `"10m"`, `"1h"`, or a number of seconds.
+- **Rule specs**: many fields take either a plain value or a list of rules
+  (see [rules](#rules-and-when)).
+- The id `claude` is reserved: the server creates a `claude` source, card and
+  dashboard that `deckwall card` / `deckwall show --canvas` write to.
+
+## Sources
+
+A source fetches a value on a schedule; cards display it. Common fields:
+
+| field | meaning |
+|---|---|
+| `kind` | `http`, `command`, `file`, `static`, `album`, `plugin` (required) |
+| `every` | poll interval, a duration or a rule spec (server context). Default `60s`. `settings.sourceEvery` overrides it when it resolves to a value. |
+| `timeout` | a duration; default `settings.sourceTimeout` / 20 s |
+| `pick` | reshape the raw value (below); empty means the raw value |
+| `node` | run on a paired satellite of this name (see `docs/satellites.md`); absent, `""`, `"home"` or this node's name = local |
+| `actions` | named actions cards can invoke (below) |
+
+Only sources shown on a connected screen are polled (an unused source stops after 30 s).
+Each value is kept as `{value, state: "ok"|"error", error, at}`; on an error the last good
+value stays and `state`/`error` change.
+
+### Kinds
+
+**`http`**: `request` = `{url, method="GET", headers, body, timeout}`. A dict/list body is
+sent as JSON. The response is parsed as JSON when possible, otherwise returned as text
+(a JSON content type must parse). Responses over 10 MB fail.
+
+```json
+{"id": "btc", "kind": "http", "every": "60s",
+ "request": {"url": "https://api.coinbase.com/v2/prices/BTC-USD/spot"},
+ "pick": "$.data.{value: amount, unit: currency, label: base}"}
+```
+
+**`command`**: `cmd` is a string (run by the shell) or a list (exec'd), run in the data
+dir. `parse`: `text` (default; one trailing newline stripped), `json`, `lines`. A
+non-zero exit is an error (with up to 300 chars of stderr).
+
+```json
+{"id": "load", "kind": "command", "cmd": "cat /proc/loadavg", "every": "15s"}
+```
+
+**`file`**: `path` (relative to the data dir unless absolute; `~` expands). `format`:
+`text` (default), `json`, `lines`, or `md-checklist`, which returns
+`[{id, text, done, line}]` for every `- [ ] ...` / `* [x] ...` line.
+
+**`static`**: returns `value` as is.
+
+**`album`**: `albums` (a list of album names, required), `filter` (a glob on the file
+name, or on the path within the album when it contains `/`), `recursive` (bool),
+`order`: `name` (default), `mtime`, `random`. Returns
+`[{album, path, name, mtime, url}]`; `url` is `/media/<album>/<path>`.
+
+**`plugin`**: `plugin` = a plugin's `KIND`, `options` = its options (see
+[plugins](#plugins)).
+
+### Templated fields
+
+`request` (http), `cmd` (command), `path` (file) and `options` (plugin) are rendered as
+[templates](#templates) before each fetch, with `{now, source}` and secrets. Use this
+for credentials: `"headers": {"Authorization": "Bearer {{secret:jira_token}}"}`.
+Resolved secrets are scrubbed from errors and test output.
+
+### `pick`
+
+```
+$.issues[*].{key: key, title: fields.summary}
+```
+
+`$` is the current element (optional). Segments: `.key`, `["key"]`, `[N]`, `[-N]`,
+`[*]` (map the rest over a list) and `.{name: path, ...}` (projection, paths relative
+to the element). Missing parts give `null`; `[*]` over a non-list gives `[]`. Vectors:
+`spec/pick-vectors.json`.
+
+### Actions
+
+`actions` maps a name to one of:
+
+```json
+"actions": {
+  "toggle":  {"builtin": "checklist.toggle"},
+  "add":     {"builtin": "checklist.add"},
+  "remove":  {"builtin": "checklist.remove"},
+  "approve": {"method": "POST", "url": "https://ci.example/{{args.id}}/approve",
+              "headers": {"Authorization": "Bearer {{secret:ci}}"}},
+  "snooze":  {"plugin": "snooze"}
+}
+```
+
+- **builtins** work on a `file` source with `format: "md-checklist"`. `toggle` and
+  `remove` take `args.id` and/or `args.text` (with both, both must match, so a stale id
+  can't hit the wrong line); `add` takes `args.text`. They return the new item list.
+- **http**: the spec is a `request` object rendered with `{now, source, args, item}` and
+  secrets. The response is the result.
+- **plugin**: calls `ACTIONS[name](options, args, ctx)` of the source's plugin.
+
+Cards invoke actions with `{"action": "toggle", "args": {...}}`
+([actions](#gestures-and-actions)); the API with
+`POST /api/sources/ID/actions/NAME {"args", "item"}`. Each emits `action.done` or
+`action.failed`.
+
+## Templates
+
+`{{ path | filter:arg | filter }}`. Missing paths render as `""`. Values render JS-style:
+`null` → `""`, booleans as `true`/`false`, lists and objects as compact JSON. A field that
+is a single tag (`"{{data.items}}"`) keeps its type instead of becoming a string.
+
+| filter | effect |
+|---|---|
+| `default:x` | `x` when the value is null or `""` |
+| `upper`, `lower` | case |
+| `round:N` | round to N places (default 0), half up |
+| `fixed:N` | a string with exactly N decimals |
+| `count` | length of a list, object or string; else 0 |
+| `json` | compact JSON |
+| `urlencode` | percent-encode |
+| `join:sep` | join a list (default `", "`) |
+| `base64` | base64 of the UTF-8 text |
+
+Arguments may be quoted: `{{x | default:'n/a'}}`.
+
+- `{{secret:NAME}}` resolves on the server only (source fields, actions, webhooks). In
+  the browser (cards, chips, toasts) it always renders `""`. Reserved `_` names never
+  resolve.
+- **`b64:`**: the first literal `b64:` outside a tag base64-encodes everything rendered
+  after it, e.g. HTTP Basic auth:
+  `"Authorization": "Basic b64:{{secret:user}}:{{secret:pass}}"`.
+
+Contexts: source fields `{now, source}`; actions `{now, source, args, item}`; webhooks
+`{event}`; card title, chips, `open`/`toast` actions and action `args` get the card
+context ([below](#rules-and-when)); the `template` view gets `{data, card}`; the slideshow
+caption gets `{item, data, card}`.
+
+Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
+
+## Cards
+
+```json
+{"id": "todo", "source": "todo", "view": "list", "title": "Todo", "size": "t",
+ "options": {"checklist": true, "empty": "Nothing to do"},
+ "chips": [{"corner": "tr", "text": "{{data|count}}"}],
+ "style": [{"when": "source.state == 'error'", "--card-bg": "#4a1d1d"}],
+ "visible": [true, {"when": "time.hour >= 22", "value": false}],
+ "on": [{"gesture": "tap", "when": "card.focused && item",
+         "do": {"action": "toggle", "args": {"id": "{{item.id}}", "text": "{{item.text}}"}}}]}
+```
+
+| field | meaning |
+|---|---|
+| `view` | required; one of the views below |
+| `source` | source id; its value is the view's `data` |
+| `title` | template |
+| `size` | `s` 1×1 (default), `w` 2×1, `t` 1×2, `l` 2×2; used by autoflow dashboards |
+| `options` | view options |
+| `chips` | rule spec; every matching chip shows: `{corner: tl|tr|bl|br (default tr), text (template), name, icon, style (merge rule spec)}` |
+| `style` | merge rule spec of CSS properties and `--vars` (camelCase is converted to kebab-case) |
+| `visible` | value rule spec; a falsy result hides the card and stops its view |
+| `on` | gesture rules, tried before `settings.gestures` |
+
+### Views
+
+| view | data | options |
+|---|---|---|
+| `text` | a string | `format: "markdown"` |
+| `template` | anything | `template` (rendered with `{data, card}`), `format: "markdown"` |
+| `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
+| `list` | strings, or `{text|title, sub, id, done, url}` | `checklist` (also on when any item has a boolean `done`), `empty` |
+| `table` | a list of objects | `columns: ["key" | {key, label}]` (dotted keys ok; default: every key seen) |
+| `kv` | an object, or `[[k, v], ...]` | |
+| `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
+| `image` | a URL, or `{src, fit}` | `fit` (object-fit, default `contain`) |
+| `slideshow` | album items `[{url, ...}]` | `interval` (`20s`, min 1 s), `duration` (crossfade, `1.2s`), `transition` (`fade` or `none`), `fit` (`cover`/`contain`), `order` (`sequential`/`shuffle`/`random`), `caption` (template with `{item, data, card}`) |
+| `sparkline` | numbers, or `[{t, v}]` | `showValue` (true), `unit`, `strokeWidth` (2) |
+| `html` | an HTML string | shown in a sandboxed iframe (scripts allowed, no network, no access to the app); theme vars are injected into `:root` |
+
+Rows of `list` and `table` carry their index, so gesture rules see the tapped element
+as `item` (the element of `data`; a string element becomes `{text, index}`).
+
+## Dashboards
+
+```json
+{"id": "main", "cards": ["photos", "btc", "todo"], "theme": "midnight",
+ "layouts": {
+   "landscape": {"grid": [4, 3], "place": {"photos": [0, 0, 2, 2], "btc": [2, 0, 1, 1], "todo": [2, 1, 1, 2]}},
+   "portrait":  {"grid": [2, 6], "place": {"photos": [0, 0, 2, 2], "btc": [0, 2, 1, 1], "todo": [1, 2, 1, 2]}}}}
+```
+
+- `cards`: the card ids, in order.
+- `layouts.<landscape|portrait>`: `grid` = `[cols, rows]`; `place.<card>` =
+  `[col, row, colspan, rowspan]`, counted from 0, inside the grid. A card listed in
+  `cards` but not placed is not shown in that orientation.
+- **Autoflow**: with no layout for the current orientation, cards flow in order with
+  spans from their `size`.
+- `bare: true`: no card frames (titles, chips), e.g. a full-screen photo dashboard.
+- `theme`: a theme id that overrides `settings.theme` for this dashboard.
+
+Which dashboard shows: `settings.dashboard` (a rule spec, resolved on the server), unless
+a manual choice (menu, swipe, `deckwall screen --dashboard`) is being held
+(`settings.screen.manualHold`, default 30 min; `auto` ends it). Swipes cycle dashboards
+in id order (`claude` excluded).
+
+## Themes
+
+```json
+{"id": "midnight",
+ "vars": {"--bg": "#0f1420", "--fg": "#e6e9ef", "--accent": "#5aa9ff", "--card-bg": "#1a2130"},
+ "css": ".card-title { letter-spacing: .05em }"}
+```
+
+`vars` keys must start with `--`. The variables the UI uses: `--bg`, `--fg`, `--muted`,
+`--accent`, `--ok`, `--warn`, `--bad`, `--card-bg`, `--card-fg`, `--card-radius`,
+`--card-pad`, `--gap`, `--font`, `--font-mono`, `--title-size`, `--chip-size`,
+`--chip-bg`, `--shadow`, `--transition`. `css` is extra CSS added to the page.
+The theme is `dashboard.theme`, else `settings.theme` (a rule spec), else `midnight`.
+
+## Rules and `when`
+
+A **value rule spec** is a value or a list; each element is a plain value, or an object
+with an optional `when` and either `value` or other keys (the object minus `when`). The
+**last** matching element wins:
+
+```json
+"theme": ["midnight", {"when": "time.hour in 7..18", "value": "daylight"}]
+```
+
+A **merge rule spec** (card/chip `style`, `menuIcon.style`, `chrome.*`) merges every
+matching object in order:
+
+```json
+"style": [{"opacity": "0.15"}, {"when": "ui.menu-icon.hot", "opacity": "0.9"}]
+```
+
+`when` uses the expression language in [`spec/expr.md`](../spec/expr.md):
+`== != < <= > >= =~ !~ in, not in, && || !`, ranges `a..b`, lists, strings; missing paths
+are `null`, never errors. A bad expression never matches (and is logged once).
+
+**Context keys, both sides:**
+
+| key | |
+|---|---|
+| `time.hour`, `time.minute`, `time.dow` (0 = Sunday), `time.weekday` (Mon–Fri), `time.date` (`YYYY-MM-DD`) | local time of the server / browser |
+| `orientation` | `landscape` / `portrait` (from the screen's last report) |
+| `screen.dashboard`, `screen.manual`, `screen.focus`, `screen.show`, `screen.toast`, `screen.claude`, `screen.on` | screen state |
+| `dashboard.id` | the current dashboard |
+| `battery`, `charging`, `online` | the screen's last client report (null when unknown) |
+| `node.<name>.online` | paired satellites |
+
+**Server side** (`settings.dashboard`, `settings.sourceEvery`, source `every`): the keys
+above, with `ui` = `{}`.
+
+**Client side** (theme, card `style`/`visible`/`chips`, chrome styles, gesture rules):
+the keys above plus
+
+| key | |
+|---|---|
+| `ui.focused` | a card is focused |
+| `ui.focus` | the locally focused card id |
+| `ui.menu-icon.hot` | true briefly after any touch |
+| `ui.<anything>` | keys set by `set` / `toggle` actions |
+| `card.id`, `card.focused` | in a card's context |
+| `data` | the card's source value |
+| `source.id`, `source.state`, `source.error`, `source.at` | the card's source status |
+| `item` | the tapped list/table element (gestures) |
+| `gesture.type`, `gesture.dir`, `gesture.zones` | in gesture rules |
+
+**Webhook and event filters** (`webhooks.when`, `/api/events?when=`): the event itself
+(`type`, `id`, `at` and its fields).
+
+## Gestures and actions
+
+A gesture rule: `{"gesture": G, "when": EXPR, "do": ACTION}`. `G` is `"tap"`,
+`"longpress"`, `"swipe"`, or `{type, dir?, zone?}` (`dir`: `left|right|up|down`).
+The card's `on` rules are tried first (last match wins), then `settings.gestures`.
+
+`gesture.zones` (also matched by `zone`): `left-edge`, `right-edge`, `top-edge`,
+`bottom-edge` (24 px), `left-third`, `center-third`, `right-third`, corners `tl`, `tr`,
+`bl`, `br` (64 px), and `card` or `empty`. Zones are judged where the finger landed.
+Thresholds: `settings.longPressMs`, `settings.swipeMinPx`; a swipe must finish in 600 ms.
+
+```json
+{"gesture": {"type": "swipe", "dir": "up", "zone": "bottom-edge"}, "do": {"menu": "global"}}
+```
+
+**Actions** (`do`): a string, an object, or a list run in order.
+
+| action | effect |
+|---|---|
+| `"focus"` / `"unfocus"` | focus the context card (zoom or fullscreen, `settings.focus.mode`) / unfocus |
+| `"refresh"` | re-run the card's source now |
+| `"reload"` | reload the page |
+| `"dismiss-show"` | dismiss the active show overlay |
+| `{"menu": "global" \| "card"}` | open a menu |
+| `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
+| `{"action": NAME, "args": {...}}` | invoke the card source's action; `args` are templates |
+| `{"open": URL}` | open an http(s) URL (template): same-origin in this window, others in a new one |
+| `{"set": {"key": value}, "for": "5s"}` | set `ui.key` (optionally reverting after `for`) |
+| `{"toggle": "key"}` | flip `ui.key` |
+| `{"toast": TEXT}` | show a toast (template) |
+| `{"js": CODE}` | run JS with `app` (`get`, `set`, `run`, `api`) and `ctx`; **only from `settings.gestures`**, never from cards |
+
+Links inside cards only open (through `open`) when the card is focused.
+
+## Settings
+
+`config/settings.json`; every key is optional. Unknown keys produce warnings. A `null`
+where the default is an object means "use the default".
+
+| key | default | |
+|---|---|---|
+| `dashboard` | `"main"` | rule spec (server) |
+| `theme` | `"midnight"` | rule spec (client) |
+| `sourceEvery` | `[]` | rule spec; when it yields a duration, it overrides every source's `every` (e.g. slow down while the screen is off) |
+| `sourceTimeout` | `"20s"` | |
+| `longPressMs` | `600` | |
+| `swipeMinPx` | `60` | |
+| `focus.mode` | `"zoom"` | `zoom` or `fullscreen` |
+| `menuIcon.corner` | `"tr"` | `tl tr bl br` |
+| `menuIcon.style` | faint, bright when `ui.menu-icon.hot` | merge rule spec |
+| `chrome.<name>` | `{}` | merge rule spec for UI chrome: `menu-icon`, `menu`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner` |
+| `gestures` | see `app/config.py` | global gesture rules (defaults: long-press menus, swipe dashboards, tap focus/unfocus) |
+| `screen.manualHold` | `"30m"` | how long a manual dashboard choice lasts |
+| `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
+| `albums.root`, `albums.cache` | `DIR/albums`, `DIR/cache` | |
+| `albums.screenMax`, `albums.thumbMax`, `albums.quality` | `1280`, `320`, `85` | resize limits (px) and JPEG quality |
+| `albums.scanEvery` | `"60s"` | album rescan (emits `album.added` / `album.removed`) |
+| `auth.sessionDays` | `365` | login session lifetime |
+| `node.role`, `node.name` | `"home"`, hostname | `home` or `satellite` |
+| `nodes.<name>.url` | | paired satellites (tokens live in secrets) |
+| `discovery.enabled`, `discovery.port`, `discovery.every` | `true`, `8089`, `"10s"` | UDP LAN discovery |
+| `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
+
+Lists replace; objects merge with the defaults. `PATCH /api/settings` deep-merges and a
+`null` deletes a key (back to the default).
+
+## Secrets
+
+`config/secrets.json` (mode 600) holds `{name: value}`. Write with
+`deckwall secret set NAME` (value read from stdin), `/settings` or `PUT /api/secrets/NAME`; they are
+never readable over the API, only their names. Reference them as `{{secret:NAME}}` in
+server-side templates.
+
+Names starting with `_` are reserved for the server and can't be written or read by
+templates: `_auth.pin` (PIN hash), `_auth.tokens` (API tokens), `_node.token` (a
+satellite's token), `_nodes.<name>.token` (a paired satellite's token). Never put
+secrets in `settings.json`.
+
+## Webhooks
+
+Forward matching bus events to HTTP endpoints:
+
+```json
+{"id": "ntfy", "url": "https://ntfy.example/deckwall", "when": "type == 'action.done'",
+ "method": "POST", "headers": {"Authorization": "Bearer {{secret:ntfy_token}}"},
+ "body": "checked {{event.args.text}}", "enabled": true}
+```
+
+`url`, `headers` and `body` (default `{"event": event}`) are templates with `{event}`
+and secrets. Object bodies go as JSON, strings as `text/plain`. No retries; repeated
+failures pause the webhook (1 s doubling to 10 min). Event types: `source.changed`,
+`source.error`, `action.done`, `action.failed`, `card.tap`, `screen.changed`,
+`show.dismissed`, `config.changed`, `album.added`, `album.removed`, `client.state`,
+`node.online`, `node.offline` (fields: `docs/api.md`).
+
+## Plugins
+
+A plugin is one Python 3.8 file in `DIR/plugins/` that adds a source kind:
+
+```python
+KIND = "hackernews"                       # required, unique
+
+OPTIONS = {                               # optional; shown in /settings
+    "base": {"type": "string", "default": "https://hacker-news.firebaseio.com/v0",
+             "label": "API base URL"},
+}
+
+async def fetch(options, ctx):            # required, must be async
+    ids = await ctx.http_json(options.get("base", OPTIONS["base"]["default"]) + "/topstories.json")
+    return ids[:10]
+
+async def snooze(options, args, ctx):     # optional actions
+    ...
+ACTIONS = {"snooze": snooze}
+```
+
+- `OPTIONS` is `{name: {type, default, label}}`; it documents the options (the settings
+  page lists it) and is not enforced. The source's `options` (rendered as templates,
+  secrets allowed) are passed to `fetch` as is, so apply defaults yourself.
+- `ctx`: `ctx.http_json(url, headers=None, timeout=10)` (async GET returning parsed
+  JSON), `ctx.secrets(name)`, `ctx.log`, `ctx.emit(type, **data)`, `ctx.resolve_path(p)`,
+  `ctx.data_dir`, `ctx.albums`, `ctx.store`. Blocking work belongs in
+  `loop.run_in_executor`.
+- Raise to fail; the message (secrets scrubbed) becomes the source error.
+- **Hot reload**: the dir is checked every 2 s; a new or changed file is re-imported.
+  If the import fails, the previous version keeps serving and the error shows in
+  `/settings` and `GET /api/plugins`. Files starting with `_` are ignored, and importing
+  helper modules from the plugins dir is not supported.
+
+Example: `examples/demo/plugins/hackernews.py`; more in `examples/satellite-work/plugins/`.
+
+## Limitations
+
+- The UI always talks to the server that served it; pointing a browser at another
+  server's API is not supported in v0.
