@@ -1,0 +1,60 @@
+# End-to-end screenshots
+
+```sh
+node tests/e2e/screenshot.mjs
+```
+
+What it does:
+
+1. Starts a tiny stub HTTP server (inside the script) that answers for the demo's
+   network sources: `btc`, `weather`, `iss`, `joke`, plus the `hackernews` plugin.
+2. Copies `examples/demo` to a throwaway temp dir. It rewrites every `http` source URL to
+   `http://127.0.0.1:<stub>/<source id><original path>`, and points the hackernews plugin's
+   `base` option at the stub. It also turns off UDP discovery. Screenshots are therefore
+   deterministic and nothing touches the network. (The plan called this
+   `DECKWALL_STUB_NET=1`; the rewrite is always on here, so no env var is needed.)
+3. Boots `scripts/serve-demo --port <free> --host 127.0.0.1` with
+   `DECKWALL_DEMO_DATA=<temp dir>`. It uses Python 3.8 (`~/.pyenv/versions/3.8.20`) unless
+   `PY` is set. It pins the `main` dashboard, because the demo shows `photos` at night.
+4. Drives Chromium through playwright-core and checks:
+   - every card on `main` has content, in landscape (1280×800) and portrait (800×1280);
+   - focusing the todo card and tapping item 1 toggles it, as seen by `GET /api/values`;
+   - `POST /api/show` brings up the overlay, and a tap dismisses it;
+   - settings: the stored JSON; "why?" for value rules (`theme`: one element "wins"),
+     merge rules (`menuIcon.style` and card `style`: every match is "merged"), the
+     held-manual-dashboard override note, and "no rules" for an empty spec; inline 422
+     details; and the source Test panel (raw vs picked);
+   - albums: thumbnails, creating an album, uploading two photos (one request each,
+     with per-file status), and the zip link;
+   - with a PIN set: the login box comes first. A 401 mid-session prompts for the PIN and
+     then retries the write. A settings save re-reads the stored settings before it
+     retries;
+   - **zero console errors**. Errors a step causes on purpose (the 422, the 401s) are
+     filtered by exact pattern, only during that step.
+5. Writes PNGs to `tests/e2e/out/` (gitignored). The browser, server (SIGTERM, then
+   SIGKILL after 5 s), stub and temp data dir are cleaned up on every exit path,
+   including Ctrl-C and SIGTERM.
+
+Exits 0 when every check passes.
+
+## Environment overrides
+
+| var | default |
+|---|---|
+| `CHROMIUM_PATH` | the newest `~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome` |
+| `PLAYWRIGHT_CORE` | `~/git/github.com/shitchell/playlite/node_modules/playwright-core` |
+| `SHOT_TAG` | (none): appended to PNG names, e.g. `settings-c106.png` |
+| `PY` | Python 3.8.20 from pyenv, if installed |
+
+## Chromium 106 (stand-in for the K88's WebView 106)
+
+```sh
+mkdir -p /tmp/c106 && cd /tmp/c106
+curl -sO https://commondatastorage.googleapis.com/chromium-browser-snapshots/Linux_x64/1036826/chrome-linux.zip
+unzip -q chrome-linux.zip            # chrome-linux/chrome --version -> Chromium 106.0.5249.0
+cd - && CHROMIUM_PATH=/tmp/c106/chrome-linux/chrome SHOT_TAG=c106 node tests/e2e/screenshot.mjs
+```
+
+Branch position 1036826 is the 106.0.5249 branch point. The current playwright-core
+(1.62) can still drive it over CDP.
+

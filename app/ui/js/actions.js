@@ -26,7 +26,8 @@ export function createActions({ store, api, chrome, win = globalThis }) {
   function fail(e, what) {
     const msg = e && e.message ? e.message : String(e);
     console.warn(`${what}: ${msg}`);
-    toast(msg);
+    // 401: a PIN is set and this browser has no session; logging in happens in settings.
+    toast(e && e.status === 401 ? 'login required — open /settings' : msg);
   }
 
   // ---- focus ----

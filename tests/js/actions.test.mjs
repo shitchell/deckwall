@@ -21,7 +21,7 @@ class ApiError extends Error {
   constructor(m, status) { super(m); this.status = status; }
 }
 
-function setup({ fail = null } = {}) {
+function setup({ fail = null, status = 400 } = {}) {
   const timers = fakeTimers();
   const store = createStore({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
   const calls = [];
@@ -32,7 +32,7 @@ function setup({ fail = null } = {}) {
       calls.push({ method, path, body });
       if (fail) {
         await gate;
-        throw new ApiError(fail, 400);
+        throw new ApiError(fail, status);
       }
       return { ok: true };
     },
@@ -107,6 +107,16 @@ test('a failed toggle rolls back and toasts the server error', async () => {
   await p;
   assert.deepEqual(s.store.get('values.todo'), before, 'rolled back to the previous entry');
   assert.deepEqual(s.toasts, ['checklist changed, refresh']);
+});
+
+test('a 401 (PIN set, no session) toasts a login hint instead of the raw error', async () => {
+  const s = setup({ fail: 'authentication required', status: 401 });
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[0] });
+  const p = s.actions.run({ action: 'toggle', args: { id: '{{item.id}}' } }, ctx);
+  s.release();
+  await p;
+  assert.deepEqual(s.toasts, ['login required — open /settings']);
 });
 
 test('rollback does not clobber a newer server value', async () => {
