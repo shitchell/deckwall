@@ -38,6 +38,12 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 17 | deploy K88 | A ✅ adb643d; device run waits for the tablet |
 | 18 | work satellite | ✅ A 6ce2b0e, B live run + fix b2b0588 |
 
+## Notes for U6 (docs/config.md updates)
+- the theme presets (midnight, daylight, glass, contrast), the 409 on editing or deleting a built-in, and overlay semantics for a same-id user theme;
+- the `{"theme": id}` action; the 3 new default gesture rules; `focus.margin`; the chrome style names drawer/sheet/scrim;
+- `cardStyleOf` reads only `:root` (per-selector `--card-style` in theme css isn't supported);
+- `docs/config.md`'s example user `midnight` theme now overlays the preset.
+
 ## v0.1 follow-ups (from the final cross-module review)
 - DRY: one outbound HTTP helper (sources/webhooks/nodes); `parse_duration(x, default=)` instead of four fallback copies; shared JS helpers (`isObj` ×7, dashboard list, a `page.js` for the settings/albums helpers, `api.sendForm`).
 - Trim the tolerant shape handling in `app.js`/`chrome.js` now that the live contract is pinned; rename `visible_cards` (it carries source ids); rename the `__dw*` DOM expandos (a grep for the name won't find them).
