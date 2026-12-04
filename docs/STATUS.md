@@ -24,15 +24,15 @@ Merging `v0.1` to `main` is the orchestrator's wrap-up step. Decisions and their
   - an old commented-out `AZURE_PAT`
 
   The local log copies are scrubbed, but the values have already reached the model API. Rotating the Jira or work PAT means setting it again on the satellite (`deckwall secret set jira_token --server http://127.0.0.1:8090`, with the value on stdin).
-- **Delete the staging secrets file** `~/.config/deckwall/staging-secrets.json`. The satellite's secrets were already imported from it, and nothing reads it any more.
-- **Confirm the security posture.** A home node with no PIN lets anyone on the LAN run anything, including command sources, per your "can trust the lan if wanted". The Host and Origin checks block browser-based attacks, and satellites always require their token. If the tablet's Wi-Fi isn't yours alone, set a PIN in `/settings` → Security.
+- *(Confirmed 2026-12-04)* Security posture: the home node with no PIN is open to the LAN by your choice; the Host and Origin checks block browser-based attacks, and satellites always require their token. Set a PIN in `/settings` → Security if the tablet's Wi-Fi isn't yours alone.
 
 **The tablet (Fully Kiosk)**
-- **Turn off Fully Kiosk's left-edge swipe menu.** Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. The alternative is to widen deckwall's edge zone (your call; see DECISIONS).
+- **Turn off Fully Kiosk's left-edge swipe menu.** Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. (Decided 2026-12-04: change the Fully setting rather than widen deckwall's edge zone.)
 - **Set Fully's Start URL** to `http://localhost:8088/` (Fully settings → Web Content Settings → Start URL). Deploy only opens the page once.
 
-**The laptop servers**
-- **They run under `nohup`**, so they won't survive a reboot:
+**⏭️ IMMINENT TODO: make the laptop servers permanent**
+- Turn the satellite (and, if still wanted, the home stand-in) into **systemd user services** (`~/.config/systemd/user/deckwall-satellite.service`, `Restart=on-failure`, `loginctl enable-linger guy` so they start at boot without a login), and log it in `/usr/share/CHANGELOG.md`. Until then the tablet's work cards go grey whenever the laptop reboots. Also tracked in `~/TODO.md`.
+- **Today they run under `nohup`**, so they won't survive a reboot:
 
   | Role | Address | Data dir | PID |
   |---|---|---|---|
@@ -49,15 +49,12 @@ Merging `v0.1` to `main` is the orchestrator's wrap-up step. Decisions and their
 - **The ADO work items card is empty**, because nothing in ADO is assigned to you (you track work in Jira). To fill it, give the satellite's `ado-items` source a different `wiql`.
 - **This laptop's `~/.config/jira/config` token is stale.** It differs from the work laptop's `JIRA_TOKEN`. Left unchanged.
 
-**Decisions to confirm**
-- Any of the items listed at the end of [`DECISIONS.md`](DECISIONS.md#decisions-awaiting-the-users-rationale-or-confirmation). The main one: the removal of the "point the UI at another server" setting.
-
-## In progress (2026-12-04)
-
-- **Photo-fit setting.** Fit (contain) or fill (cover). In fit mode, the empty space is filled with black, transparency, or a blurred copy of the photo.
-- **`docs/config.md` updates** for the photo-fit setting.
+**Decisions**
+- All decisions that were awaiting you were confirmed on 2026-12-04 (see [`DECISIONS.md`](DECISIONS.md#decisions-confirmed-by-the-user-2026-12-04)). Rationale stays TBD where none was given.
 
 ## What's done
+
+- **Photo fit (2026-12-04):** slideshow fit/fill plus letterbox (black, see-through, blurred copy) in Settings → Photos, with per-card overrides; image cards keep their contain default.
 
 **v0 (2026-12-03 → 04, overnight, T1–T18)**
 

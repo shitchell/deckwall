@@ -26,7 +26,7 @@ Format of each entry:
 * **Source**: <doc §/commit>
 ```
 
-Contents: [Product and scope](#product-and-scope) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Awaiting rationale or confirmation](#decisions-awaiting-the-users-rationale-or-confirmation)
+Contents: [Product and scope](#product-and-scope) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Confirmed by the user](#decisions-confirmed-by-the-user-2026-12-04)
 
 ---
 
@@ -386,7 +386,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Source**: v0.1 design §3, §5
 
 ### Common tasks count as "basic"
-* **Status**: Accepted (orchestrator decision based on his stated intent; confirm)
+* **Status**: Accepted (orchestrator decision based on his stated intent; confirmed by the user 2026-12-04)
 * **Context**: The first settings build left Data sources, Nodes, Security and System with nothing basic, so setting a PIN or pairing a node sat under "Advanced".
 * **Decision**:
   - Common *tasks* are basic content: PIN set/clear, the source list and Test, node pairing, backups and undo.
@@ -853,12 +853,10 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Source**: `docs/deploy.md`; STATUS log 10:20
 
 ### Fully Kiosk's left-edge swipe
-* **Status**: Open (awaiting the user)
+* **Status**: Accepted, option 1 (turn off Fully's swipe menu); confirmed by the user 2026-12-04, setting change pending on the device
 * **Context**: Fully takes left-edge swipes (at least 29 px in) for its own menu, so deckwall's left-edge swipe (drawer, Back) never reaches the page on the K88. The right edge, the ☰ icon and Android Back all work.
-* **Decision**: Not changed yet. There are two options:
-  1. turn off Fully's swipe-to-open-menu (a Fully setting);
-  2. widen deckwall's edge zone.
-* **Rationale**: TBD
+* **Decision**: Turn off Fully's swipe-to-open-menu (a Fully setting), the orchestrator's recommendation, rather than widening deckwall's edge zone.
+* **Rationale**: confirmation: "go ahead and delete the secrets and confirm the decisions :)". A reason for the choice wasn't stated (TBD).
 * **Source**: STATUS (K88 findings)
 
 ### Plan B: flash LineageOS 14.1 via EDL
@@ -905,15 +903,20 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 
 ---
 
-## Decisions awaiting the user's rationale or confirmation
+## Decisions confirmed by the user (2026-12-04)
 
-**Needs a decision:**
-1. **The Fully Kiosk left-edge swipe:** turn off Fully's swipe menu, or widen deckwall's edge zone?
-2. **The `serverUrl` removal**, which reverses half of the "Both" answer: confirm, or ask for it back (it needs CORS).
-3. **The open-LAN home node without a PIN**: confirm, or set a PIN on the tablet.
-4. **The default node name** `<hostname>-<role>`, and **the node token written to a file**: accept the proposed follow-ups?
+He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"
 
-**Rationale TBD (orchestrator or reviewer decisions):**
+**What that settles:**
+1. **The Fully Kiosk left-edge swipe:** turn off Fully's swipe menu (the setting change on the tablet is still to do).
+2. **The `serverUrl` removal** is confirmed. It needs CORS and a dashboard-only opt-in if it ever comes back.
+3. **The open-LAN home node without a PIN** is confirmed as the default. Setting a PIN stays his option.
+4. **The default node name** `<hostname>-<role>` and **the node token written to a mode-600 file** are accepted as follow-ups (in STATUS, not implemented yet).
+5. **All of the orchestrator and reviewer decisions below** are confirmed.
+
+Confirmation isn't rationale: where he gave no reason, the entries above keep "user rationale: TBD", per his rule never to infer rationale.
+
+**Orchestrator and reviewer decisions (confirmed; user rationale TBD):**
 
 - *Security:* satellite auth always on; the Host allowlist; the Origin/Content-Type checks; login throttling; kiosk reports unauthenticated; demo on 127.0.0.1; CLI tokens bound to their server.
 - *Limits:* `maxBodyMB` 64; the 2 KB event values and 64-connection cap.
@@ -922,7 +925,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 - *Dates and times:* local `%Z` as `GMT±h`; no silent UTC; the world clock's specific design.
 - *Platform and build:* `--worktree`; Chromium 106 as a test target; ImageMagick over Pillow; the scheduler and live-stream semantics.
 
-**Design items he validated without stating a reason (TBD):**
+**Design items he validated earlier without stating a reason (rationale TBD):**
 
 - server-side fetching;
 - SSE push;
