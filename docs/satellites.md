@@ -119,7 +119,11 @@ never contains a token:
    the satellite's source JSON and add `"node": "libre"`. The home copy still has to pass
    validation, so it keeps its `kind` and `plugin`, but the home node never loads the plugin.
 3. Point cards at those sources as usual. For example: `jira-mine` as a list with a count
-   chip, `ado-items` as a list, `ado-builds` as a table with result chips.
+   chip, `ado-items` as a list, `ado-builds` as a table. `ado-pipelines` rows carry `state`,
+   `when` and `who` for the table's typed columns:
+   `[{"key": "state", "type": "status", "label": ""}, "pipeline", "branch", {"key": "who", "type": "avatar", "label": "Who"}, {"key": "when", "type": "ago", "label": "When"}]`.
+   ADO avatar URLs need no auth, so the screen loads them directly. Builds run for ADO's
+   service identity show ⏱ (scheduled) or ⚙ instead of its stock avatar.
 
 `GET /api/nodes` on the home node shows whether the satellite is `online`.
 

@@ -409,6 +409,24 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 
 ---
 
+### Dense ADO builds table: typed table columns (`status`, `ago`, `avatar`)
+* **Status**: Accepted
+* **Context**: The work dashboard's builds card on the K88 (portrait, limited space). The table showed Result and Status as two text columns, and a strip of ✓/✗ corner chips covered its last row.
+* **Decision**:
+  - The `table` view gains column `type`s: `status` (badge, CSS spinner while in progress), `ago` (relative time; the card ticks each minute), `avatar` (image, else initials on a per-name colour).
+  - `ado-pipelines` adds `state` (result, else status), `when` (finish, else start, else queue time), `reason` and `who`.
+  - The builds card: a nameless status column first, then Pipeline, Branch, Who, When. The ✓/✗ chip strip is dropped; the `latest:` chip stays.
+  - Avatars load straight from ADO in the browser: they need no auth (checked 2026-12-04), and the K88 trusts the chain (DigiCert Global Root G2).
+  - Builds "requested for" ADO's service identity (`Microsoft.VisualStudio.Services.*`) show ⏱ ("Scheduled") for `reason: schedule`, else ⚙ ("Azure DevOps").
+* **Decided by**: Shaun (columns, order, names, spinner, avatar with initials fallback, keeping ⏱); orchestrator (Claude) for the generic column types, the field names and the formats.
+* **Rationale**: "screen space is limited, so i'd like to maximize information density. we can collapse Result + Status into a single column (without a column name so that the column name doesn't expand the column) with a red X, green check, or some "in progress" sort of indicator (a loading gif or similar might be ideal, esp if we can achieve it with some css animation, but a gif is fine). we can then add in a relative timestamp (4h ago, 1h13m ago). i would also love to see some user info? if we can get the user's picture from ADO, that would be awesome, else just a little circle + their first/last initial" / "i would use "Who" and "When" for the new ADO column names" / "the nameless status + result column should be in the front :)" / on loading avatars directly: "way more convenient haha than downloading and serving locally :p" / on ⏱ for scheduled builds: "that's perfect". Orchestrator: the column types are generic so other tables (CI, checks) can reuse them. Dropping the chip strip: orchestrator (it duplicated the status column and covered the last row); user rationale TBD.
+
+### The reserved `claude` dashboard fills the screen
+* **Status**: Accepted
+* **Decision**: The seeded `claude` dashboard has a 1×1 layout in both orientations, like `photos`. Existing installs need the layout set once (the seed never overwrites).
+* **Decided by**: orchestrator (Claude), a bug fix found while previewing on the K88.
+* **Rationale**: Orchestrator: with no layout, autoflow gave the claude card one grid slot (half the screen in portrait), cutting off content. User rationale: TBD.
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

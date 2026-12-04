@@ -5,8 +5,15 @@ Secrets: ``ado_org_url`` (e.g. https://dev.azure.com/acme), ``ado_project``,
 empty user). ``options.project`` overrides the project.
 
 ``GET {org}/{project}/_apis/build/builds?$top=N``. Returns
-``[{id, pipeline, result, status, branch, finished, url}]``, newest first.
-``result`` is null while a build runs; ``branch`` drops ``refs/heads/``.
+``[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]``,
+newest first. ``result`` is null while a build runs; ``branch`` drops ``refs/heads/``.
+
+For the table view's typed columns:
+- ``state``: ``result``, else ``status`` (``inProgress``, ``notStarted``) -> ``status``
+- ``when``: finish, else start, else queue time -> ``ago``
+- ``who``: ``{name, image}`` of the person it ran for -> ``avatar``. ADO's avatar URLs
+  need no auth (checked 2026-12-04), so the tablet loads them directly. Builds run for
+  ADO's own service identity (schedules, mostly) get a glyph instead of its stock image.
 """
 
 import base64
@@ -36,6 +43,19 @@ def _secret(ctx, name):
     if value is None or str(value).strip() == "":
         raise SourceError("ado: missing secret %r" % name)
     return str(value).strip()
+
+
+SERVICE_PREFIX = "Microsoft.VisualStudio.Services."
+SCHEDULED = {"name": "Scheduled", "initials": "\u23f1"}  # stopwatch
+SYSTEM = {"name": "Azure DevOps", "initials": "\u2699"}  # gear
+
+
+def _who(build):
+    person = build.get("requestedFor") or build.get("requestedBy") or {}
+    name = person.get("displayName") or ""
+    if not name or name.startswith(SERVICE_PREFIX):
+        return dict(SCHEDULED if build.get("reason") == "schedule" else SYSTEM)
+    return {"name": name, "image": person.get("imageUrl")}
 
 
 def _max(options, default, top):
@@ -83,6 +103,10 @@ async def fetch(options, ctx):
                 "branch": branch or None,
                 "finished": b.get("finishTime"),
                 "url": ((b.get("_links") or {}).get("web") or {}).get("href"),
+                "state": b.get("result") or b.get("status"),
+                "when": b.get("finishTime") or b.get("startTime") or b.get("queueTime"),
+                "reason": b.get("reason"),
+                "who": _who(b),
             }
         )
     return out

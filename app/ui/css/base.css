@@ -395,6 +395,84 @@ body[data-focus-mode="fullscreen"] .card.focused {
   font-weight: normal;
 }
 
+/* Typed table columns (status / avatar / ago): as narrow as their content. */
+.view-table .cell-status,
+.view-table .cell-avatar,
+.view-table .cell-ago {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.view-table .cell-status,
+.view-table .cell-avatar {
+  padding-right: 0.2em;
+  text-align: center;
+}
+
+.view-table .status,
+.view-table .avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35em;
+  height: 1.35em;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 0.85em;
+  font-weight: bold;
+  line-height: 1;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+
+.view-table .status.ok {
+  background: var(--ok);
+}
+
+.view-table .status.bad {
+  background: var(--bad);
+}
+
+.view-table .status.warn {
+  background: var(--warn);
+}
+
+.view-table .status.off,
+.view-table .status.unknown {
+  background: var(--muted);
+}
+
+/* In progress: a ring spinner. Only a transform animates, so it stays on the
+   compositor (cheap on the K88's Adreno 405). */
+.view-table .status.busy {
+  border: 0.18em solid rgba(127, 127, 127, 0.35);
+  border-top-color: var(--accent);
+  animation: table-spin 0.9s linear infinite;
+}
+
+@keyframes table-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.view-table .avatar {
+  width: 1.6em;
+  height: 1.6em;
+  overflow: hidden;
+  font-size: 0.75em;
+}
+
+.view-table .avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.view-table .cell-ago {
+  color: var(--muted);
+}
+
 .view-clock {
   display: flex;
   flex-direction: column;

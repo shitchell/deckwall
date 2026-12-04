@@ -8,7 +8,7 @@ import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js
 import { tailLines } from '../../app/ui/js/views/logtail.js';
 import { buildSrcdoc, THEME_VARS, CSP } from '../../app/ui/js/views/html.js';
 import { normalizeItems } from '../../app/ui/js/views/list.js';
-import { columnsFor } from '../../app/ui/js/views/table.js';
+import { columnsFor, agoText, statusKind, initialsOf } from '../../app/ui/js/views/table.js';
 import { entriesOf } from '../../app/ui/js/views/kv.js';
 import { parseBignum } from '../../app/ui/js/views/bignum.js';
 
@@ -144,13 +144,14 @@ test('normalizeItems', () => {
 
 test('columnsFor', () => {
   assert.deepEqual(columnsFor([{ a: 1, b: 2 }, { c: 3 }], {}), [
-    { key: 'a', label: 'a' },
-    { key: 'b', label: 'b' },
-    { key: 'c', label: 'c' },
+    { key: 'a', label: 'a', type: '' },
+    { key: 'b', label: 'b', type: '' },
+    { key: 'c', label: 'c', type: '' },
   ]);
-  assert.deepEqual(columnsFor([], { columns: ['x', { key: 'y.z', label: 'Y' }] }), [
-    { key: 'x', label: 'x' },
-    { key: 'y.z', label: 'Y' },
+  assert.deepEqual(columnsFor([], { columns: ['x', { key: 'y.z', label: 'Y' }, { key: 's', label: '', type: 'status' }] }), [
+    { key: 'x', label: 'x', type: '' },
+    { key: 'y.z', label: 'Y', type: '' },
+    { key: 's', label: '', type: 'status' },
   ]);
 });
 
@@ -192,6 +193,94 @@ test('table rows carry data-item and dotted column keys', () => {
   assert.equal(el.querySelector('th').textContent, 'AB');
   const rows = el.querySelector('tbody').querySelectorAll('tr');
   assert.deepEqual(rows.map((r) => [r.getAttribute('data-item'), r.textContent]), [['0', '1'], ['1', '2']]);
+});
+
+test('agoText: compact relative time, dropping zero parts', () => {
+  const now = Date.parse('2026-12-04T18:00:00Z') / 1000;
+  const iso = (s) => new Date((now - s) * 1000).toISOString();
+  assert.equal(agoText(iso(20), now), 'now');
+  assert.equal(agoText(iso(13 * 60 + 5), now), '13m ago');
+  assert.equal(agoText(iso(4 * 3600), now), '4h ago');
+  assert.equal(agoText(iso(3600 + 13 * 60), now), '1h13m ago');
+  assert.equal(agoText(iso(26 * 3600), now), '1d2h ago');
+  assert.equal(agoText(iso(48 * 3600 + 59), now), '2d ago');
+  assert.equal(agoText(iso(9 * 86400 + 3600), now), '9d ago');
+  // ADO sends 7 fractional digits; epoch seconds work too
+  assert.equal(agoText('2026-12-04T16:46:59.7573026Z', now), '1h13m ago');
+  assert.equal(agoText(now - 120, now), '2m ago');
+  // a little clock skew reads as now; garbage and empties give ''
+  assert.equal(agoText(iso(-30), now), 'now');
+  for (const bad of [null, undefined, '', 'soon', {}]) assert.equal(agoText(bad, now), '', String(bad));
+});
+
+test('statusKind maps common build/check states', () => {
+  for (const v of ['succeeded', 'success', 'passed', 'ok', true]) assert.equal(statusKind(v), 'ok', String(v));
+  for (const v of ['failed', 'failure', 'error', false]) assert.equal(statusKind(v), 'bad', String(v));
+  for (const v of ['partiallySucceeded', 'warning']) assert.equal(statusKind(v), 'warn', v);
+  for (const v of ['canceled', 'cancelled', 'skipped']) assert.equal(statusKind(v), 'off', v);
+  for (const v of ['inProgress', 'notStarted', 'running', 'queued', 'pending', null, undefined, '']) {
+    assert.equal(statusKind(v), 'busy', String(v));
+  }
+  assert.equal(statusKind('Succeeded'), 'ok');
+  assert.equal(statusKind('weird'), 'unknown');
+});
+
+test('initialsOf: first and last word, or a given override', () => {
+  assert.equal(initialsOf('Shaun Mitchell'), 'SM');
+  assert.equal(initialsOf('Ada Lovelace King'), 'AK');
+  assert.equal(initialsOf('cher'), 'C');
+  assert.equal(initialsOf(''), '?');
+  assert.equal(initialsOf({ name: 'Shaun Mitchell', initials: '⏱' }), '⏱');
+  assert.equal(initialsOf({ name: 'shaun mitchell' }), 'SM');
+});
+
+test('table column types: status, ago and avatar cells', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const columns = [
+    { key: 'state', type: 'status', label: '' },
+    { key: 'pipeline', label: 'Pipeline' },
+    { key: 'who', type: 'avatar', label: 'Who' },
+    { key: 'when', type: 'ago', label: 'When' },
+  ];
+  const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const rows = [
+    { state: 'failed', pipeline: 'audit', who: { name: 'Shaun Mitchell', image: 'https://x/a.png' }, when: recent },
+    { state: 'inProgress', pipeline: 'tests', who: { name: 'Scheduled', initials: '⏱' }, when: null },
+    { state: 'succeeded', pipeline: 'web', who: 'Ada Lovelace', when: recent },
+  ];
+  views.table.render(el, rows, card('table', { columns }), {});
+  const ths = el.querySelectorAll('th');
+  assert.deepEqual(ths.map((t) => t.textContent), ['', 'Pipeline', 'Who', 'When']);
+  const tr = el.querySelector('tbody').querySelectorAll('tr');
+  const cells = (r) => tr[r].querySelectorAll('td');
+  // status: a glyph in a kind-classed badge; busy is a spinner with no text
+  assert.ok(cells(0)[0].classList.contains('cell-status'));
+  assert.ok(cells(0)[0].querySelector('.status').classList.contains('bad'));
+  assert.equal(cells(0)[0].textContent, '✗');
+  assert.ok(cells(1)[0].querySelector('.status').classList.contains('busy'));
+  assert.equal(cells(1)[0].textContent, '');
+  assert.equal(cells(2)[0].textContent, '✓');
+  assert.equal(cells(0)[0].querySelector('.status').getAttribute('title'), 'failed');
+  // avatar: an image when given, initials otherwise; the name is the tooltip
+  const av0 = cells(0)[2].querySelector('.avatar');
+  assert.equal(av0.getAttribute('title'), 'Shaun Mitchell');
+  assert.equal(av0.querySelector('img').getAttribute('src'), 'https://x/a.png');
+  assert.equal(cells(1)[2].textContent, '⏱');
+  assert.equal(cells(2)[2].textContent, 'AL');
+  assert.equal(cells(2)[2].querySelector('img'), null);
+  // ago: relative text, the raw value as tooltip; empty when missing
+  assert.equal(cells(0)[3].textContent, '5m ago');
+  assert.equal(cells(0)[3].getAttribute('title'), recent);
+  assert.equal(cells(1)[3].textContent, '');
+  // plain columns are unchanged
+  assert.equal(cells(0)[1].textContent, 'audit');
+});
+
+test('a table with an ago column ticks every minute; others never', () => {
+  assert.equal(views.table.tick(card('table', { columns: [{ key: 'w', type: 'ago' }] })), 60000);
+  assert.equal(views.table.tick(card('table', { columns: ['a'] })), 0);
+  assert.equal(views.table.tick(card('table')), 0);
 });
 
 test('html view uses a sandboxed iframe without allow-same-origin', () => {

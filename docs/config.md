@@ -248,7 +248,7 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `clock` | none (no `source` needed) | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30`, and `tomorrow` / `yesterday`). Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}` | `checklist` (also on when any item has a boolean `done`), `empty` |
-| `table` | a list of objects | `columns: ["key" | {key, label}]` (dotted keys ok; default: every key seen) |
+| `table` | a list of objects | `columns: ["key" | {key, label, type}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials). Typed columns shrink to their content; `label: ""` gives a nameless header |
 | `kv` | an object, or `[[k, v], ...]` | |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
 | `image` | a URL, or `{src, fit}` | `fit` (any CSS object-fit: `cover`, `contain`, `fill`, `none`, `scale-down`; `data.fit` wins; default `contain`), `letterbox` (`black`/`transparent`/`blur`; default: no fill). Not affected by the `photos.*` settings; see [photo fit](#photo-fit) |

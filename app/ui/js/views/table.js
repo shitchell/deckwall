@@ -1,16 +1,134 @@
-// table view: an array of objects; options.columns = ["key" | {key, label}].
+// table view: an array of objects; options.columns = ["key" | {key, label, type}].
 // Keys may be dotted paths. Rows carry data-item.
+// Column types (default: plain text):
+//   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
+//   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
+//   avatar  {name, image?, initials?} or a name string: the image, else initials
 import { h, toStr, opts, isObj, getPath } from './util.js';
 
 export function columnsFor(rows, options) {
   if (Array.isArray(options && options.columns)) {
-    return options.columns.map((c) => (isObj(c) ? { key: toStr(c.key), label: toStr(c.label ?? c.key) } : { key: toStr(c), label: toStr(c) }));
+    return options.columns.map((c) =>
+      isObj(c) ? { key: toStr(c.key), label: toStr(c.label ?? c.key), type: toStr(c.type) } : { key: toStr(c), label: toStr(c), type: '' },
+    );
   }
   const keys = [];
   for (const r of Array.isArray(rows) ? rows : []) {
     if (isObj(r)) for (const k of Object.keys(r)) if (!keys.includes(k)) keys.push(k);
   }
-  return keys.map((k) => ({ key: k, label: k }));
+  return keys.map((k) => ({ key: k, label: k, type: '' }));
+}
+
+// ---------------------------------------------------------------- status
+const KINDS = {
+  ok: ['succeeded', 'success', 'successful', 'passed', 'pass', 'ok', 'done', 'true'],
+  bad: ['failed', 'failure', 'fail', 'error', 'errored', 'broken', 'false'],
+  warn: ['partiallysucceeded', 'partial', 'warning', 'warn', 'unstable'],
+  off: ['canceled', 'cancelled', 'skipped', 'aborted'],
+  busy: ['inprogress', 'notstarted', 'running', 'queued', 'pending', 'started', 'waiting', 'cancelling', 'postponed', ''],
+};
+const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', unknown: '?' };
+
+/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'unknown'. Missing counts as busy (no result yet). */
+export function statusKind(v) {
+  const s = v === null || v === undefined ? '' : String(v).toLowerCase();
+  for (const [kind, words] of Object.entries(KINDS)) if (words.includes(s)) return kind;
+  return 'unknown';
+}
+
+function statusCell(td, v) {
+  const kind = statusKind(v);
+  const badge = h('span', `status ${kind}`, GLYPH[kind]);
+  badge.setAttribute('title', toStr(v) || 'in progress');
+  td.appendChild(badge);
+}
+
+// ---------------------------------------------------------------- ago
+function toSeconds(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string' || !v) return null;
+  const ms = Date.parse(v);
+  return Number.isNaN(ms) ? null : ms / 1000;
+}
+
+/** "now", "13m ago", "4h ago", "1h13m ago", "1d2h ago", "9d ago" ('' when invalid). */
+export function agoText(v, now = Date.now() / 1000) {
+  const t = toSeconds(v);
+  if (t === null) return '';
+  const s = Math.max(0, Math.floor(now - t));
+  if (s < 60) return 'now';
+  const m = Math.floor(s / 60) % 60;
+  const hr = Math.floor(s / 3600) % 24;
+  const d = Math.floor(s / 86400);
+  if (d >= 7) return `${d}d ago`;
+  if (d) return `${d}d${hr ? `${hr}h` : ''} ago`;
+  if (hr) return `${hr}h${m ? `${m}m` : ''} ago`;
+  return `${m}m ago`;
+}
+
+// ---------------------------------------------------------------- avatar
+/** The given initials, else the first letters of the first and last words. */
+export function initialsOf(who) {
+  if (isObj(who) && who.initials) return toStr(who.initials);
+  const words = toStr(isObj(who) ? who.name : who).trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  const first = words[0][0];
+  const last = words.length > 1 ? words[words.length - 1][0] : '';
+  return (first + last).toUpperCase();
+}
+
+// A stable hue per name, so each person keeps their colour.
+function hueOf(name) {
+  let n = 0;
+  for (const ch of name) n = (n * 31 + ch.charCodeAt(0)) % 360;
+  return n;
+}
+
+function avatarCell(td, v) {
+  const name = toStr(isObj(v) ? v.name : v);
+  const image = isObj(v) && typeof v.image === 'string' ? v.image : '';
+  if (!name && !image) return;
+  const av = h('span', 'avatar');
+  av.setAttribute('title', name);
+  const initials = () => {
+    av.textContent = initialsOf(v);
+    av.style.background = `hsl(${hueOf(name)}, 35%, 42%)`;
+  };
+  if (image) {
+    const img = h('img');
+    img.setAttribute('alt', '');
+    img.setAttribute('src', image);
+    // A failed image (offline, moved) falls back to initials.
+    img.addEventListener('error', () => {
+      av.replaceChildren();
+      initials();
+    });
+    av.appendChild(img);
+  } else {
+    initials();
+  }
+  td.appendChild(av);
+}
+
+// ---------------------------------------------------------------- render
+function cell(c, r) {
+  const v = isObj(r) ? getPath(r, c.key) : undefined;
+  if (c.type === 'status') {
+    const td = h('td', 'cell-status');
+    statusCell(td, v);
+    return td;
+  }
+  if (c.type === 'avatar') {
+    const td = h('td', 'cell-avatar');
+    avatarCell(td, v);
+    return td;
+  }
+  if (c.type === 'ago') {
+    const td = h('td', 'cell-ago', agoText(v));
+    if (v !== null && v !== undefined && v !== '') td.setAttribute('title', toStr(v));
+    return td;
+  }
+  return h('td', null, isObj(r) ? v : '');
 }
 
 function render(el, data, card) {
@@ -19,13 +137,13 @@ function render(el, data, card) {
   const table = h('table', 'view-table');
   const thead = h('thead');
   const htr = h('tr');
-  for (const c of cols) htr.appendChild(h('th', null, c.label));
+  for (const c of cols) htr.appendChild(h('th', c.type ? `cell-${c.type}` : null, c.label));
   thead.appendChild(htr);
   const tbody = h('tbody');
   rows.forEach((r, i) => {
     const tr = h('tr');
     tr.setAttribute('data-item', String(i));
-    for (const c of cols) tr.appendChild(h('td', null, isObj(r) ? getPath(r, c.key) : ''));
+    for (const c of cols) tr.appendChild(cell(c, r));
     tbody.appendChild(tr);
   });
   table.appendChild(thead);
@@ -35,4 +153,10 @@ function render(el, data, card) {
   el.scrollTop = top;
 }
 
-export default { render, update: render };
+// Relative times go stale, so a table with an `ago` column re-renders each minute.
+function tick(card) {
+  const cols = opts(card).columns;
+  return Array.isArray(cols) && cols.some((c) => isObj(c) && c.type === 'ago') ? 60000 : 0;
+}
+
+export default { render, update: render, tick };

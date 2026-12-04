@@ -109,7 +109,15 @@ ADO_BUILDS = {
             "result": "succeeded",
             "definition": {"id": 4, "name": "web-ci"},
             "sourceBranch": "refs/heads/main",
+            "reason": "individualCI",
+            "queueTime": "2026-12-03T09:50:00.1234567Z",
+            "startTime": "2026-12-03T09:51:00.1234567Z",
             "finishTime": "2026-12-03T10:00:00.123Z",
+            "requestedFor": {
+                "displayName": "Guy Hitchell",
+                "uniqueName": "guy@example.com",
+                "imageUrl": "https://dev.azure.com/org/_apis/GraphProfile/MemberAvatars/aad.Z3V5",
+            },
             "_links": {
                 "web": {
                     "href": "https://dev.azure.com/org/proj/_build/results?buildId=301"
@@ -122,7 +130,16 @@ ADO_BUILDS = {
             "status": "inProgress",
             "definition": {"id": 5, "name": "api-ci"},
             "sourceBranch": "refs/pull/17/merge",
+            "reason": "schedule",
+            "queueTime": "2026-12-03T11:00:00.1234567Z",
+            "startTime": "2026-12-03T11:00:30.1234567Z",
             "finishTime": None,
+            # scheduled builds are "requested for" ADO's own service identity
+            "requestedFor": {
+                "displayName": "Microsoft.VisualStudio.Services.TFS",
+                "uniqueName": "00000002-0000-8888-8000-000000000000",
+                "imageUrl": "https://dev.azure.com/org/_apis/GraphProfile/MemberAvatars/s2s.MDAw",
+            },
             "_links": {
                 "web": {
                     "href": "https://dev.azure.com/org/proj/_build/results?buildId=302"
@@ -429,6 +446,13 @@ class AdoPipelinesTest(_Base):
                     "branch": "main",
                     "finished": "2026-12-03T10:00:00.123Z",
                     "url": "https://dev.azure.com/org/proj/_build/results?buildId=301",
+                    "state": "succeeded",
+                    "when": "2026-12-03T10:00:00.123Z",
+                    "reason": "individualCI",
+                    "who": {
+                        "name": "Guy Hitchell",
+                        "image": "https://dev.azure.com/org/_apis/GraphProfile/MemberAvatars/aad.Z3V5",
+                    },
                 },
                 {
                     "id": 302,
@@ -438,6 +462,10 @@ class AdoPipelinesTest(_Base):
                     "branch": "refs/pull/17/merge",
                     "finished": None,
                     "url": "https://dev.azure.com/org/proj/_build/results?buildId=302",
+                    "state": "inProgress",
+                    "when": "2026-12-03T11:00:30.1234567Z",
+                    "reason": "schedule",
+                    "who": {"name": "Scheduled", "initials": "\u23f1"},
                 },
             ],
         )
@@ -445,6 +473,20 @@ class AdoPipelinesTest(_Base):
         self.assertEqual(req["path"], "/org/My%20Project/_apis/build/builds")
         self.assertEqual(req["query"], {"$top": "10", "api-version": "7.0"})
         self.assertEqual(req["auth"], basic("", ADO_PAT))
+
+    def test_who_and_when_fallbacks(self):
+        from copy import deepcopy
+
+        b = deepcopy(ADO_BUILDS["value"][1])
+        # a service-identity build that is not scheduled; queued, not started
+        b.update(reason="manual", startTime=None)
+        ADO_BUILDS["value"].append(b)
+        try:
+            out = self.fetch("ado-pipelines")[-1]
+        finally:
+            ADO_BUILDS["value"].pop()
+        self.assertEqual(out["who"], {"name": "Azure DevOps", "initials": "\u2699"})
+        self.assertEqual(out["when"], "2026-12-03T11:00:00.1234567Z")
 
     def test_options_override_project_and_max(self):
         self.fetch("ado-pipelines", {"project": "P2", "max": 3})
