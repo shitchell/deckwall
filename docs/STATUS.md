@@ -55,9 +55,6 @@ Live board for the v0 overnight build (2026-12-03 → 04) and v0.1 (2026-12-04).
 - The `world` clock card was added to the tablet's `work` dashboard (landscape grid 5×3, world in column 5; portrait grid 2×8, world in rows 7–8). In portrait the big local time is clipped under the card title: the clock view overflows a 2-row slot when `showLocal` + `showDate` + 3 zones are all on.
 - The `iss` source times out on the tablet (its card shows `*, *`); the BTC unit is clipped (`US`) in a 1×1 portrait card; the Jira count chip sits under the ☰ icon.
 
-## Before merging v0.1
-- Make commit ae189c0 self-contained: move the `nowTickOf`/`viewTick`/tick-slot part of card.js from 6b36c09 into it (fixup rebase while no agents are editing the tree), or squash-merge v0.1.
-
 ## v0.1 follow-ups (from the final cross-module review)
 - DRY: one outbound HTTP helper (sources/webhooks/nodes); `parse_duration(x, default=)` instead of four fallback copies; shared JS helpers (`isObj` ×7, dashboard list, a `page.js` for the settings/albums helpers, `api.sendForm`).
 - Trim the tolerant shape handling in `app.js`/`chrome.js` now that the live contract is pinned; rename `visible_cards` (it carries source ids); rename the `__dw*` DOM expandos (a grep for the name won't find them).
