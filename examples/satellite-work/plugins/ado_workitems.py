@@ -6,7 +6,9 @@ empty user). ``options.project`` overrides the project.
 
 Two calls: ``POST {org}/{project}/_apis/wit/wiql`` for the ids, then
 ``GET {org}/_apis/wit/workitems?ids=...`` for their fields. Returns
-``[{id, title, state, type, url}]`` in the query's order.
+``[{id, title, state, type, url}]`` in the query's order. The default WIQL
+is org-wide (not limited to the project), so each link uses the item's own
+``System.TeamProject``.
 """
 
 import base64
@@ -22,7 +24,7 @@ DEFAULT_WIQL = (
     "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND "
     "[System.State] NOT IN ('Closed','Done','Removed') ORDER BY [System.ChangedDate] DESC"
 )
-FIELDS = "System.Title,System.State,System.WorkItemType"
+FIELDS = "System.Title,System.State,System.WorkItemType,System.TeamProject"
 BAD_PAT_HINT = (
     "invalid JSON response (ADO answers with an HTML sign-in page when the PAT "
     "is missing, expired or lacks the scope)"
@@ -108,13 +110,17 @@ async def fetch(options, ctx):
         if i not in by_id:
             continue
         f = by_id[i]
+        # WIQL is org-wide unless it filters on @project, so link each item via its
+        # own project (falling back to the query's).
+        own = f.get("System.TeamProject")
+        item_proj = urllib.parse.quote(own, safe="") if own else proj
         out.append(
             {
                 "id": i,
                 "title": f.get("System.Title"),
                 "state": f.get("System.State"),
                 "type": f.get("System.WorkItemType"),
-                "url": "%s/%s/_workitems/edit/%s" % (org, proj, i),
+                "url": "%s/%s/_workitems/edit/%s" % (org, item_proj, i),
             }
         )
     return out

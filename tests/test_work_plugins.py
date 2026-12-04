@@ -87,11 +87,15 @@ ADO_ITEMS = {
         "System.Title": "Login page",
         "System.State": "Active",
         "System.WorkItemType": "Bug",
+        "System.TeamProject": "My Project",
     },
     9: {
         "System.Title": "Epic thing",
         "System.State": "New",
         "System.WorkItemType": "Epic",
+        # WIQL is org-wide unless it filters on @project (seen on the real API,
+        # 2026-12-04): an item can live in another project than the URL's.
+        "System.TeamProject": "Other Proj",
     },
 }
 
@@ -164,8 +168,15 @@ class _Handler(BaseHTTPRequestHandler):
         if p == "/org/_apis/wit/workitems":
             ids = [int(i) for i in q["ids"].split(",")]
             # the real API returns the items in id order, not WIQL order
+            # like the real API: only the requested fields come back
+            wanted = q.get("fields", "").split(",")
             value = [
-                {"id": i, "rev": 1, "fields": ADO_ITEMS[i]}
+                {
+                    "id": i,
+                    "rev": 1,
+                    "fields": {k: v for k, v in ADO_ITEMS[i].items() if k in wanted},
+                    "url": "https://dev.azure.com/org/_apis/wit/workItems/%d" % i,
+                }
                 for i in sorted(ids)
                 if i in ADO_ITEMS
             ]
@@ -334,7 +345,7 @@ class AdoWorkItemsTest(_Base):
                     "title": "Epic thing",
                     "state": "New",
                     "type": "Epic",
-                    "url": org + "/My%20Project/_workitems/edit/9",
+                    "url": org + "/Other%20Proj/_workitems/edit/9",
                 },
                 {
                     "id": 5,
@@ -357,7 +368,8 @@ class AdoWorkItemsTest(_Base):
             items["query"],
             {
                 "ids": "9,5",
-                "fields": "System.Title,System.State,System.WorkItemType",
+                "fields": "System.Title,System.State,System.WorkItemType,"
+                "System.TeamProject",
                 "api-version": "7.0",
             },
         )
@@ -374,6 +386,24 @@ class AdoWorkItemsTest(_Base):
         self.assertEqual(wiql["body"], {"query": "SELECT [System.Id] FROM WorkItems"})
         # $top is a server-side hint; the plugin also trims to max itself
         self.assertEqual(items["query"]["ids"], "9")
+
+    def test_link_uses_each_items_own_project(self):
+        # Regression (first real run): the default WIQL isn't scoped to a project,
+        # so items from other projects came back with links into ado_project.
+        out = self.fetch("ado-workitems")
+        org = self.root + "/org"
+        self.assertEqual(out[0]["url"], org + "/Other%20Proj/_workitems/edit/9")
+        self.assertEqual(out[1]["url"], org + "/My%20Project/_workitems/edit/5")
+
+    def test_link_falls_back_to_the_query_project(self):
+        del ADO_ITEMS[5]["System.TeamProject"]
+        try:
+            out = self.fetch("ado-workitems")
+        finally:
+            ADO_ITEMS[5]["System.TeamProject"] = "My Project"
+        self.assertEqual(
+            out[1]["url"], self.root + "/org/My%20Project/_workitems/edit/5"
+        )
 
     def test_no_matches_skips_second_call(self):
         self.server.mode = "empty"

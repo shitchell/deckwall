@@ -58,8 +58,9 @@ or `deckwall secret set NAME` reading stdin). Never put them in config files.
 - Jira: `GET {jira_url}/rest/api/3/search/jql?jql=…&fields=…&maxResults=N`. The old
   `/rest/api/3/search` endpoint is deprecated. Issue links are `{jira_url}/browse/{key}`.
 - ADO work items: `POST {org}/{project}/_apis/wit/wiql?api-version=7.0&$top=N` with
-  `{"query": …}`, then `GET {org}/_apis/wit/workitems?ids=…&fields=System.Title,System.State,System.WorkItemType&api-version=7.0`.
-  The results keep the WIQL order. Links are `{org}/{project}/_workitems/edit/{id}`.
+  `{"query": …}`, then `GET {org}/_apis/wit/workitems?ids=…&fields=System.Title,System.State,System.WorkItemType,System.TeamProject&api-version=7.0`.
+  The results keep the WIQL order. The default WIQL is org-wide, so links use each item's own
+  project: `{org}/{System.TeamProject}/_workitems/edit/{id}`.
 - ADO builds: `GET {org}/{project}/_apis/build/builds?$top=N&api-version=7.0`. `branch`
   drops `refs/heads/`, `result` is null while a build runs, and `url` is `_links.web.href`.
 
