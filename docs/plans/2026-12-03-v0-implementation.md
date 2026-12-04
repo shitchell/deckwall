@@ -117,6 +117,10 @@ Functions (identical in Python and JS):
 - `resolve_merge(spec, ctx) -> dict` → a shallow merge, in order, of every matching *object* element (minus `when`).
 - `matching(spec, ctx) -> list` → all matching elements, in order.
 - `explain(spec, ctx) -> int | None` → index of the winning element (for the "why is this active?" view).
+- **Accepted clarifications (from the T2 review):**
+  - A `null`/`undefined` spec means "no rules", so `default` is returned. `[null]` is an explicit null value.
+  - `resolve_merge` merges an element's *value* when that value is an object: `{when, value: {...}}` merges the inner object, and scalars are skipped. So `value` is a reserved key in merge-style specs.
+  - The right-hand side of `=~` / `!~` must be a string literal compiled at parse time, so data can never supply a regex. Use the portable regex subset documented in `spec/expr.md`.
 
 ### 1.3 Templates (`app/template.py`, `app/ui/js/template.js`, vectors in `spec/template-vectors.json`)
 
