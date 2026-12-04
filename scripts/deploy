@@ -1,0 +1,434 @@
+#!/usr/bin/env bash
+# Deploy deckwall to a device: ship the code, seed the data dir once, restart the server.
+#
+#   scripts/deploy --adb-termux [--serial S] [--albums-root PATH] [--open-fully]
+#   scripts/deploy --ssh HOST   [--app-dir DIR] [--data-dir DIR] [--port N]
+#   scripts/deploy --local      [--app-dir DIR] [--data-dir DIR] [--port N]
+#   scripts/deploy --adb-termux --install-boot --boot-script FILE [--serial S]
+#   scripts/deploy --adb-termux --print-adb-steps [...]   # dry run: print, run nothing
+#
+# Every mode runs the SAME target-side script (emitted by the emit_* functions below);
+# only the transport differs (adb + run-as, ssh, or local bash). See docs/deploy.md.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TERMUX=/data/data/com.termux/files
+ADB_TMP=/data/local/tmp
+BOOT_PATH='~/.termux/boot/deckwall'
+FULLY=de.ozerov.fully/.MainActivity
+
+usage() { sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+die() { echo "deploy: $*" >&2; exit 1; }
+
+# --- quoting --------------------------------------------------------------------------
+# Quote a path for the target shell. A leading "~/" stays relative to the TARGET's
+# $HOME (Termux home over run-as, the remote user's over ssh).
+q() {
+    if [[ "$1" == "~" ]]; then
+        printf '"$HOME"'
+    elif [[ "$1" == "~/"* ]]; then
+        printf '"$HOME"/%q' "${1#\~/}"
+    else
+        printf '%q' "$1"
+    fi
+}
+
+# --- target-side script text ----------------------------------------------------------
+# Each emit_* prints shell text. They take already-decided values, never touch the
+# local machine, and are what `--print-adb-steps` shows and tests/test_deploy.py checks.
+
+emit_termux_env() {
+    # Same environment as k88-tablet's tablet/tx: the android-5 Termux build needs
+    # LD_LIBRARY_PATH, and run-as gives us none of Termux's usual variables.
+    printf 'export LD_LIBRARY_PATH=%s/usr/lib PREFIX=%s/usr HOME=%s/home TMPDIR=%s/usr/tmp LANG=en_US.UTF-8 PATH=%s/usr/bin LD_PRELOAD=%s/usr/lib/libtermux-exec.so\ncd "$HOME"\n' \
+        "$TERMUX" "$TERMUX" "$TERMUX" "$TERMUX" "$TERMUX" "$TERMUX"
+}
+
+emit_header() {
+    # $1 app dir, $2 data dir, $3 port
+    cat <<EOF
+set -eu
+APP=$(q "$1")
+DATA=$(q "$2")
+PORT=$3
+PY="\${PY:-python3}"
+LOG="\$APP.log"
+say() { echo "deploy[target]: \$*"; }
+EOF
+}
+
+emit_install() {
+    # $1 tarball path on the target. Extract beside the old code, then swap by rename,
+    # so a failed extract never leaves a half-written app dir.
+    cat <<EOF
+TARBALL=$(q "$1")
+NEW="\$APP.new.\$\$"
+rm -rf "\$NEW"
+mkdir -p "\$NEW"
+tar -xzf "\$TARBALL" -C "\$NEW"
+[ -f "\$NEW/bin/deckwall" ] || { say "archive has no bin/deckwall"; rm -rf "\$NEW"; exit 1; }
+chmod +x "\$NEW/bin/deckwall"
+rm -rf "\$APP.old"
+if [ -e "\$APP" ]; then mv "\$APP" "\$APP.old"; fi
+mv "\$NEW" "\$APP"
+rm -rf "\$APP.old"
+say "code installed in \$APP"
+EOF
+}
+
+emit_seed() {
+    # $1 albums root ("" = leave unset). Seed ONLY when the data dir does not exist yet;
+    # an existing data dir is never written to.
+    cat <<EOF
+if [ -e "\$DATA" ]; then
+    say "data dir \$DATA exists; not touched"
+else
+    mkdir -p "\$DATA"
+    cp -R "\$APP/examples/demo/config" "\$DATA/config"
+    if [ -d "\$APP/examples/demo/plugins" ]; then cp -R "\$APP/examples/demo/plugins" "\$DATA/plugins"; fi
+    if [ -f "\$APP/examples/demo/todo.md" ]; then cp "\$APP/examples/demo/todo.md" "\$DATA/todo.md"; fi
+EOF
+    if [[ -n "$1" ]]; then
+        cat <<EOF
+    ALBUMS_ROOT_SHOWN=$(q "$1")
+    ALBUMS_ROOT="\$ALBUMS_ROOT_SHOWN" "\$PY" - "\$DATA/config/settings.json" <<'PYEOF'
+import json, os, sys
+path = sys.argv[1]
+try:
+    with open(path) as f:
+        settings = json.load(f)
+except FileNotFoundError:
+    settings = {}
+settings.setdefault("albums", {})["root"] = os.environ["ALBUMS_ROOT"]
+with open(path, "w") as f:
+    json.dump(settings, f, indent=2)
+    f.write("\n")
+PYEOF
+    say "albums.root set to \$ALBUMS_ROOT_SHOWN"
+EOF
+    fi
+    cat <<EOF
+    say "seeded \$DATA from examples/demo"
+fi
+EOF
+}
+
+emit_stop() {
+    # $1 = 1 to also stop the old K88 POC; $2 = supervisor path ("" = none)
+    echo 'command -v pkill >/dev/null && command -v pgrep >/dev/null || { say "pkill/pgrep missing (Termux: pkg install procps)"; exit 1; }'
+    if [[ "$1" == 1 ]]; then
+        echo 'pkill -f "python serve.py" && say "stopped the old POC server" || true'
+    fi
+    if [[ -n "$2" ]]; then
+        # The supervisor would restart the server we are about to stop; stop it first.
+        echo "pkill -f $(q "${2#\~/}") && say \"stopped the boot supervisor\" || true"
+    fi
+    cat <<'EOF'
+PAT="app serve --data $DATA"
+pkill -f "$PAT" && say "stopped the running server" || true
+i=0
+while pgrep -f "$PAT" >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ "$i" -ge 20 ]; then pkill -9 -f "$PAT" || true; fi
+    if [ "$i" -ge 30 ]; then say "server did not stop"; exit 1; fi
+    sleep 0.5
+done
+EOF
+}
+
+emit_start() {
+    # $1 supervisor path ("" = none). If the boot supervisor is installed, start it (it
+    # runs the server and restarts it on crash); otherwise start the server directly.
+    # First make sure the port is free, or the health check would hit whatever holds it.
+    cat <<'EOF'
+if "$PY" -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(s.connect_ex(("127.0.0.1", int(sys.argv[1]))) != 0)' "$PORT"; then
+    say "port $PORT is still in use after stopping the server; not starting"; exit 1
+fi
+EOF
+    if [[ -n "$1" ]]; then
+        cat <<EOF
+SUP=$(q "$1")
+if [ -f "\$SUP" ]; then
+    nohup bash "\$SUP" >/dev/null 2>&1 </dev/null &
+    say "started the boot supervisor \$SUP"
+else
+EOF
+    else
+        echo 'if true; then'
+    fi
+    cat <<'EOF'
+    nohup "$APP/bin/deckwall" serve --data "$DATA" --port "$PORT" >"$LOG" 2>&1 </dev/null &
+    echo $! >"$APP.pid"
+    say "started the server (pid $!, log $LOG)"
+fi
+EOF
+}
+
+emit_verify() {
+    # Poll /api/health from the target itself for up to 30 s.
+    cat <<'EOF'
+if "$PY" - "$PORT" <<'PYEOF'
+import json, sys, time, urllib.request
+url = "http://127.0.0.1:%s/api/health" % sys.argv[1]
+deadline = time.time() + 30
+err = "no answer"
+while True:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            body = json.loads(r.read().decode())
+        err = "stale server answered (uptime %ss)" % body.get("uptime")
+        # A low uptime proves this is the server we just started, not a leftover.
+        if body.get("ok") and body.get("uptime", 1e9) < 120:
+            print("deploy[target]: health ok: %s" % json.dumps(body))
+            sys.exit(0)
+    except Exception as e:
+        err = e
+    if time.time() > deadline:
+        print("deploy[target]: health check failed: %s" % err)
+        sys.exit(1)
+    time.sleep(0.5)
+PYEOF
+then :; else
+    say "last lines of $LOG:"; tail -n 30 "$LOG" 2>/dev/null || true
+    exit 1
+fi
+EOF
+}
+
+# $1 app $2 data $3 port $4 tarball $5 albums-root $6 stop-poc(0/1) $7 supervisor $8 restart(0/1)
+emit_target_script() {
+    emit_header "$1" "$2" "$3"
+    emit_install "$4"
+    emit_seed "$5"
+    if [[ "$8" == 1 ]]; then
+        emit_stop "$6" "$7"
+        emit_start "$7"
+        emit_verify
+    fi
+}
+
+emit_boot_install() {
+    # Target-side (Termux) script for --install-boot: put the supervisor in place.
+    # $1 = pushed copy of the boot script
+    cat <<EOF
+set -eu
+mkdir -p "\$HOME/.termux/boot"
+cp $(q "$1") $(q "$BOOT_PATH")
+chmod 700 $(q "$BOOT_PATH")
+echo "deploy[target]: installed $BOOT_PATH"
+EOF
+}
+
+# --- local helpers --------------------------------------------------------------------
+
+build_tarball() {
+    # $1 output path. HEAD by default; --worktree ships tracked + untracked, unignored files.
+    if [[ "$WORKTREE" == 1 ]]; then
+        (cd "$ROOT" && git ls-files -z -co --exclude-standard |
+            while IFS= read -r -d '' f; do [[ -e "$f" ]] && printf '%s\0' "$f"; done |
+            tar --null -T - -czf "$1")
+    else
+        (cd "$ROOT" && git archive --format=tar "$REF" | gzip >"$1")
+    fi
+}
+
+archive_cmd() {
+    # The archive command, for --print-adb-steps.
+    if [[ "$WORKTREE" == 1 ]]; then
+        echo "(cd $(printf %q "$ROOT") && git ls-files -z -co --exclude-standard | tar --null -T - -czf -) > deckwall-app.tar.gz"
+    else
+        echo "git -C $(printf %q "$ROOT") archive --format=tar $REF | gzip > deckwall-app.tar.gz"
+    fi
+}
+
+WORK=""
+make_work() {
+    # A local scratch dir, removed on exit (global so the EXIT trap can see it).
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+}
+
+ADB=(adb)
+adb_run_as() {
+    # Run a pushed script inside Termux; propagate its exit status (adbd on Android 6
+    # has no exit-status passthrough and no -T, hence the __rc marker, as in tablet/tx).
+    local script="$1"
+    "${ADB[@]}" shell "chmod 644 $script; run-as com.termux /system/bin/sh -c 'LD_LIBRARY_PATH=$TERMUX/usr/lib exec $TERMUX/usr/bin/bash $script 2>&1'; echo __rc=\$?" </dev/null |
+        tr -d '\r' | awk '/^__rc=/{rc=substr($0,6); next} {print} END{exit rc}'
+}
+
+adb_push_script() {
+    # $1 remote path; script text on stdin, prefixed with the Termux environment.
+    local tmp
+    tmp=$(mktemp)
+    { emit_termux_env; cat; } >"$tmp"
+    "${ADB[@]}" push "$tmp" "$1" >/dev/null
+    rm -f "$tmp"
+}
+
+adb_target_body() {
+    emit_target_script "$APP_DIR" "$DATA_DIR" "$PORT" "$ADB_TMP/deckwall-app.tar.gz" \
+        "$ALBUMS_ROOT" 1 "$BOOT_PATH" "$RESTART"
+}
+
+print_adb_steps() {
+    local s=()
+    [[ -n "$SERIAL" ]] && s=(-s "$SERIAL")
+    cat <<EOF
+# host: build the code archive
+$(archive_cmd)
+# host: push the archive and the Termux script below
+adb ${s[*]} push deckwall-app.tar.gz $ADB_TMP/deckwall-app.tar.gz
+adb ${s[*]} shell chmod 644 $ADB_TMP/deckwall-app.tar.gz
+adb ${s[*]} push deploy.sh $ADB_TMP/deckwall-deploy.sh
+# host: run it as the Termux user
+adb ${s[*]} shell "chmod 644 $ADB_TMP/deckwall-deploy.sh; run-as com.termux /system/bin/sh -c 'LD_LIBRARY_PATH=$TERMUX/usr/lib exec $TERMUX/usr/bin/bash $ADB_TMP/deckwall-deploy.sh 2>&1'; echo __rc=\$?"
+adb ${s[*]} shell rm -f $ADB_TMP/deckwall-app.tar.gz $ADB_TMP/deckwall-deploy.sh
+EOF
+    if [[ "$OPEN_FULLY" == 1 ]]; then
+        echo "adb ${s[*]} shell am start -a android.intent.action.VIEW -d http://localhost:$PORT/ -n $FULLY"
+    fi
+    echo "# ---- deploy.sh (runs inside Termux) ----"
+    emit_termux_env
+    adb_target_body
+}
+
+deploy_adb() {
+    command -v adb >/dev/null || die "adb not found"
+    "${ADB[@]}" get-state >/dev/null 2>&1 || die "no adb device${SERIAL:+ $SERIAL} attached"
+    make_work
+    build_tarball "$WORK/app.tar.gz"
+    "${ADB[@]}" push "$WORK/app.tar.gz" "$ADB_TMP/deckwall-app.tar.gz" >/dev/null
+    "${ADB[@]}" shell chmod 644 "$ADB_TMP/deckwall-app.tar.gz" </dev/null
+    adb_target_body | adb_push_script "$ADB_TMP/deckwall-deploy.sh"
+    local rc=0
+    adb_run_as "$ADB_TMP/deckwall-deploy.sh" || rc=$?
+    "${ADB[@]}" shell rm -f "$ADB_TMP/deckwall-app.tar.gz" "$ADB_TMP/deckwall-deploy.sh" </dev/null >/dev/null
+    [[ "$rc" == 0 ]] || die "target script failed (rc=$rc)"
+    if [[ "$OPEN_FULLY" == 1 ]]; then
+        "${ADB[@]}" shell am start -a android.intent.action.VIEW -d "http://localhost:$PORT/" -n "$FULLY" </dev/null
+    fi
+}
+
+cert_sha256() {
+    # Print the SHA-256 of an APK's signing certificate(s), lowercase hex, one per line.
+    local apk="$1"
+    if command -v apksigner >/dev/null; then
+        apksigner verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p'
+    elif command -v keytool >/dev/null; then
+        keytool -printcert -jarfile "$apk" | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f'
+    else
+        # v1 (JAR) signature block; works for APKs that carry one.
+        local d
+        d=$(mktemp -d)
+        unzip -q -o "$apk" 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' -d "$d" 2>/dev/null || true
+        for f in "$d"/META-INF/*; do
+            [[ -f "$f" ]] || continue
+            openssl pkcs7 -inform DER -in "$f" -print_certs |
+                openssl x509 -noout -fingerprint -sha256 | sed 's/.*=//' | tr -d ':' | tr 'A-F' 'a-f'
+        done
+        rm -rf "$d"
+    fi | sort -u
+}
+
+install_boot() {
+    # Part B of Task 17. UNTESTED until the K88 is back.
+    [[ -n "$BOOT_SCRIPT" ]] || die "--install-boot needs --boot-script FILE"
+    [[ -f "$BOOT_SCRIPT" ]] || die "no such file: $BOOT_SCRIPT"
+    command -v adb >/dev/null || die "adb not found"
+    "${ADB[@]}" get-state >/dev/null 2>&1 || die "no adb device${SERIAL:+ $SERIAL} attached"
+    make_work
+
+    echo "deploy: fetching the newest termux-boot release" >&2
+    local url
+    url=$(curl -fsSL https://api.github.com/repos/termux/termux-boot/releases/latest |
+        python3 -c 'import json,sys; a=[x["browser_download_url"] for x in json.load(sys.stdin)["assets"] if x["name"].endswith(".apk")]; print(a[0] if a else "")')
+    [[ -n "$url" ]] || die "no APK in the latest termux-boot release"
+    curl -fsSL -o "$WORK/termux-boot.apk" "$url"
+
+    local tpath
+    tpath=$("${ADB[@]}" shell pm path com.termux </dev/null | tr -d '\r' | sed -n 's/^package://p' | head -n1)
+    [[ -n "$tpath" ]] || die "com.termux is not installed"
+    "${ADB[@]}" pull "$tpath" "$WORK/termux.apk" >/dev/null
+
+    local boot_sha termux_sha
+    boot_sha=$(cert_sha256 "$WORK/termux-boot.apk")
+    termux_sha=$(cert_sha256 "$WORK/termux.apk")
+    echo "deploy: termux-boot cert: ${boot_sha:-?}  ($url)" >&2
+    echo "deploy: termux      cert: ${termux_sha:-?}  ($tpath)" >&2
+    if [[ -z "$boot_sha" || "$boot_sha" != "$termux_sha" ]]; then
+        die "signing certificates differ (or could not be read): NOT installing Termux:Boot. Fallback: see docs/deploy.md"
+    fi
+
+    "${ADB[@]}" install -r "$WORK/termux-boot.apk"
+    "${ADB[@]}" shell am start -n com.termux.boot/.BootActivity </dev/null
+    "${ADB[@]}" push "$BOOT_SCRIPT" "$ADB_TMP/deckwall-boot.sh" >/dev/null
+    "${ADB[@]}" shell chmod 644 "$ADB_TMP/deckwall-boot.sh" </dev/null
+    emit_boot_install "$ADB_TMP/deckwall-boot.sh" | adb_push_script "$ADB_TMP/deckwall-boot-install.sh"
+    local rc=0
+    adb_run_as "$ADB_TMP/deckwall-boot-install.sh" || rc=$?
+    "${ADB[@]}" shell rm -f "$ADB_TMP/deckwall-boot.sh" "$ADB_TMP/deckwall-boot-install.sh" </dev/null >/dev/null
+    [[ "$rc" == 0 ]] || die "installing the boot script failed (rc=$rc)"
+    echo "deploy: Termux:Boot installed; the next deploy restarts the server through the supervisor" >&2
+}
+
+deploy_ssh() {
+    local remote_tar
+    make_work
+    build_tarball "$WORK/app.tar.gz"
+    remote_tar="/tmp/deckwall-deploy-$$-$RANDOM.tar.gz"
+    ssh "$SSH_HOST" "cat > $remote_tar" <"$WORK/app.tar.gz"
+    local rc=0
+    { emit_target_script "$APP_DIR" "$DATA_DIR" "$PORT" "$remote_tar" "$ALBUMS_ROOT" 0 "" "$RESTART"
+      echo "rm -f $remote_tar"; } | ssh "$SSH_HOST" bash -s || rc=$?
+    [[ "$rc" == 0 ]] || { ssh "$SSH_HOST" "rm -f $remote_tar" || true; die "target script failed (rc=$rc)"; }
+}
+
+deploy_local() {
+    make_work
+    build_tarball "$WORK/app.tar.gz"
+    emit_target_script "$APP_DIR" "$DATA_DIR" "$PORT" "$WORK/app.tar.gz" "$ALBUMS_ROOT" 0 "" "$RESTART" |
+        bash -s || die "target script failed"
+}
+
+# --- main -----------------------------------------------------------------------------
+
+MODE="" SSH_HOST="" SERIAL="" APP_DIR="~/deckwall-app" DATA_DIR="~/deckwall-data"
+PORT=8088 ALBUMS_ROOT="" REF=HEAD WORKTREE=0 RESTART=1 PRINT=0 OPEN_FULLY=0
+INSTALL_BOOT=0 BOOT_SCRIPT=""
+
+while (($#)); do
+    case "$1" in
+        --adb-termux) MODE=adb ;;
+        --ssh) MODE=ssh; SSH_HOST="${2:?--ssh needs HOST}"; shift ;;
+        --local) MODE=local ;;
+        --serial) SERIAL="${2:?}"; shift ;;
+        --app-dir) APP_DIR="${2:?}"; shift ;;
+        --data-dir) DATA_DIR="${2:?}"; shift ;;
+        --port) PORT="${2:?}"; shift ;;
+        --albums-root) ALBUMS_ROOT="${2:?}"; shift ;;
+        --ref) REF="${2:?}"; shift ;;
+        --worktree) WORKTREE=1 ;;
+        --no-restart) RESTART=0 ;;
+        --open-fully) OPEN_FULLY=1 ;;
+        --print-adb-steps) PRINT=1 ;;
+        --install-boot) INSTALL_BOOT=1 ;;
+        --boot-script) BOOT_SCRIPT="${2:?}"; shift ;;
+        -h | --help) usage; exit 0 ;;
+        *) usage >&2; die "unknown argument: $1" ;;
+    esac
+    shift
+done
+
+[[ "$PORT" =~ ^[0-9]+$ ]] || die "--port must be a number"
+[[ -n "$SERIAL" ]] && ADB=(adb -s "$SERIAL")
+
+case "$MODE" in
+    adb)
+        if [[ "$PRINT" == 1 ]]; then print_adb_steps
+        elif [[ "$INSTALL_BOOT" == 1 ]]; then install_boot
+        else deploy_adb; fi ;;
+    ssh) deploy_ssh ;;
+    local) deploy_local ;;
+    *) usage >&2; die "pick a mode: --adb-termux, --ssh HOST or --local" ;;
+esac
