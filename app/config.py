@@ -63,12 +63,12 @@ DEFAULT_SETTINGS = {
         {"gesture": "longpress", "when": "!card.id", "do": {"menu": "global"}},
         {
             "gesture": {"type": "swipe", "dir": "left"},
-            "when": "!card.focused",
+            "when": "!ui.focused && 'left-edge' not in gesture.zones && 'right-edge' not in gesture.zones",
             "do": {"dashboard": "next"},
         },
         {
             "gesture": {"type": "swipe", "dir": "right"},
-            "when": "!card.focused",
+            "when": "!ui.focused && 'left-edge' not in gesture.zones && 'right-edge' not in gesture.zones",
             "do": {"dashboard": "prev"},
         },
         {"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"},
