@@ -36,8 +36,8 @@ Merging `v0.1` to `main` is the orchestrator's wrap-up step. Decisions and their
 
   | Role | Address | Data dir | PID |
   |---|---|---|---|
-  | Satellite | `0.0.0.0:8090` | `~/.local/share/deckwall-satellite` | 857716 |
-  | Home stand-in | `127.0.0.1:8088` | `~/.local/share/deckwall-home` | 815908 |
+  | Satellite | `0.0.0.0:8090` | `~/.local/share/deckwall-satellite` | 1336887 (restarted on 0.2.0, 2026-12-04) |
+  | Home stand-in | `127.0.0.1:8088` | `~/.local/share/deckwall-home` | 1336889 (restarted on 0.2.0, 2026-12-04) |
 
   Both run from the repo checkout:
   ```sh
