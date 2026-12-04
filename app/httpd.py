@@ -29,6 +29,7 @@ SSE_PING = 15.0
 FILE_CHUNK = 64 * 1024
 LINGER_TIMEOUT = 2.0
 LINGER_MAX = 16 * 1024 * 1024
+MAX_CONNECTIONS = 64  # concurrent connections; further ones get a 503 and are closed
 
 
 class HTTPError(Exception):
@@ -567,8 +568,10 @@ class Server:
         idle_timeout=IDLE_TIMEOUT,
         header_timeout=HEADER_TIMEOUT,
         body_timeout=BODY_TIMEOUT,
+        max_connections=MAX_CONNECTIONS,
     ):
         self.router = router
+        self.max_connections = max_connections
         self.max_body = max_body
         self.sse_ping = sse_ping
         self.idle_timeout = idle_timeout
@@ -577,6 +580,7 @@ class Server:
         self.port = None
         self._server = None
         self._tasks = set()
+        self._rejecting = set()  # over-cap connections being answered with a 503
 
     async def start(self, host="0.0.0.0", port=0):
         self._server = await asyncio.start_server(self._on_connect, host, port)
@@ -587,7 +591,7 @@ class Server:
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
-        tasks = list(self._tasks)
+        tasks = list(self._tasks) + list(self._rejecting)
         for t in tasks:
             t.cancel()
         if tasks:
@@ -595,6 +599,9 @@ class Server:
 
     async def _on_connect(self, reader, writer):
         task = asyncio.current_task()
+        if len(self._tasks) >= self.max_connections:
+            await self._reject(task, reader, writer)
+            return
         self._tasks.add(task)
         try:
             await self._serve_connection(reader, writer)
@@ -606,6 +613,24 @@ class Server:
             log.exception("connection handler failed")
         finally:
             self._tasks.discard(task)
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def _reject(self, task, reader, writer):
+        """Answer 503 without reading the request, then close (the linger keeps the
+        unread request from turning the close into a RST that loses the reply)."""
+        self._rejecting.add(task)
+        try:
+            resp = error_response(503, "server busy: too many connections")
+            resp.set_header("Retry-After", "5")
+            await self._write_simple(writer, resp, close=True)
+            await self._linger(reader, writer)
+        except (ConnectionError, OSError, asyncio.CancelledError):
+            pass
+        finally:
+            self._rejecting.discard(task)
             try:
                 writer.close()
             except Exception:

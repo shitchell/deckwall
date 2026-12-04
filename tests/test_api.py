@@ -324,6 +324,27 @@ class LiveTest(ApiTestBase):
             self.assertIn(k, val)
         self.assertTrue(by_type["value"]["id"].isdigit())
 
+    def test_large_value_frame_carries_full_value(self):
+        """Bus events omit values over 2 KB; /api/live value frames must not."""
+        big = "z" * 5000
+        self.put("sources", "big", {"id": "big", "kind": "static", "value": "a"})
+        self.req("POST", "/api/sources/big/refresh")
+
+        def trigger(_events):
+            self.put("sources", "big", {"id": "big", "kind": "static", "value": big})
+            self.req("POST", "/api/sources/big/refresh")
+
+        events = self.srv.sse("/api/live", count=3, after=trigger)
+        (val,) = [e for e in events if e["event"] == "value"]
+        self.assertEqual(val["data"]["value"], big)
+        changed = [
+            e
+            for e in self.srv.app.bus.recent(limit=None)
+            if e["type"] == "source.changed" and e["source"] == "big"
+        ]
+        self.assertNotIn("value", changed[-1])
+        self.assertTrue(changed[-1]["value_omitted"])
+
     def test_screen_delta_on_focus(self):
         def trigger(_events):
             self.req("POST", "/api/screen", {"focus": "c1"})
@@ -345,6 +366,14 @@ class LiveTest(ApiTestBase):
         self.assertEqual(events[0]["event"], "snapshot")
         status, _, _ = self.req("GET", "/api/live?last_event_id=abc")
         self.assertEqual(status, 400)
+
+
+class WiringTest(ApiTestBase):
+    def test_cached_settings_reader_and_connection_cap(self):
+        app = self.srv.app
+        self.assertEqual(app.scheduler._settings, app.settings)
+        self.assertEqual(app.albums.settings_getter, app.settings)
+        self.assertEqual(app.http.max_connections, 64)
 
 
 class ScreenShowTest(ApiTestBase):

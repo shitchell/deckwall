@@ -11,7 +11,8 @@
   announcement, and offline after a connection failure or ``offline_after`` seconds of
   silence. Transitions emit ``node.online`` / ``node.offline``.
 - ``run_remote(node, src_id)`` POSTs ``/api/sources/<id>/run`` with ``Authorization:
-  Bearer <token>`` (urllib in the executor) and returns the remote value.
+  Bearer <token>`` (urllib in the executor) and returns the remote value. Responses are
+  capped at ``MAX_RESPONSE_BYTES`` (shared with ``app.sources.http``).
 
 Store and secrets reads/writes are blocking: ``pair``/``unpair``/``status`` belong in an
 executor when called from the loop. ``start``/``stop``/``run_remote`` are async.
@@ -30,6 +31,7 @@ import urllib.request
 
 from app.config import check_id, node_token_secret, parse_duration
 from app.sources import SourceError
+from app.sources.http import ERROR_BODY_CHARS, MAX_RESPONSE_BYTES
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +56,7 @@ def _error_message(body):
             return obj["error"]
     except ValueError:
         pass
-    return body[:300].decode("utf-8", "replace")
+    return body[:ERROR_BODY_CHARS].decode("utf-8", "replace")
 
 
 class _Protocol(asyncio.DatagramProtocol):
@@ -343,12 +345,14 @@ class Nodes:
         req = urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=RUN_TIMEOUT) as resp:
-                body = resp.read()
+                body = resp.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as e:
-            return "http", (e.code, _error_message(e.read()))
+            return "http", (e.code, _error_message(e.read(4096)))
         except (urllib.error.URLError, OSError, ValueError) as e:
             reason = getattr(e, "reason", e)
             return "down", "node %s unreachable: %s" % (node, reason)
+        if len(body) > MAX_RESPONSE_BYTES:
+            return "http", (200, "node %s: response too large" % node)
         try:
             return "ok", json.loads(body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):

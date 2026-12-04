@@ -20,6 +20,7 @@ Every method is synchronous and may block on disk or a subprocess; async callers
 should run them in an executor.
 """
 
+import collections
 import hashlib
 import os
 import re
@@ -45,6 +46,7 @@ PHOTO_EXTS = frozenset(CODERS)
 SIZES = ("screen", "thumb", "orig")
 _RESIZE_TIMEOUT = 120
 _NEGATIVE_TTL = 600  # seconds a failed resize is remembered before retrying
+MAX_FAILED = 1024  # failed resize keys remembered (oldest dropped first)
 _ZIP_CHUNK = 256 * 1024
 _UNSAFE_CHARS = re.compile(r'[\x00-\x1f\x7f/\\:*?"<>|]')
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -214,7 +216,9 @@ class Albums:
         self.tool = find_tool()
         self._last_scan = None
         self._scan_lock = threading.Lock()
-        self._failed = {}  # cache key -> monotonic time until which we don't retry
+        # cache key -> monotonic time until which we don't retry; oldest first
+        self._failed = collections.OrderedDict()
+        self._failed_lock = threading.Lock()
 
     # -- paths -----------------------------------------------------------------
 
@@ -394,15 +398,24 @@ class Albums:
             if not self._resize(
                 path, coder_in, out, out_ext, coder_out, maxpx, quality
             ):
-                now = time.monotonic()
-                for k in [k for k, until in self._failed.items() if until <= now]:
-                    del self._failed[k]
-                self._failed[key] = now + _NEGATIVE_TTL
+                self._mark_failed(key)
                 return path
         return out
 
+    def _mark_failed(self, key):
+        """Remember a failed resize: drop expired entries, then cap at MAX_FAILED."""
+        now = time.monotonic()
+        with self._failed_lock:
+            for k in [k for k, until in self._failed.items() if until <= now]:
+                del self._failed[k]
+            self._failed.pop(key, None)  # re-inserted below as the newest
+            self._failed[key] = now + _NEGATIVE_TTL
+            while len(self._failed) > MAX_FAILED:
+                self._failed.popitem(last=False)
+
     def _recently_failed(self, key):
-        until = self._failed.get(key)
+        with self._failed_lock:
+            until = self._failed.get(key)
         return until is not None and until > time.monotonic()
 
     def _resize(self, path, coder_in, out, out_ext, coder_out, maxpx, quality):

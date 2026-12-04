@@ -189,6 +189,13 @@ error}`, `action.done`/`action.failed` `{source, action, args, result|error, ite
 `album.added`/`album.removed` `{album, path}`, `node.online`/`node.offline` `{node}`,
 `client.state` (the client's report), plus plugin-defined types.
 
+`source.changed` carries the value inline only when its JSON is ≤ 2048 bytes; otherwise
+`value_omitted: true` and `size` (read `/api/values` or the `/api/live` value frames,
+which always carry full values).
+
+The server accepts at most 64 concurrent connections (SSE streams and idle keep-alives
+count); beyond that it answers `503 {"error": ...}` with `Retry-After: 5`.
+
 ## Client
 
 `POST /api/client/state`

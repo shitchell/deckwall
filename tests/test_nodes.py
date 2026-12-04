@@ -8,10 +8,12 @@ import socket
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from app import nodes as nodes_mod
 from app.config import Store, node_token_secret
 from app.events import Bus
+from app import nodes as nodes_mod
 from app.nodes import DISCOVERY_TAG, Nodes
 from app.sources import SourceError
 
@@ -147,6 +149,18 @@ class NodesTest(unittest.TestCase):
             asyncio.run(self.nodes.run_remote("libre", "x"))
         self.assertEqual(self.events()[-1], ("node.offline", "libre"))
         self.assertNotIn("secret-token", json.dumps(self.bus.recent(limit=None)))
+
+    def test_run_remote_caps_response_size(self):
+        self.assertEqual(nodes_mod.MAX_RESPONSE_BYTES, 10 * 1024 * 1024)
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "t")
+        stub.reply = (200, {"value": "x" * 5000, "state": "ok"})
+        with mock.patch.object(nodes_mod, "MAX_RESPONSE_BYTES", 4096):
+            with self.assertRaisesRegex(SourceError, "too large"):
+                asyncio.run(self.nodes.run_remote("libre", "x"))
+            stub.reply = (200, {"value": "small", "state": "ok"})
+            self.assertEqual(asyncio.run(self.nodes.run_remote("libre", "x")), "small")
 
     def test_run_remote_unknown_node(self):
         with self.assertRaisesRegex(SourceError, "not paired"):

@@ -8,7 +8,7 @@ import unittest
 
 from app.config import Store
 from app.events import Bus
-from app.scheduler import Scheduler
+from app.scheduler import MAX_EVENT_VALUE, Scheduler
 
 FAST = "50ms"
 
@@ -927,8 +927,47 @@ class TestEventPayloadAndEntries(SchedCase):
         for e in changed:
             self.assertNotIn("value", e)
             self.assertTrue(e["value_omitted"])
-            self.assertGreater(e["size"], 16384)
+            self.assertGreater(e["size"], 2048)
         self.assertEqual(snap["a"]["value"], big + "y")
+
+    def test_inline_limit_is_2048_bytes_of_json(self):
+        # json.dumps of a str adds two quote characters.
+        self.assertEqual(MAX_EVENT_VALUE, 2048)
+        self.refresh_values(["x" * 2046, "y" * 2047])
+        first, second = self.events("source.changed")
+        self.assertEqual(first["value"], "x" * 2046)
+        self.assertNotIn("value", second)
+        self.assertTrue(second["value_omitted"])
+        self.assertEqual(second["size"], 2049)
+
+    def test_settings_getter_replaces_store_reads(self):
+        calls = []
+        real = self.store.settings
+
+        def getter():
+            calls.append(1)
+            return real()
+
+        def forbidden():
+            raise AssertionError("store.settings() read directly")
+
+        self.store.put("sources", "a", static("a"))
+        self.runner.results["a"] = 7
+        self.store.settings = forbidden
+
+        async def go():
+            s = self.make(settings_getter=getter)
+            s.set_in_use(["a"])
+            s.start()
+            await s.refresh("a")
+            await asyncio.sleep(0.05)
+            await s.stop()
+            return s.snapshot()
+
+        snap = self.run_async(go())
+        self.assertEqual(snap["a"]["state"], "ok")
+        self.assertEqual(snap["a"]["value"], 7)
+        self.assertGreaterEqual(len(calls), 2)  # _run and _poll both use it
 
     def test_small_value_inline(self):
         self.refresh_values([{"n": 1}])

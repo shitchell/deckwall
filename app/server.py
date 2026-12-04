@@ -48,6 +48,7 @@ MAX_ID_LEN = 64  # card / source / dashboard ids
 MAX_VISIBLE = 200
 MAX_CLIENTS = 64  # tracked UI clients (oldest report dropped first)
 MAX_ITEM_JSON = 2048  # bytes of JSON a card.tap item may carry
+MAX_CONNECTIONS = 64  # concurrent HTTP connections; more get a 503
 
 
 def _short_str(v, limit=MAX_ID_LEN):
@@ -165,7 +166,10 @@ class App:
         self.log_path = os.path.join(self.data_dir, "logs", "server.log")
 
         self.store = Store(self.data_dir)
-        settings = self.store.settings()
+        self._settings_lock = threading.Lock()
+        self._settings_key = None
+        self._settings_cache = None
+        settings = self.settings()
         self.role = role or (settings.get("node") or {}).get("role") or "home"
         if self.role not in ROLES:
             raise ValueError("role must be one of %s" % ", ".join(ROLES))
@@ -177,7 +181,7 @@ class App:
         albums_root = albums_conf.get("root") or os.path.join(self.data_dir, "albums")
         cache_dir = albums_conf.get("cache") or os.path.join(self.data_dir, "cache")
         os.makedirs(albums_root, exist_ok=True)
-        self.albums = Albums(albums_root, cache_dir, self.store.settings, self.bus.emit)
+        self.albums = Albums(albums_root, cache_dir, self.settings, self.bus.emit)
         self.plugins = PluginManager(
             os.path.join(self.data_dir, "plugins"), logging.getLogger("app.plugins")
         )
@@ -188,9 +192,6 @@ class App:
             plugins=self.plugins,
             data_dir=self.data_dir,
         )
-        self._settings_lock = threading.Lock()
-        self._settings_key = None
-        self._settings_cache = None
         self.auth = Auth(self.store)
         # A satellite always needs a node token; make one on first start. serve()
         # prints it once to stderr (never to the log file).
@@ -208,6 +209,7 @@ class App:
             self.bus,
             self.context,
             remote_runner=self.nodes.run_remote,
+            settings_getter=self.settings,
         )
         self.screen = Screen(self.bus, self.store, self.context, settings=self.settings)
         self.screen.on_change(lambda _state: self.scheduler.context_changed())
@@ -219,7 +221,9 @@ class App:
         self.router = api.build_router(self)
         if self.role == "home":
             self.router.mount_static("/ui/", UI_DIR)
-        self.http = Server(self.router, max_body=self.max_body)
+        self.http = Server(
+            self.router, max_body=self.max_body, max_connections=MAX_CONNECTIONS
+        )
         self._tasks = []
         self._log_handler = None
 
@@ -396,7 +400,7 @@ class App:
             self._log_handler = None
 
     def _scan_every(self):
-        conf = self.store.settings().get("albums") or {}
+        conf = self.settings().get("albums") or {}
         try:
             return max(parse_duration(conf.get("scanEvery", "60s")), 1.0)
         except ValueError:

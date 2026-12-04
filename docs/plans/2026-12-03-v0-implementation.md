@@ -154,7 +154,7 @@ Functions (identical in Python and JS):
 
 | type | data |
 |---|---|
-| `source.changed` | `source`, `state`, `value` (omitted above 16 KB of JSON: `value_omitted: true`, `size`) |
+| `source.changed` | `source`, `state`, `value` (omitted above 2 KB of JSON: `value_omitted: true`, `size`; tablet memory, see the final review) |
 | `source.error` | `source`, `error` |
 | `action.done` / `action.failed` | `source`, `action`, `args`, `result` / `error`, `item` (if given) |
 | `card.tap` | `card`, `dashboard`, `item` |

@@ -24,7 +24,9 @@ RECHECK = 60.0  # longest wait before re-resolving the interval (time-based rule
 MIN_INTERVAL = 1.0  # intervals are clamped to at least this
 MIN_TIMEOUT = 0.1  # timeouts are clamped to at least this
 STOP_GRACE = 2.0  # seconds stop() waits for cancelled tasks
-MAX_EVENT_VALUE = 16384  # bytes of JSON a source.changed event may carry inline
+# Bytes of JSON a source.changed event may carry inline. The Bus keeps ~2000 events,
+# so this bounds the buffer at a few MB; clients read full values from the snapshot.
+MAX_EVENT_VALUE = 2048
 _MAX_DOUBLINGS = 30  # keeps 2**n finite; far past any cap
 
 
@@ -62,8 +64,11 @@ class Scheduler:
         max_backoff=MAX_BACKOFF,
         recheck=RECHECK,
         min_interval=MIN_INTERVAL,
+        settings_getter=None,
     ):
         self._store = store
+        # A cached reader (App.settings) avoids re-parsing settings.json every run.
+        self._settings = settings_getter or store.settings
         self._runner = runner
         self._bus = bus
         self._ctx_provider = ctx_provider
@@ -287,7 +292,7 @@ class Scheduler:
                     src = self._get_source(id)
                     if src is None:
                         return
-                    delay = self._delay(id, self._interval(src, self._store.settings()))
+                    delay = self._delay(id, self._interval(src, self._settings()))
                     last = self._last_start.get(id)
                     wait = 0.0 if last is None else last + delay - time.monotonic()
                     if wait <= 0:
@@ -326,7 +331,7 @@ class Scheduler:
             src = self._get_source(id)
             if src is None:
                 return
-            settings = self._store.settings()
+            settings = self._settings()
             timeout = self._timeout(src, settings)
             node = src.get("node")
             if self._is_local(node, settings):

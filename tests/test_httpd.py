@@ -1080,6 +1080,64 @@ class ServerLifecycleTest(unittest.TestCase):
             lt.stop()
 
 
+class ConnectionCapTest(unittest.TestCase):
+    def setUp(self):
+        self.lt = LoopThread()
+        self.addCleanup(self.lt.stop)
+        r = Router()
+
+        async def ok(req):
+            return Response.json({"ok": True})
+
+        r.add("GET", "/ok", ok)
+
+        async def start():
+            s = Server(r, max_connections=2)
+            await s.start("127.0.0.1", 0)
+            return s
+
+        self.server = self.lt.run(start())
+        self.addCleanup(lambda: self.lt.run(self.server.close()))
+
+    def held(self):
+        """A keep-alive connection that has been served once (so it is counted)."""
+        c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        c.request("GET", "/ok")
+        r = c.getresponse()
+        self.assertEqual(r.status, 200)
+        r.read()
+        self.addCleanup(c.close)
+        return c
+
+    def test_default_cap(self):
+        self.assertEqual(Server(Router()).max_connections, 64)
+
+    def test_over_cap_gets_503_json_and_close(self):
+        a = self.held()
+        self.held()
+        c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        self.addCleanup(c.close)
+        c.request("GET", "/ok")
+        r = c.getresponse()
+        self.assertEqual(r.status, 503)
+        self.assertEqual(r.getheader("Connection"), "close")
+        self.assertEqual(r.getheader("Retry-After"), "5")
+        self.assertIn("error", json.loads(r.read()))
+        # Freeing a slot lets the next connection in.
+        a.close()
+        deadline = time.time() + 5
+        while True:
+            c2 = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+            c2.request("GET", "/ok")
+            r2 = c2.getresponse()
+            r2.read()
+            c2.close()
+            if r2.status == 200 or time.time() > deadline:
+                break
+            time.sleep(0.05)
+        self.assertEqual(r2.status, 200)
+
+
 class _null:
     def __enter__(self):
         return self

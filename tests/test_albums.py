@@ -652,6 +652,36 @@ class TestResize(Base):
         self.assertEqual(identify(out), (1280, 960))
 
 
+class TestNegativeCache(Base):
+    def test_failed_cache_is_capped_oldest_evicted(self):
+        cap = albums_mod.MAX_FAILED
+        self.assertEqual(cap, 1024)
+        for i in range(cap + 50):
+            self.a._mark_failed("k%d" % i)
+        self.assertEqual(len(self.a._failed), cap)
+        self.assertFalse(self.a._recently_failed("k0"))
+        self.assertFalse(self.a._recently_failed("k49"))
+        self.assertTrue(self.a._recently_failed("k50"))
+        self.assertTrue(self.a._recently_failed("k%d" % (cap + 49)))
+
+    def test_refailing_a_key_makes_it_newest(self):
+        cap = albums_mod.MAX_FAILED
+        for i in range(cap):
+            self.a._mark_failed("k%d" % i)
+        self.a._mark_failed("k0")  # re-fail: now the newest
+        self.a._mark_failed("extra")
+        self.assertTrue(self.a._recently_failed("k0"))
+        self.assertFalse(self.a._recently_failed("k1"))
+        self.assertEqual(len(self.a._failed), cap)
+
+    def test_expired_entries_are_dropped(self):
+        with mock.patch.object(albums_mod, "_NEGATIVE_TTL", -1):
+            self.a._mark_failed("old")
+        self.a._mark_failed("new")
+        self.assertNotIn("old", self.a._failed)
+        self.assertIn("new", self.a._failed)
+
+
 class TestZip(Base):
     def test_zip_roundtrip_stored(self):
         self.a.create("photos")
