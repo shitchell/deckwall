@@ -21,9 +21,9 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority}]` |
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]` |
-| `plugins/m365.py` | `m365-unread` | `{value, label, count, items}`; mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
+| `plugins/m365.py` | `m365-unread` | `{value, label, count, items}` (`all`: `{teams, mail, value, label}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
-| `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365-mail`, `m365-teams` |
+| `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
 The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
 
@@ -39,7 +39,7 @@ The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
 | | `max` | 20 (clamped to 1–200) |
 | `ado-pipelines` | `project` | the `ado_project` secret |
 | | `max` | 10 (clamped to 1–100) |
-| `m365-unread` | `what` | `mail` (Focused Inbox unread) or `teams` (unread chats) |
+| `m365-unread` | `what` | `mail` (Focused Inbox unread), `teams` (unread chats) or `all` (`{teams, mail, value}`) |
 | | `max` | 5 items (0–25); the count is always the full count |
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
 

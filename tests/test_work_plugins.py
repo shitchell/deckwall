@@ -527,8 +527,7 @@ class ExampleConfigTest(unittest.TestCase):
                 ("ado-builds", "ado-pipelines"),
                 ("ado-items", "ado-workitems"),
                 ("jira-mine", "jira-search"),
-                ("m365-mail", "m365-unread"),
-                ("m365-teams", "m365-unread"),
+                ("m365", "m365-unread"),
             ],
         )
         for s in sources.values():

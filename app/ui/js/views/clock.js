@@ -1,20 +1,24 @@
 // clock view: a world clock; needs no source.
 //   options: zones [{label, tz}] (tz as for the `tz` template filter), format
 //   (strftime, default "%H:%M"), showDate (bool), showLocal (bool: a big local time
-//   on top), hint (bool, default true: offset vs local, e.g. "+13h", and
-//   "tomorrow"/"yesterday").
+//   on top), hint (bool, default true: offset vs local, e.g. "+13h" or "+0h", and
+//   "today"/"tomorrow"/"yesterday"; every row gets one, so rows line up).
+//   A zone may add `extra`: a template rendered with {data, zone, card, now} and shown
+//   between the label and the time, e.g. a temperature from the card's source:
+//   {"label": "Manila", "tz": "Asia/Manila", "extra": "{{data[1].current.temperature_2m|round:0}}°"}.
+//   Without data (no source, or not loaded yet) it shows nothing.
 // The DOM is built once per options object; ticks only rewrite textContent. Ticks come
 // from the shared timer in app.js (card.nowTickOf reads this module's tick()).
-import { tz, strftime, Zoned } from '../template.js';
+import { tz, strftime, Zoned, render as renderTemplate } from '../template.js';
 import { h, opts } from './util.js';
 
 const DEFAULT_FORMAT = '%H:%M';
 const DATE_FORMAT = '%a %d %b';
 const DAY_FORMAT = '%Y-%m-%d';
 
-/** Minutes ahead of local as "+13h", "-9h30"; "" when the same. */
+/** Minutes ahead of local as "+13h", "-9h30", "+0h". */
 export function offsetHint(diff) {
-  if (!diff) return '';
+  if (!diff) return '+0h';
   const a = Math.abs(diff);
   const m = a % 60;
   return (diff < 0 ? '-' : '+') + Math.floor(a / 60) + 'h' + (m ? String(m).padStart(2, '0') : '');
@@ -30,7 +34,7 @@ export function hints(now, zone) {
   const local = -new Date(z.secs * 1000).getTimezoneOffset();
   const here = strftime(z.secs, DAY_FORMAT);
   const there = strftime(z, DAY_FORMAT);
-  const day = there > here ? 'tomorrow' : there < here ? 'yesterday' : '';
+  const day = there > here ? 'tomorrow' : there < here ? 'yesterday' : 'today';
   return { offset: offsetHint(z.off - local), day };
 }
 
@@ -50,8 +54,15 @@ function build(el, o) {
   const zones = Array.isArray(o.zones) ? o.zones.filter((z) => z && typeof z === 'object') : [];
   for (const zone of zones) {
     const row = h('div', 'clock-row');
-    const r = { zone, time: h('span', 'clock-time'), hint: h('span', 'clock-hint') };
-    row.append(h('span', 'clock-label', labelOf(zone)), r.time, r.hint);
+    const r = { zone, time: h('span', 'clock-time'), hint: h('span', 'clock-hint'), extra: null };
+    row.append(h('span', 'clock-label', labelOf(zone)));
+    if (typeof zone.extra === 'string' && zone.extra) {
+      r.extra = h('span', 'clock-extra');
+      row.append(r.extra);
+    } else {
+      row.classList.add('no-extra');
+    }
+    row.append(r.time, r.hint);
     root.append(row);
     st.rows.push(r);
   }
@@ -82,6 +93,9 @@ function render(el, data, card, ctx) {
       if (hi.day) parts.push(hi.day);
     }
     r.hint.textContent = parts.join(' · ');
+    if (r.extra) {
+      r.extra.textContent = data === null || data === undefined ? '' : renderTemplate(r.zone.extra, { data, zone: r.zone, card, now });
+    }
   }
 }
 

@@ -2,6 +2,8 @@
 
 ``options.what``:
 - ``mail``: unread messages in the Focused Inbox, newest first.
+- ``all``: both at once, as ``{teams: {...}, mail: {...}, value, label}`` (``value`` is
+  the sum), for one card showing both (e.g. ``kv`` with ``rows``).
 - ``teams``: Teams chats with an unread last message, newest first. A chat counts
   when its last message is newer than your read marker, isn't yours, isn't a
   system event, and the chat isn't hidden (what Teams itself shows as bold).
@@ -38,7 +40,7 @@ from app.sources import http as _http
 KIND = "m365-unread"
 
 OPTIONS = {
-    "what": {"type": "string", "default": "mail", "label": "mail or teams"},
+    "what": {"type": "string", "default": "mail", "label": "mail, teams or all"},
     "max": {"type": "number", "default": 5, "label": "Items to include (0-25)"},
     "token_file": {
         "type": "string",
@@ -322,4 +324,10 @@ async def fetch(options, ctx):
         return await _mail(options, n)
     if what == "teams":
         return await _teams(options, n)
-    raise SourceError("option 'what' must be 'mail' or 'teams', got %r" % (what,))
+    if what == "all":
+        teams, mail = await asyncio.gather(_teams(options, n), _mail(options, n))
+        total = teams["count"] + mail["count"]
+        return {"value": total, "label": "unread", "teams": teams, "mail": mail}
+    raise SourceError(
+        "option 'what' must be 'mail', 'teams' or 'all', got %r" % (what,)
+    )

@@ -1,9 +1,9 @@
 {
-  "id": "m365-teams",
+  "id": "m365",
   "kind": "plugin",
   "plugin": "m365-unread",
   "options": {
-    "what": "teams",
+    "what": "all",
     "max": 5
   },
   "every": "2m"

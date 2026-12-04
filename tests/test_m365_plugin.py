@@ -356,6 +356,15 @@ class M365Test(unittest.TestCase):
         os.remove(self.token_file)
         self.assertIn("o365 auth login", self.fetch_error(what="mail"))
 
+    def test_all_returns_both_with_items(self):
+        out = self.fetch(what="all", max=1)
+        self.assertEqual(out["teams"]["count"], 2)
+        self.assertEqual(out["mail"]["count"], 1048)
+        self.assertEqual(len(out["teams"]["items"]), 1)
+        self.assertEqual(out["mail"]["items"][0]["from"], "Ada Lovelace")
+        self.assertEqual(out["value"], 1050)
+        self.assertEqual(out["label"], "unread")
+
     def test_bad_what(self):
         self.assertIn("what", self.fetch_error(what="calendar"))
 

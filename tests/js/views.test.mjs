@@ -9,7 +9,7 @@ import { tailLines } from '../../app/ui/js/views/logtail.js';
 import { buildSrcdoc, THEME_VARS, CSP } from '../../app/ui/js/views/html.js';
 import { normalizeItems } from '../../app/ui/js/views/list.js';
 import { columnsFor, agoText, statusKind, initialsOf } from '../../app/ui/js/views/table.js';
-import { entriesOf } from '../../app/ui/js/views/kv.js';
+import { entriesOf, rowsOf } from '../../app/ui/js/views/kv.js';
 import { parseBignum } from '../../app/ui/js/views/bignum.js';
 
 const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock'];
@@ -300,6 +300,23 @@ test('bignum sizes its value to fit: longer values and units get a smaller cap',
   // a label shares the height, so the value gets a lower height cap
   assert.match(el.querySelector('.bn-value').style.fontSize, /60cqh\)$/);
   assert.match(short.querySelector('.bn-value').style.fontSize, /80cqh\)$/);
+});
+
+test('kv rows pick labelled dotted paths; big enlarges values', () => {
+  const data = { teams: { count: 4, items: [] }, mail: { count: 1048 } };
+  const rows = [{ label: 'Teams', key: 'teams.count' }, { label: 'Outlook', key: 'mail.count' }, { key: 'nope.x' }];
+  assert.deepEqual(rowsOf(data, rows), [['Teams', '4'], ['Outlook', '1048'], ['nope.x', '']]);
+  assert.deepEqual(rowsOf(null, rows), [['Teams', ''], ['Outlook', ''], ['nope.x', '']]);
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.kv.render(el, data, card('kv', { rows, big: true }), {});
+  const table = el.querySelector('table');
+  assert.ok(table.classList.contains('big'));
+  assert.deepEqual(table.querySelectorAll('tr').map((r) => r.textContent), ['Teams4', 'Outlook1048', 'nope.x']);
+  // without rows: every entry, as before
+  views.kv.render(el, { a: 1 }, card('kv'), {});
+  assert.ok(!el.querySelector('table').classList.contains('big'));
+  assert.equal(el.querySelector('tr').textContent, 'a1');
 });
 
 test('html view uses a sandboxed iframe without allow-same-origin', () => {

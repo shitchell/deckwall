@@ -16,19 +16,19 @@ test('offsetHint: whole hours, half hours, zero', () => {
   assert.equal(offsetHint(-5 * 60), '-5h');
   assert.equal(offsetHint(5 * 60 + 30), '+5h30');
   assert.equal(offsetHint(-(9 * 60 + 30)), '-9h30');
-  assert.equal(offsetHint(0), '');
+  assert.equal(offsetHint(0), '+0h');
 });
 
 test('hints: offset vs local and tomorrow/yesterday (local = UTC)', () => {
   assert.deepEqual(hints(NOW, 'Asia/Manila'), { offset: '+8h', day: 'tomorrow' }); // 06:13 next day
-  assert.deepEqual(hints(NOW, 'America/New_York'), { offset: '-5h', day: '' }); // 17:13 same day
+  assert.deepEqual(hints(NOW, 'America/New_York'), { offset: '-5h', day: 'today' }); // 17:13 same day
   assert.deepEqual(hints(NOW, '+05:30'), { offset: '+5h30', day: 'tomorrow' }); // 03:43
 });
 
 test('hints: yesterday, and DST changes the offset', () => {
   const early = Date.UTC(2024, 6, 4, 2, 0) / 1000; // 02:00 UTC = 22:00 EDT the day before
   assert.deepEqual(hints(early, 'America/New_York'), { offset: '-4h', day: 'yesterday' });
-  assert.deepEqual(hints(NOW, 'UTC'), { offset: '', day: '' });
+  assert.deepEqual(hints(NOW, 'UTC'), { offset: '+0h', day: 'today' });
   assert.equal(hints(NOW, 'Not/AZone'), null);
 });
 
@@ -42,7 +42,7 @@ test('render: one row per zone, local on top, hints; update reuses the DOM', () 
   clock.render(el, null, c, { now: NOW });
   assert.deepEqual(texts(el, '.clock-label'), ['Atlanta', 'Manila', 'Bad']);
   assert.deepEqual(texts(el, '.clock-time'), ['17:13', '06:13', '--:--']);
-  assert.deepEqual(texts(el, '.clock-hint'), ['Tue 14 Nov · -5h', 'Wed 15 Nov · +8h · tomorrow', '']);
+  assert.deepEqual(texts(el, '.clock-hint'), ['Tue 14 Nov · -5h · today', 'Wed 15 Nov · +8h · tomorrow', '']);
   assert.equal(el.querySelector('.clock-big').textContent, '22:13');
   assert.equal(el.querySelector('.clock-big').parentNode, el.querySelector('.clock-local'));
   assert.equal(el.querySelector('.clock-date').textContent, 'Tue 14 Nov');
@@ -92,4 +92,26 @@ test('render: a card without options keeps its DOM across ticks', () => {
   const root = el.querySelector('.view-clock');
   clock.update(el, null, { id: 'bare', view: 'clock' }, { now: NOW + 60 });
   assert.equal(el.querySelector('.view-clock'), root);
+});
+
+test('render: a zone extra template shows data per row (e.g. temperature), updated with the data', () => {
+  const el = doc.createElement('div');
+  const c = card({
+    zones: [
+      { label: 'Atlanta', tz: 'America/New_York', extra: '{{data[0].t|round:0}}°' },
+      { label: 'Manila', tz: 'Asia/Manila', extra: '{{data[1].t|round:0}}°' },
+      { label: 'Plain', tz: 'Asia/Taipei' },
+    ],
+  });
+  clock.render(el, [{ t: 61.4 }, { t: 80.6 }], c, { now: NOW });
+  assert.deepEqual(texts(el, '.clock-extra'), ['61°', '81°']);
+  assert.equal(el.querySelectorAll('.clock-row')[2].querySelector('.clock-extra'), null);
+  const row = el.querySelector('.clock-row');
+  clock.update(el, [{ t: 59 }, { t: 82 }], c, { now: NOW });
+  assert.equal(el.querySelector('.clock-row'), row, 'same nodes');
+  assert.deepEqual(texts(el, '.clock-extra'), ['59°', '82°']);
+  // no data yet (source not loaded): no extra text, the time still shows
+  clock.update(el, null, c, { now: NOW });
+  assert.deepEqual(texts(el, '.clock-extra'), ['', '']);
+  assert.deepEqual(texts(el, '.clock-time'), ['17:13', '06:13', '06:13']);
 });

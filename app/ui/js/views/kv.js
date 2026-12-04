@@ -1,5 +1,8 @@
 // kv view: an object or [[k, v]] pairs.
-import { h, toStr, isObj } from './util.js';
+//   options.rows: [{label, key}] shows just these, in order; `key` is a dotted path
+//   into the data (e.g. "teams.count"), and `label` defaults to the key.
+//   options.big: larger values, for a card of a few headline numbers.
+import { h, toStr, isObj, opts, getPath } from './util.js';
 
 export function entriesOf(data) {
   if (Array.isArray(data)) return data.filter(Array.isArray).map((p) => [toStr(p[0]), toStr(p[1])]);
@@ -7,9 +10,17 @@ export function entriesOf(data) {
   return [];
 }
 
-function render(el, data) {
-  const table = h('table', 'view-kv');
-  for (const [k, v] of entriesOf(data)) {
+/** [[label, value]] for options.rows; a missing path gives ''. */
+export function rowsOf(data, rows) {
+  return rows
+    .filter(isObj)
+    .map((r) => [toStr(r.label ?? r.key), data === null || data === undefined ? '' : toStr(getPath(data, toStr(r.key)) ?? '')]);
+}
+
+function render(el, data, card) {
+  const o = opts(card);
+  const table = h('table', o.big ? 'view-kv big' : 'view-kv');
+  for (const [k, v] of Array.isArray(o.rows) ? rowsOf(data, o.rows) : entriesOf(data)) {
     const tr = h('tr');
     tr.appendChild(h('th', 'k', k));
     tr.appendChild(h('td', 'v', v));

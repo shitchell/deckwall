@@ -418,6 +418,20 @@ body[data-focus-mode="fullscreen"] .card.focused {
   font-weight: normal;
 }
 
+/* kv with options.big: a few headline numbers, label left, value right. */
+.view-kv.big th,
+.view-kv.big td {
+  border-bottom: 0;
+  vertical-align: baseline;
+}
+
+.view-kv.big .v {
+  font-size: 1.9em;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Typed table columns (status / avatar / ago): as narrow as their content. */
 .view-table .cell-status,
 .view-table .cell-avatar,
@@ -519,9 +533,19 @@ body[data-focus-mode="fullscreen"] .card.focused {
 
 .clock-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   column-gap: 0.6em;
   align-items: baseline;
+}
+
+.clock-row.no-extra {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* A zone's `extra` (e.g. temperature), between the label and the time. */
+.clock-extra {
+  font-size: 1.1em;
+  text-align: right;
 }
 
 .clock-label {

@@ -447,6 +447,22 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (counters, Focused, counts now with names/snippets later, data in reach of card JSON, which cards go, world clock 1×2); orchestrator (Claude) for reusing the o365 sign-in, the item fields, giving Jira and Builds the freed rows, and dropping Todo from the work layout.
 * **Rationale**: "i'll want to look at Teams / Outlook unread counters" / "go ahead and keep outlook for now; i honestly do need to go through my inbox. but it should check unread in focused. it will still be crazy high; i need to clean it up :p" / "let's go with unread count for both for now, although i do want to leave open the door for names and maybe even a snippet for both. let's make that data accessible so that in the future we need only modify the card json as i decide what info to show" / "i don't want BTC on the work dashboard" / "we'll drop ADO work items. we don't use those" / "probably removing the weather thing" / "world clock gets smaller. i' thinking 1 wide, 2 tall." Orchestrator: the o365 CLI was already signed in with Mail.Read and Chat.Read. Jira/Builds taking the freed rows and Todo leaving: TBD (pending his review).
 
+### World card: per-zone `extra` templates, `+0h · today` on every row, one source
+* **Status**: Accepted
+* **Context**: The work dashboard's world clock shrank to 1×2 on the K88; he wanted time and temperature per place.
+* **Decision**:
+  - A `clock` zone may carry `extra`, a template over the card's data, shown between the label and the time. The World card's source is one Open-Meteo call for all its cities (`data[i]` per city).
+  - Hints always show an offset and a day, including `+0h · today` for the local zone.
+  - The World card drops the big local time to fit three cities in 1×2.
+* **Decided by**: Shaun (a World card with time and temperature, 1×2 even with weather, `+0h · today`); orchestrator (Claude) for the `extra` template design and dropping the big local time.
+* **Rationale**: "i wouldn't mind a general "World" card that includes time + temp for different locations :p" / "i think even with the weather addition, it should stay 1 wide, 2 tall" / "for consistency in spacing and aesthetics, can we have Atlanta still show `+0 hours - today`?" Orchestrator: a template keeps the clock view source-agnostic (any field, any provider). Dropping the big local time: TBD (pending his review).
+
+### Teams and Outlook share one 1×1 card (`kv` rows)
+* **Status**: Accepted
+* **Decision**: `m365-unread` gains `what: all` (`{teams, mail, value}`), and the `kv` view gains `rows` (labelled dotted paths) and `big`. The work dashboard shows one "Unread" card: Teams and Outlook counts.
+* **Decided by**: Shaun (one 1×1 card); orchestrator (Claude) for `kv` rows rather than a new view.
+* **Rationale**: "we can probably combine teams + outlook into one small 1x1 card?" Orchestrator: `kv` already shows labelled values; rows keep the items in the data for later cards.
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables
