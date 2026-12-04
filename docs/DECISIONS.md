@@ -490,6 +490,13 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun.
 * **Rationale**: "i think a local today's items would be good :) for now, just a mock todo list is fine"
 
+### Muted Teams chats are skipped by an `ignore` list
+* **Status**: Accepted
+* **Context**: After he cleared Teams, two muted group chats still counted as unread. Graph (v1.0 and beta) has no muted flag; a chat's viewpoint holds only `isHidden` and `lastMessageReadDateTime`.
+* **Decision**: `m365-unread` takes `ignore`, a list of chat names or ids to skip. The tablet's `m365` source lists his two muted chats; since a home node's options travel to the satellite, the list is edited on the tablet.
+* **Decided by**: Shaun (filter muted chats out); orchestrator (Claude) for a hand-kept list, as Graph can't detect mutes.
+* **Rationale**: "ah, i have those chats muted, so they don't typically show up. can we filter such chats out?"
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

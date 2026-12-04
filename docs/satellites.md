@@ -41,6 +41,7 @@ The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
 | | `max` | 10 (clamped to 1–100) |
 | `m365-unread` | `what` | `mail` (Focused Inbox unread), `teams` (unread chats) or `all` (`{teams, mail, value}`) |
 | | `max` | 5 items (0–25); the count is always the full count |
+| | `ignore` | `[]`: Teams chats to skip, by name (topic, or the other members' names; any case) or chat id. Graph can't see muted chats, so list them here |
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
 
 ### Secrets

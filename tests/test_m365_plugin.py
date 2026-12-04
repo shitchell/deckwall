@@ -310,6 +310,16 @@ class M365Test(unittest.TestCase):
         self.assertEqual(q["$expand"], "members,lastMessagePreview")
         self.assertEqual(q["$orderby"], "lastMessagePreview/createdDateTime desc")
 
+    def test_teams_ignore_skips_chats_by_name_or_id(self):
+        # Graph can't tell muted chats apart, so they are listed by hand
+        out = self.fetch(what="teams", ignore=["release CREW", "c1"])
+        self.assertEqual(out["count"], 0)
+        out = self.fetch(what="teams", ignore=["Ada Lovelace"])
+        self.assertEqual([i["chat"] for i in out["items"]], ["Release crew"])
+        out = self.fetch(what="teams", ignore="Release crew")  # one name as a string
+        self.assertEqual(out["count"], 1)
+        self.assertIn("ignore", self.fetch_error(what="teams", ignore=3))
+
     def test_teams_max_limits_items_not_count(self):
         out = self.fetch(what="teams", max=1)
         self.assertEqual(out["count"], 2)

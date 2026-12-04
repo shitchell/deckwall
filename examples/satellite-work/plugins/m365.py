@@ -7,6 +7,9 @@
 - ``teams``: Teams chats with an unread last message, newest first. A chat counts
   when its last message is newer than your read marker, isn't yours, isn't a
   system event, and the chat isn't hidden (what Teams itself shows as bold).
+  Graph doesn't expose muted chats, so ``options.ignore`` lists chats to skip by
+  name (the topic, or the other members' names for an untitled chat; any case) or
+  by chat id.
 
 Returns ``{value, label, count, items}``: ``value``/``label`` suit the ``bignum``
 view, and ``items`` (up to ``options.max``) carry enough for a list or template
@@ -42,6 +45,11 @@ KIND = "m365-unread"
 OPTIONS = {
     "what": {"type": "string", "default": "mail", "label": "mail, teams or all"},
     "max": {"type": "number", "default": 5, "label": "Items to include (0-25)"},
+    "ignore": {
+        "type": "list",
+        "default": [],
+        "label": "Teams chats to skip (e.g. muted): names or chat ids",
+    },
     "token_file": {
         "type": "string",
         "default": "~/.config/o365/tokens.json",
@@ -266,7 +274,19 @@ async def _me_id(options):
     return _me[key]
 
 
+def _ignored(options):
+    raw = options.get("ignore")
+    if raw in (None, ""):
+        return set()
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        raise SourceError("option 'ignore' must be a list of chat names or ids")
+    return {x.strip().casefold() for x in raw if x.strip()}
+
+
 async def _teams(options, n):
+    skip = _ignored(options)
     me = await _me_id(options)
     q = urllib.parse.urlencode(
         {
@@ -299,9 +319,12 @@ async def _teams(options, n):
         members = c.get("members") or []
         names = {m.get("userId"): m.get("displayName") or "" for m in members}
         others = [names[u] for u in names if u != me and names[u]]
+        title = c.get("topic") or ", ".join(others) or "Chat"
+        if title.casefold() in skip or str(c.get("id")).casefold() in skip:
+            continue
         unread.append(
             {
-                "chat": c.get("topic") or ", ".join(others) or "Chat",
+                "chat": title,
                 "from": names.get(sender) or "",
                 "preview": _text((last.get("body") or {}).get("content")),
                 "at": last["createdDateTime"],
