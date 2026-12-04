@@ -154,7 +154,7 @@ Functions (identical in Python and JS):
 
 | type | data |
 |---|---|
-| `source.changed` | `source`, `state`, `value` |
+| `source.changed` | `source`, `state`, `value` (omitted above 16 KB of JSON: `value_omitted: true`, `size`) |
 | `source.error` | `source`, `error` |
 | `action.done` / `action.failed` | `source`, `action`, `args`, `result` / `error`, `item` (if given) |
 | `card.tap` | `card`, `dashboard`, `item` |
@@ -471,6 +471,11 @@ Dependency groups. Tasks in the same group touch disjoint files and may run in p
 - Per in-use source, one task: the interval is `rules.resolve_value(settings.sourceEvery, ctx)` if that yields a value, else `resolve_value(src.every, ctx, "60s")`. It times out at `src.timeout` or `settings.sourceTimeout`, skips a run if the previous one hasn't finished, and backs off on errors (doubling, capped at 10 min, reset on success).
 - The cache entry is `{value, at, state: "ok" | "error", error, ms}`. Stale data is kept on error.
 - Emits `source.changed` only when the JSON-serialised value or the state changes, and `source.error` on failure.
+- **Decisions from the T10 review:**
+  - Config changes to a source cancel its in-flight run and wake the task.
+  - Settings changes and `context_changed()` (called by the API on client state, screen and settings changes) **wake** tasks to re-evaluate their interval. Nothing is restarted.
+  - Waits are anchored on the last run's start, with a 60 s recheck cap so `time.*` rules apply within a minute.
+  - `GET /api/live` sends values from the scheduler snapshot, not from bus events.
 - Config changes restart the affected tasks. Sources that stop being in use are paused after 30 s (to absorb dashboard flips).
 - Tests use fake runners and a fast clock (intervals of 0.05 s).
 - **Accept:** tests pass.

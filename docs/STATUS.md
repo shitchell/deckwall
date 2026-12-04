@@ -36,6 +36,7 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 - T11: use `httpd.content_disposition()` for zip downloads; pass `max_body=maxBodyMB*1024*1024` (default now 64).
 - T11: emit snapshots, not live dicts (e.g. `screen.changed`).
 - T11: §1.9's `settings.auth.pin` / `settings.node.token` now live in secrets (`_auth.pin`, `_auth.tokens`, `_node.token`, `_nodes.<name>.token`), per the §1.6 T6-review decisions. `undo()` returns None when empty → 409. Map albums `.status` errors straight through. Run config writes, album media and zip in the executor.
+- T11: call `scheduler.context_changed()` on `POST /api/client/state`, screen changes and settings changes. The server-side context must carry `screen.on`, `orientation` and similar keys from client reports. `/api/live` sends values from `scheduler.snapshot()`. Run `plugins.poll()` and `load_all()` in the executor (the swap is safe).
 - T13/T15: the checklist toggle action must send BOTH `id` and `text` (the server rejects stale ids with "checklist changed, refresh").
 - T16: plugin OPTIONS format is `{name: {type, default, label}}` (de facto, from the hackernews example).
 - T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
