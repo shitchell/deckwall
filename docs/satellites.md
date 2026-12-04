@@ -83,16 +83,31 @@ never contains a token:
    mkdir -p "$D"
    cp -r examples/satellite-work/config examples/satellite-work/plugins "$D"/
    ```
-2. Start it: `bin/deckwall serve --role satellite --data "$D" --port 8090`.
+2. Start it so the tablet can reach it over the LAN:
+   `bin/deckwall serve --role satellite --data "$D" --port 8090 --host 0.0.0.0`
+   (`0.0.0.0` is also the default). Binding the LAN is safe here because a satellite
+   requires auth on every route except `GET /api/health`. Bind `127.0.0.1` only when the
+   home node runs on the same machine.
 3. Set the six secrets (see above). Test each source with
    `POST /api/sources/{id}/test` on the satellite before you pair it.
-4. Generate the node token: `POST /api/auth/node-token` returns `{"token"}`. It's shown
-   only then. Once it's set, `/api/sources/{id}/run` requires `Authorization: Bearer <token>`.
+4. The node token: a satellite without one generates it on first start and `serve`
+   prints it **once to stderr** (never to the log), with a ready-made
+   `deckwall nodes pair ...` line. Treat that stderr as secret (see below). To replace
+   it, `POST /api/auth/node-token` (`{}` generates one) returns `{"token"}`, shown only
+   then; this call needs a session or API token. From then on every route but health
+   requires `Authorization: Bearer <token>` (or an API token / PIN session).
 
 ## Pairing from the home node
 
-1. On the home node: `POST /api/nodes/pair` with `{"name": "libre", "url": "http://<laptop-ip>:8090", "token": "<node token>"}`
-   (or `deckwall nodes pair libre http://<laptop-ip>:8090 <token>`).
+1. On the home node, either over the API:
+   `POST /api/nodes/pair` with `{"name": "libre", "url": "http://<laptop-ip>:8090", "token": "<node token>"}`,
+   or with the CLI, giving the token on **stdin** so it stays out of argv and shell
+   history: `deckwall nodes pair libre http://<laptop-ip>:8090 --server http://<tablet>:8088 < token-file`
+   (a third positional TOKEN argument also works but is visible to other users).
+   The token is stored in the home node's reserved secret `_nodes.libre.token`. Use
+   the satellite's **IP address** in the URL: IP literals always pass the satellite's
+   Host allowlist, while a hostname must be the satellite's node name, `<name>.local`,
+   or listed in its `settings.server.allowedHosts` (else 421).
 2. Add sources on the home node that point at the satellite with `"node": "libre"`. The
    home node then calls the satellite's `/api/sources/{id}/run` instead of fetching
    locally, so the source `id` must match one on the satellite. The easiest way is to copy
@@ -102,3 +117,32 @@ never contains a token:
    chip, `ado-items` as a list, `ado-builds` as a table with result chips.
 
 `GET /api/nodes` on the home node shows whether the satellite is `online`.
+
+## Notes from the first real run (2026-12-03/04)
+
+The work satellite has run on the laptop since the first night; the K88 paired with it
+on 2026-12-04 and shows live Jira and ADO data on its `work` dashboard.
+
+| Topic | What happened / what to do |
+|---|---|
+| Binding | It first ran on `127.0.0.1:8090` next to a local stand-in home node. For the tablet it was restarted on `0.0.0.0:8090`; unauthenticated requests get 401. |
+| Host allowlist | The tablet pairs by IP (`http://10.0.0.20:8090`), which always passes. Pairing by a hostname that isn't the node name needs `settings.server.allowedHosts` on the satellite, else 421. |
+| Pairing | Done with `POST /api/nodes/pair` on the tablet's API (over the LAN). `GET /api/nodes` on the tablet then shows `online: true`; the drawer shows node status too. |
+| Node name collision | The default node name is the hostname, so a home node and a satellite on the same machine are both `libre`. The example sets `node.name = "libre"` explicitly; give a same-machine home node a different `node.name`. (Follow-up: default to `<hostname>-<role>`.) |
+| ado-workitems links | The default WIQL is org-wide, so items from other projects linked to the wrong project. Fixed: links use each item's `System.TeamProject` (commit b2b0588). |
+| Empty ADO items | The default WIQL finds items *assigned to you*; if your work lives in Jira the card is empty. Set the source's `options.wiql`. |
+| Offline laptop | When the laptop sleeps or leaves the LAN, the tablet's satellite-backed cards go grey with their last value and a timestamp; they recover on their own. |
+| Testing | `POST /api/sources/{id}/test` on the **satellite** tests a source against the real service. On the home node, `test` runs locally even for a `"node"` source, so it can't exercise the satellite's plugins; after pairing, check the home node's `GET /api/values` (`state: ok`) instead. |
+
+### Secret values are never printed
+
+- Secrets go in with `deckwall secret set NAME --server http://127.0.0.1:8090` reading
+  the value from **stdin**, or `PUT /api/secrets/NAME`. They're never readable back
+  (only names), and resolved values are scrubbed from errors and test output.
+- The satellite's six secrets were imported from a staging JSON file by a script that
+  printed only names and value lengths. Never inspect a secrets file with
+  `cat`/`grep`/`sed` (masking regexes fail open: that is how work secrets leaked once).
+  Delete the staging file once imported.
+- The generated node token is printed to `serve`'s stderr on first start. Don't tail
+  that stream in a shared terminal or a Claude session; if it leaks, rotate it with
+  `POST /api/auth/node-token` and re-pair. (Follow-up: write it to a mode-600 file.)

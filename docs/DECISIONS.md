@@ -1,0 +1,933 @@
+# deckwall decision log
+
+Every product, design and engineering decision made for deckwall so far (v0 and v0.1, 2026-12-03 to 2026-12-04), consolidated from the design docs, the plans, the review notes in `docs/STATUS.md` and the commit history. The source documents still hold the full context. This file is the index.
+
+## How to read this
+
+- **Rationale** is quoted verbatim only where the source docs already quote Shaun. Nothing here paraphrases his reasons. Where he gave none, it says **TBD**.
+- In the design sessions, the option texts he picked were written by Claude. They are *not* his rationale.
+- **Decided by** marks decisions that Shaun did not make himself. Most were made by the orchestrator (the Claude session running the build) or a reviewer, during a task review. For those, the reason given is the orchestrator's technical reason, and "user rationale: TBD" means he hasn't confirmed it.
+- Superseded and rejected decisions are kept and marked.
+- Abbreviations used under **Source**:
+  - *design*: `docs/plans/2026-12-03-dashboard-design.md`
+  - *v0 plan*: `docs/plans/2026-12-03-v0-implementation.md`
+  - *v0.1 design*: `docs/plans/2026-12-04-v0.1-ui-design.md`
+  - *v0.1 plan*: `docs/plans/2026-12-04-v0.1-implementation.md`
+  - *STATUS*: `docs/STATUS.md` (including its history)
+
+Format of each entry:
+
+```markdown
+### <title>
+* **Status**: Accepted / Rejected / Deferred / Superseded by <x>
+* **Context**: …
+* **Decision**: …
+* **Rationale**: …
+* **Source**: <doc §/commit>
+```
+
+Contents: [Product and scope](#product-and-scope) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Awaiting rationale or confirmation](#decisions-awaiting-the-users-rationale-or-confirmation)
+
+---
+
+## Product and scope
+
+### What deckwall is for
+* **Status**: Accepted
+* **Context**: This started from the K88 handoff README. The goal there was a photo display plus a work dashboard, built on an old tablet.
+* **Decision**: deckwall is a photo slideshow plus a heavily customisable dashboard, with a "fallback shell" for arbitrary text. Its targets are Jira, pipelines, server stats, Teams/Outlook and formatted API results, with optional colours, backgrounds and corner chips.
+* **Rationale**: "i have a k88 tablet that is old and slow. i'd like to see if i can repurpose it as a minimal display for photos and a dashboard for work stuff, maybe light internet browsing if it's up to that as well. i'm super open to trashing the curent OS and setting something else up on there if that helps :)" / "dashboard should be heavily customizable to support a wide range of things + a fallback shell sort of thing to show arbitrary text pulled from various sources. but yeah, jira, pipelines, server stats, teams/outlook stuff, api request results (formatted), stuff like that. might be nice to allow optional custom colors/backgrounds and chips/icons in corners to help give extra info to what cards are at a glance"
+* **Source**: design §0
+
+### Pursue Plan A (stock Android + kiosk browser) before Plan B (flash LineageOS)
+* **Status**: Accepted. Plan B was never pursued; see [Plan B](#plan-b-flash-lineageos-141-via-edl).
+* **Context**: Plan B is blocked on a missing Nougat update zip, and it risks bricking the device.
+* **Decision**: Keep the tablet's stock Android 6.0.1, remove the bloat, and use a kiosk browser.
+* **Rationale**: "let's try plan a since it's quick and easy :p"
+* **Source**: design §7
+
+### Measure speed with a throwaway prototype before designing
+* **Status**: Accepted (done). Results are in design §0. The POC lives in `k88-tablet/poc/speed/` and was never evolved into v0.
+* **Context**: He interrupted the design questions to do this.
+* **Decision**: Build a throwaway POC: 10 public-API cards polling every 3 s, plus a crossfade slideshow.
+* **Rationale**: "i'd mostly like to check speed first before going too far down that road. i'd love to throw a quick prototype together that does basic api querying of soe random services freely available on the web and throws those in cards with frequent updates. say every ~3 seconds"
+* **Source**: design §7
+
+### A device-agnostic app, with nothing named after the K88
+* **Status**: Accepted
+* **Decision**:
+  - Nothing in the app is specific to the K88.
+  - Device material (adb helpers, the removed-package list, the boot script) lives in the separate `k88-tablet` repo.
+  - The product name appears only in human-facing strings, the CLI, `DECKWALL_*` env vars and config. Code identifiers and wire formats stay neutral, so a rename is a mechanical grep.
+* **Rationale**: "as a small note, k isn't the only target, just what i have. i would not name anything specific to the keighteight :p i don't want to name it __right__ now so as to not interrupt the planning; let's do that as a last step after this design review session"
+* **Source**: design §0, §7; v0 plan §0 (naming rule)
+
+### Name: deckwall (provisional)
+* **Status**: Accepted, provisional ("picked, may still change", not "settled")
+* **Context**:
+  - He rejected Latin names: "i don't think i want to do latin for this :p cardash or cardiosk or custdash or something".
+  - Claude recommended deckwall over cardrack, and he left the final pick to that recommendation.
+  - Availability on 2026-12-03: PyPI and npm free, `.com` taken.
+* **Decision**: The name is deckwall.
+* **Rationale**: "awesome, i like cardrack and deckwall more :) let's go with one of those" (the choice between the two: TBD / delegated)
+* **Source**: design §7
+
+### v0 scope: what was left out
+* **Status**: Deferred. The theme colour-picker UI was later delivered in v0.1 (theme editor).
+* **Decision**: These were out of scope for v0:
+  - drag-to-arrange layout editing (layouts are edited as JSON);
+  - form-based card and source editors;
+  - a theme colour picker;
+  - playlists, transitions other than fade, and the slideshow control strip;
+  - folder sync from satellites.
+* **Decided by**: orchestrator (Claude) when writing the v0 plan.
+* **Rationale**: Orchestrator: keep the overnight v0 to what the design marked as v0. User rationale: TBD.
+* **Source**: v0 plan §2
+
+### v0.1 guiding constraint: keep it lightweight
+* **Status**: Accepted
+* **Decision**:
+  - No new dependencies and no web fonts.
+  - CSS-only effects, with no JS animation loops.
+  - Respect `prefers-reduced-motion`.
+  - The glass blur can be switched off (`--glass-blur: 0`).
+* **Rationale**: "keep it lightweight for better performance on a wider range of devices, especially since old tablets seem a decent target for this sort of thing"
+* **Source**: v0.1 design §5; v0.1 plan
+
+### Everything configurable; if you'd have to ask, it's a setting
+* **Status**: Accepted
+* **Decision**:
+  - The standing rule: **if a behaviour would need a question to settle, it is a setting.**
+  - The CSS is driven by variables throughout, and themes are built on them.
+* **Rationale**: "a lot of this should be configurable via a settings page. esp if you have to ask :p and while we're on that topic, very variable-ized css with themes :)"
+* **Source**: design §2, §7
+
+---
+
+## Architecture
+
+### Run the server on the screen device itself (standalone)
+* **Status**: Accepted (running on the K88 since 2026-12-04)
+* **Context**: Earlier he had chosen "mix, and the page should allow configuring a remote server so i can switch between my work laptop or another on a whim. some kind of discovery might be nice if possible"
+* **Decision**: The screen device runs the full server (it is the **home** node). The browser loads `http://localhost:8088`.
+* **Rationale**: "how easy might it be to make this local? throw a legit server on here with a few credentials  and serve the page locally so the tablet is standalone?"
+* **Source**: design §1, §7
+
+### One server program, two roles (home and satellite)
+* **Status**: Accepted
+* **Decision**:
+  - The same code runs everywhere. The home node serves the UI and owns config and albums.
+  - A satellite has no UI. It supplies source values from its own plugins.
+* **Rationale**: "most flexible for data delivery and self-contained" (the "Both" answer: satellites plus switching the whole UI to another server)
+* **Source**: design §1, §7
+
+### Point the UI at another server (`serverUrl`)
+* **Status**: Superseded: removed in the final v0 review. The UI always talks to the server that served it.
+* **Context**: The design kept "point the UI at another server" as a browser-side setting, which was half of his "Both" answer.
+* **Decision**:
+  - The settings and albums pages are always same-origin. The dead `serverUrl` setting is gone, with a reset button for browsers that had one saved.
+  - A dashboard-only opt-in remains unwired in `api.js`. It would also need CORS on the server.
+* **Decided by**: orchestrator (Claude) during the final v0 review.
+* **Rationale**: Orchestrator: the setting was dead code that wasn't wired end to end. Supporting it needs CORS, which conflicts with the Origin checks. User rationale: TBD. **This reverses part of an answer he gave, so it needs his confirmation.**
+* **Source**: commits 6a8f8cf, 0dfb58b; STATUS log 04:15; README limitations
+
+### All data fetching happens server-side
+* **Status**: Accepted
+* **Decision**: The browser talks only to its own server, which fetches every source.
+* **Rationale**: This is the technical reason stated in the design, which he validated section by section: "This handles CORS, keeps credentials off the page, and avoids Android 6's certificate gaps." User rationale: TBD.
+* **Source**: design §1
+
+### Push, not poll: Server-Sent Events
+* **Status**: Accepted
+* **Decision**:
+  - The server runs each source on its interval and pushes only changed values over SSE (`/api/live`).
+  - The UI keeps the last data it received. A failing source greys out only its own cards.
+* **Rationale**: TBD (design, validated)
+* **Source**: design §1
+
+### Stack: Python 3.8 stdlib server, no-build ES-module UI, JSON config
+* **Status**: Accepted
+* **Context**: Termux's frozen repo ships Python 3.8.0, and compiling pip dependencies on it is fragile.
+* **Decision**:
+  - The server is Python 3.8 with the standard library only.
+  - The UI is native ES modules with no build step.
+  - Config is JSON files.
+  - The UI must run on Chromium 106.
+* **Rationale**: "because old tablet"
+* **Source**: design §4, §7
+
+### ImageMagick, not Pillow, for resizing
+* **Status**: Accepted
+* **Context**: He asked whether PIL was in the standard library. It isn't.
+* **Decision**: Photos are resized with the ImageMagick CLI (`magick` or `convert`) through `subprocess`. It is optional: without it, the original is served.
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: keeps `app/` stdlib-only, and ImageMagick installs from Termux's repo without compiling. User rationale: TBD.
+* **Source**: v0 plan §0, Task 7
+
+### Cards are declarative by default, with Python plugins for logic
+* **Status**: Accepted
+* **Rationale**: "sounded flexible for future stuffs"
+* **Source**: design §7
+
+### Plugins are hot-reloadable, the API covers everything, plus a CLI and a Claude card and canvas
+* **Status**: Accepted (plugin shipping: rejected, see below)
+* **Decision**:
+  - Plugins are watched and re-imported. A failed import keeps the old version.
+  - Every function is reachable through the HTTP API.
+  - A `deckwall` CLI wraps the API.
+  - Claude gets a `claude` card and a `claude` canvas dashboard.
+* **Rationale**: "i might consider letting plugins be hotloadable / reloadable and perhaps even support sending them over the wire from a satellite via pickle? and on the API, i'd want basically all functionality (including changing settings or even updating the current view) to be manageable by the api. it would be nice if i could say "hey claude, can you show me XYZ" on the dashboard? to that end... now that i think about it... a general ability for having a dedicated card for claude to update + some dedicated view that claude can switch to and update for me would be nice (using minimal contet from claude). maybe a cli to compliment the api? ight be worth brainstorming that a bit"
+* **Source**: design §4, §5, §7
+
+### Don't send plugins between nodes
+* **Status**: Rejected (plugin shipping, by pickle or otherwise)
+* **Context**: Pickle stores functions by reference, not their code. Unpickling network data is arbitrary code execution.
+* **Decision**: Satellites run their own plugins.
+* **Rationale**: "fair call on the pickle bit. i think let's just drop the addition of sending plugins over the wire. like you said, shouldn't be needed, satellites can just run the plugin theselves."
+* **Source**: design §7
+
+### One event bus, with `when` filters, replay and webhooks
+* **Status**: Accepted
+* **Decision**:
+  - Event IDs increase monotonically and persist across restarts (`.event-seq`).
+  - The server keeps a 2000-event buffer, so subscribers can reconnect with `since=`.
+  - Events are delivered by SSE, by `deckwall events watch`, and by webhooks.
+* **Rationale**: "can we also have a notifications api so that you can subscribe to specific events? the only thing i see really being relevant to a claude is soething like me checking off an item, but ore could coe alng"
+* **Source**: design §6, §7; v0 plan §1.5
+
+### Source actions make cards interactive
+* **Status**: Accepted
+* **Context**: Walking through his scenario showed that sources were read-only: "does our current design allow something like having a todo card, tapping it to show a full list, tapping a specific item to check it off as done, then returning the the main view through some gesture?"
+* **Decision**:
+  - Sources declare named server-side actions: http templates, `checklist.*` built-ins, or plugin `ACTIONS`.
+  - The UI updates optimistically and rolls back on failure. The source re-fetches afterwards.
+* **Rationale**: the scenario above.
+* **Source**: design §2, §7
+
+### A hand-written asyncio HTTP/1.1 transport
+* **Status**: Accepted
+* **Decision**: `app/httpd.py` is built on `asyncio.start_server`, with routing, keep-alive, chunked responses, SSE, hand-written multipart parsing (no `cgi`) and static mounting.
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: stdlib-only, plus SSE and streaming that `http.server` handles poorly. User rationale: TBD.
+* **Source**: v0 plan Task 5
+
+### Scheduler semantics (T10 review)
+* **Status**: Accepted
+* **Decision**:
+  - One task per **in-use** source. A source no screen uses is paused after 30 s, which absorbs dashboard flips.
+  - A config change cancels the in-flight run and wakes the task.
+  - Settings and client-context changes wake tasks to re-evaluate their interval. Nothing is restarted.
+  - Waits are anchored on the last run's start, with a 60 s recheck cap so `time.*` rules apply within a minute.
+  - Errors back off by doubling, capped at 10 min.
+  - `/api/live` sends values from the scheduler snapshot.
+* **Decided by**: orchestrator (Claude) during the T10 review.
+* **Rationale**: Orchestrator: correctness of `when`-driven intervals without restarts. User rationale: TBD.
+* **Source**: v0 plan Task 10; commits 870de48, 2806cb5
+
+### The live-stream contract (T13 review)
+* **Status**: Accepted
+* **Decision**:
+  - `ping` every 15 s, and the client watchdog reconnects after 40 s of silence.
+  - Reconnects pass `?last_event_id=N`, because EventSource can't set the header on a manual reconnect.
+  - A reconnect always starts with a fresh snapshot.
+* **Decided by**: orchestrator (Claude) during the T13 review.
+* **Rationale**: Orchestrator, technical: stated in the plan. User rationale: TBD.
+* **Source**: v0 plan §1.9; commit cfe835e
+
+### Upload body limit: `server.maxBodyMB`
+* **Status**: 200 was superseded by **64**.
+* **Context**: Uploads are held in memory at about twice their size, and the tablet has 2 GB of RAM.
+* **Decision**: The default is 64 MB.
+* **Decided by**: orchestrator (Claude) during the G2 (T5) review.
+* **Rationale**: Orchestrator: "uploads are held in memory at ~2x; the tablet has 2 GB". User rationale: TBD.
+* **Source**: commit 35ae944; v0 plan §1.6
+
+### Tablet memory and IO caps (final v0 review)
+* **Status**: Accepted
+* **Decision**:
+  - `source.changed` events carry the value inline only up to 2 KB of JSON; above that they carry `value_omitted` and `size`.
+  - One cached settings reader.
+  - Remote reads are capped, with a negative cache.
+  - At most 64 concurrent connections (503 with `Retry-After` beyond that).
+* **Decided by**: orchestrator (Claude) during the final v0 review.
+* **Rationale**: Orchestrator: a 2000-event buffer of large values and unbounded connections would pressure a 2 GB tablet. User rationale: TBD.
+* **Source**: commit dd9e4ea
+
+---
+
+## Data model and rules
+
+### Sources, cards, dashboards, themes, settings as JSON objects
+* **Status**: Accepted
+* **Decision**:
+  - Each object is one file under `config/`.
+  - Writes are atomic (temp file, fsync, rename).
+  - The last 100 changes are kept as backups, and `undo` restores them.
+  - Validation errors return 422. Unknown references are warnings, not errors.
+* **Rationale**: TBD (design, validated)
+* **Source**: design §2, §4; v0 plan §1.6
+
+### Settings raw/patch API; secret-ish values live in the secrets store (T6 review)
+* **Status**: Accepted
+* **Decision**:
+  - `GET /api/config/settings` returns `{raw, effective, problems}`.
+  - `PUT` replaces the settings, and `PATCH` deep-merges them (`null` deletes a key).
+  - The PIN hash, API tokens and node tokens live under reserved `_` secrets (`_auth.pin`, `_auth.tokens`, `_node.token`, `_nodes.<n>.token`). They never appear in settings, backups or API responses, and writing them into settings gets a 422.
+* **Decided by**: orchestrator (Claude) during the T6 review.
+* **Rationale**: Orchestrator: secrets must not leak through settings reads or backups. User rationale: TBD.
+* **Source**: v0 plan §1.6; commit e09b39f
+
+### `when` rules everywhere; the last match wins
+* **Status**: Accepted
+* **Decision**:
+  - Any setting or override can be a list of rules, each with an optional `when`. The last matching rule wins (VS Code keybinding semantics).
+  - Card `style`, chips and chrome styles merge every matching rule.
+* **Rationale**: "i rather like conditional settings? esp context-aware vscode style settings where certain settings only apply to certain contexts. i might look at adding that throughout, both in the normal settings and in the cards where it makes sense (e.g.: events) to satisfy things like "DO xyz ON tap IF card.is_fullscreen" or siilar (not that exact syntax but that effect/behavior). this could also extend to any of our other settings." "Last match wins" was confirmed with "perfect :)".
+* **Source**: design §2b, §7
+
+### A small, safe expression language, with Python and JS kept in step by shared vectors
+* **Status**: Accepted
+* **Decision**:
+  - The parsers are hand-written recursive descent: no `eval`, no `new Function`.
+  - There is one grammar spec (`spec/expr.md`), and both implementations must pass one JSON vector file each (`expr`, `rules`, `template`, `pick`, `duration`, `registry`).
+* **Rationale**: Design, validated. User rationale: TBD.
+* **Source**: design §2b; v0 plan §1.1, Task 2
+
+### Rule and expression clarifications (T2 review)
+* **Status**: Accepted
+* **Decision**:
+  - A `null` spec means "no rules", while `[null]` is an explicit null.
+  - `resolve_merge` merges an element's `value` when that value is an object.
+  - The right-hand side of `=~` / `!~` must be a string literal compiled at parse time, so data can never supply a regex. Patterns use a portable regex subset.
+* **Decided by**: orchestrator (Claude) during the T2 review.
+* **Rationale**: Orchestrator: deterministic cross-language behaviour; no regex injection from data. User rationale: TBD.
+* **Source**: v0 plan §1.2; commit 2d17fdf
+
+### `b64:` marker for Basic auth without code
+* **Status**: Accepted
+* **Decision**: In a rendered string, the first literal `b64:` base64-encodes everything after it. For example: `"Basic b64:{{secret:user}}:{{secret:pass}}"`.
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: Jira and ADO need Basic auth, and sources are declarative. User rationale: TBD.
+* **Source**: v0 plan §1.3
+
+### The UI chrome is rule-driven too (§2c)
+* **Status**: Accepted
+* **Decision**:
+  - Every chrome element has a stable name and takes `style` rules.
+  - `set` actions write `ui.*` keys, which `for` auto-reverts after a duration.
+  - Gestures can be scoped by `zone`.
+  - There is a raw CSS escape hatch and a `js` action.
+* **Rationale**: "i honestly would love, though, to let this be easily customized. wire in updating the css or maybe executing JS into our conditional language so that we can maybe tweak the rule as we go, e.g.: `opacity: 0` to start with, then if you swipe right the menu appears"
+* **Source**: design §2c, §7
+
+---
+
+## UI and gestures
+
+### Work in both orientations, with multiple switchable dashboards
+* **Status**: Accepted
+* **Rationale**: "i would rather it be able to work in both :) what i'd like for the webpage/webapp/dashboard is for it to generally be accomodating to portrait/landscape while also letting me create different dashboards / configurations so that i can further make sure -- if i want a particular orientation -- that my current layout fits what i'm looking for. ideally, i should be able to switch between layouts."
+* **Source**: design §7
+
+### Layout: a grid per orientation, with an auto-flow fallback
+* **Status**: Accepted
+* **Rationale**: "sounded the most modifiable without too much effort"
+* **Source**: design §7
+
+### Gestures: tap = card action, long-press = menus, plus a faint menu icon
+* **Status**: Accepted
+* **Context**: He weighed a double tap, a translucent icon and a bottom bar, then raised the conflict with tap-to-interact himself.
+* **Rationale**: "long press won't interfere with quick taps/presses on cards; faint icon is a tradeoff between not covering the UI and being able to see the menu icon."
+* **Source**: design §3, §7
+
+### Default dashboard swipes skip the screen edges and respect `ui.focused`
+* **Status**: Accepted
+* **Decision**: The dashboard swipe rules don't fire from a side edge or while a card is focused.
+* **Decided by**: orchestrator (Claude) during the v0 build.
+* **Rationale**: Orchestrator: Android owns the edges (design §3), and a focused card owns its swipes. User rationale: TBD.
+* **Source**: commit e9e7af4
+
+### Back out of a focused card: edge swipe + tap outside
+* **Status**: Accepted (rejected: a visible back button, pulling down on the title)
+* **Context**: On the K88, the system Back button takes two gestures.
+* **Decision**:
+  - A swipe in from the left or right edge unfocuses.
+  - So does a tap outside the card: the zoom margin is at least 48 px (`focus.margin`), over a dimmed backdrop.
+* **Rationale**: "there's no standard way to back out of a card built-in. i can use the device back, which is great, except that with this particular device the back button is hidden until i swipe up from the bottom to show the back/home/menu buttons. so it becomes two gestures -- swipe from buttom + tap back. it would be nice if there was some built-in gesture." For choosing these two: "i like them lol"
+* **Source**: v0.1 design §1, §5
+
+### A slide-in drawer and a card bottom sheet replace the dialog menus
+* **Status**: Accepted
+* **Decision**:
+  - The drawer comes in from the left. It holds the dashboards, a theme quick-pick, Photo frame, Settings, Albums, Refresh and node status.
+  - The card sheet holds Refresh, Focus, "Hide until tomorrow" and Edit card.
+* **Rationale**: "i would love the menu to slide in from the side, maybe material themed, and a full settings page and suchness."
+* **Source**: v0.1 design §2
+
+### The left-edge swipe also opens the drawer when no card is focused
+* **Status**: Accepted. On the K88, Fully Kiosk currently intercepts it; see [Fully Kiosk's left-edge swipe](#fully-kiosks-left-edge-swipe).
+* **Context**:
+  - The left edge was already excluded from dashboard swipes.
+  - It is the only quick way out of a bare photo-frame dashboard, where the menu icon is hidden.
+* **Decided by**: orchestrator (Claude) during the U3 review.
+* **Rationale**: TBD (it follows the drawer's "slide in from the side" behaviour)
+* **Source**: v0.1 design §5; commit f047da6
+
+### The theme quick-pick never silently replaces theme rules
+* **Status**: Accepted
+* **Decision**: If `settings.theme` is a rule list (e.g. by time of day), the drawer asks before replacing it with a single theme.
+* **Decided by**: orchestrator (Claude) during the U3 review.
+* **Rationale**: Orchestrator: a one-tap pick shouldn't destroy hand-written rules. User rationale: TBD.
+* **Source**: v0.1 design §5
+
+### Settings page: basic first, with an Advanced fold per section
+* **Status**: Accepted (rejected: a single global toggle, a separate advanced page)
+* **Rationale**: "we should separate simple/basic/common settings from everything else that would go under an advanced section". For per-section: "i could go either way... i think per-section keeps things a little more where i would expect to find them vs having theme in two places. i would tend to group things by category, not "advanced"ness"
+* **Source**: v0.1 design §3, §5
+
+### Common tasks count as "basic"
+* **Status**: Accepted (orchestrator decision based on his stated intent; confirm)
+* **Context**: The first settings build left Data sources, Nodes, Security and System with nothing basic, so setting a PIN or pairing a node sat under "Advanced".
+* **Decision**:
+  - Common *tasks* are basic content: PIN set/clear, the source list and Test, node pairing, backups and undo.
+  - Raw JSON editors, tokens, logs and plugins stay under Advanced.
+  - A group with nothing basic opens its fold automatically.
+* **Decided by**: orchestrator (Claude) during the U4 review.
+* **Rationale**: "we should separate simple/basic/common settings from everything else that would go under an advanced section"
+* **Source**: v0.1 design §5; commit d730738
+
+### Settings save on change, with Undo
+* **Status**: Accepted
+* **Decision**: Each control saves on change or blur through `PATCH /api/config/settings`, followed by a toast with Undo (`POST /api/config/undo`). Saves go through a queue.
+* **Rationale**: TBD (v0.1 design, approved)
+* **Source**: v0.1 design §3; commit bbcd715
+
+### Drag-to-arrange layout editing
+* **Status**: Deferred (since v0). Layouts are edited as JSON.
+* **Rationale**: TBD
+* **Source**: v0 plan §2; design §3
+
+---
+
+## Themes and visual
+
+### Hand-rolled Material 3 on deckwall's own variables
+* **Status**: Accepted (rejected: vendoring Beer CSS, Material Web/Lit)
+* **Context**: No build step, Chromium 106, a 2 GB tablet, and a theme editor that must control everything.
+* **Rationale**: "maybe material themed". For hand-rolled: "keep it lightweight for better performance on a wider range of devices, especially since old tablets seem a decent target for this sort of thing"
+* **Source**: v0.1 design §2, §5
+
+### The registry is the single source of truth, with human labels
+* **Status**: Accepted
+* **Decision**:
+  - `spec/registry.json` (served at `GET /api/registry`) gives every theme variable and setting a label, group, type, level and default.
+  - The settings page and theme editor are generated from it.
+  - Completeness tests fail when a CSS variable or setting has no entry, or when an entry's default differs.
+* **Rationale**: "anything with a variable should show up as editable. might not be bad if we also had lables for all of those so it's not a css variable name shown :p some map."
+* **Source**: v0.1 design §3, §5
+
+### Glass cards via `backdrop-filter`, with the blur as a variable
+* **Status**: Accepted
+* **Context**: `backdrop-filter` has been in Chromium since 76, so glass does work on WebView 106.
+* **Decision**: `--card-style: glass` uses `--glass-blur`, which can be 0. Browsers without `backdrop-filter` fall back to solid via `@supports`.
+* **Rationale**: "a translucency effected called "glass" would be nice with a blur, even if this particular browser doesn't support it"
+* **Source**: v0.1 design §2, §5
+
+### No blur behind glass cards that hold opaque views
+* **Status**: Accepted
+* **Decision**: Glass cards showing `slideshow`, `image` or `html` render solid, with no backdrop blur.
+* **Decided by**: orchestrator (Claude) during the U2 review.
+* **Rationale**: Orchestrator: opaque full-bleed views hide the glass, so a blur there would re-run on every crossfade frame for nothing (comment in `app/ui/css/base.css`). User rationale: TBD.
+* **Source**: commit ba9de69; `app/ui/css/base.css`
+
+### Gradients use 2 or 4+ colour stops, never exactly 3
+* **Status**: Accepted (2026-12-04)
+* **Context**:
+  - He found that the Glass preset's background gradient didn't show on the tablet. An earlier on-device check had reported it visible.
+  - Diagnosed on the device: on the K88's GPU (Adreno 405, WebView 106), any gradient with **exactly 3 colour stops** renders wrong, with the first segment drawn in the middle colour.
+  - The implicitly padded form `c 0, transparent 45%` also counts as 3 stops.
+* **Decision**:
+  - The built-in Glass preset uses 4 stops.
+  - A guard test (`tests/test_themes.py`) rejects 3-stop gradients in the built-in themes.
+  - Users are told to use 2 or 4+ stops. A theme-editor warning is a follow-up.
+* **Decided by**: orchestrator (Claude) after on-device diagnosis.
+* **Rationale**: Orchestrator: a GPU/driver quirk that can't be fixed from CSS, so it is avoided. User rationale: n/a (a platform limitation).
+* **Source**: commit d9844af
+
+### The background image sits in its own fixed layer
+* **Status**: Accepted
+* **Decision**: `--bg-image`, `--bg-dim` and `--bg-blur` are drawn by a fixed pseudo-element, so the background blur never re-rasterises the cards.
+* **Decided by**: orchestrator (Claude) in the v0.1 plan.
+* **Rationale**: Orchestrator: performance on the tablet's GPU. User rationale: TBD.
+* **Source**: v0.1 plan U2
+
+### Four built-in presets, read-only; editing one saves a copy
+* **Status**: Accepted
+* **Decision**:
+  - The presets are Midnight, Daylight, Glass and High contrast, in `app/themes/`.
+  - A `PUT` or `DELETE` of a preset id returns **409**, and the UI offers "Edit a copy".
+* **Rationale**: TBD (v0.1 design, approved)
+* **Source**: v0.1 design §3; v0.1 plan "Theme object"
+
+### A user theme with a preset's id overlays the preset
+* **Status**: Accepted
+* **Context**: v0 data dirs (including the K88's) already contained `themes/midnight.json` and `themes/daylight.json`. A plain "user file wins" rule would have hidden every new v0.1 variable from them.
+* **Decision**:
+  - The user file's `vars` win over the preset's, its `css` is appended after the preset's, and its other keys replace the preset's.
+  - The merged theme is served with `builtin: false`, `base` and `preset` (the bare built-in), so an editor can save only the user's changes.
+  - Deleting the overlay brings the preset back.
+* **Decided by**: orchestrator (Claude) during the U2 review.
+* **Rationale**: Orchestrator: v0 data dirs keep working and pick up the preset's newer variables. User rationale: TBD.
+* **Source**: commit ba9de69; `app/config.py` `overlay_theme`
+
+### `--card-style` is read from `:root` only
+* **Status**: Accepted (a known limitation)
+* **Decision**:
+  - The UI reads the resolved `--card-style` once per theme change and sets `data-card-style` on each card.
+  - A per-selector value in a theme's `css` is ignored. A card's own `style` still works.
+* **Decided by**: orchestrator (Claude) during the U2 review.
+* **Rationale**: Orchestrator: avoids a `getComputedStyle` per card per render on the tablet. User rationale: TBD.
+* **Source**: v0.1 plan U2; `docs/config.md` limitations
+
+### An fps overlay for on-device measurement
+* **Status**: Accepted
+* **Decision**: `?fps=1` on the dashboard, or the advanced setting `debug.fpsOverlay` (off by default), shows a `requestAnimationFrame` rate readout.
+* **Decided by**: orchestrator (Claude) in the v0.1 plan (U6).
+* **Rationale**: Orchestrator: measure glass and blur cost on the real device rather than guess. User rationale: TBD.
+* **Source**: v0.1 plan U6; commit 9972129
+
+---
+
+## Photos
+
+### Upload/download over the web, plain USB/SD access, folder sync from satellites (no rsync/SSH)
+* **Status**: Accepted. Folder sync is still deferred.
+* **Context**: "some way to easily upload/download new ones might be nice. it's got a microsd slot + card and usbc connection. i might support 2 (or since we're at it, just arbitrary multiple) dirs to choose from."
+* **Decision**:
+  - The `/albums` page handles upload, download (zip), create, rename and delete.
+  - Files dropped on the SD card are picked up by a periodic scan.
+  - The `album` source takes any number of albums.
+* **Rationale**: (for leaving out rsync/SSH) "unnecessary and potentially meh on different tablets."
+* **Source**: design §3, §7
+
+### Photos must be shrunk to screen size on the server
+* **Status**: Accepted
+* **Context**: Measured on the K88, a full-size 4895×3749 JPEG decode gave 10 fps with an 892 ms worst frame.
+* **Decision**:
+  - Screen-size and thumbnail copies are generated and cached (`albums.screenMax` 1280, `thumbMax` 320, quality 85).
+  - Originals are never touched.
+* **Rationale**: the measurement above (design §0). User rationale: TBD.
+* **Source**: design §0, §3b
+
+### Slideshow: minimal v0, designed for a richer future
+* **Status**: Accepted
+* **Decision**:
+  - v0 has the `album` source plus the slideshow view (fade, interval, duration, fit, order).
+  - A standalone slideshow is a `bare` dashboard with one card.
+  - Playlists, more transitions and the control strip come later, without config-shape changes.
+* **Rationale**: "i haven't thoroughly fleshed out the slideshow bit, and it's not something i want to invest too much time into for v0. but we should design around the general future state that is yet to be fleshed out: a standalone slideshow mode separate from dashboard (or i might solve that by creating a single dashboard with a single card for a slideshow), a card that supports a gallery sort of thing with transitions (card options for directories to pull from + transition mode + transition duration), the full slide show should probably be a bit more feature rich like play/pause, maybe allowing text-file playlist sort of things that include paths from different dirs, more to be determined."
+* **Source**: design §3b, §7
+
+### Photo fit setting: fit/fill, plus letterbox options
+* **Status**: Accepted (being implemented, 2026-12-04)
+* **Context**: He asked for a setting choosing how photo cards fit pictures:
+  - fit (contain) or fill (cover);
+  - for fit, what fills the empty space: black, transparency, or a blurred copy of the image.
+* **Decision**: As requested. The exact setting and option names are in `docs/config.md` once the work lands.
+* **Rationale**: TBD (the request itself is the context)
+* **Source**: the 2026-12-04 session; `docs/config.md`
+
+### Album uploads are checked and contained
+* **Status**: Accepted
+* **Decision**:
+  - The image format is checked by magic number, and the ImageMagick coder is forced, so a renamed file can't pick another decoder.
+  - Resizes run with bounded concurrency.
+  - Zips are streamed safely.
+  - Symlinks are contained to the albums root, and traversal is rejected.
+* **Decided by**: orchestrator (Claude) during the T7 review.
+* **Rationale**: Orchestrator: uploads are untrusted input on a LAN-open server. User rationale: TBD.
+* **Source**: commit 30af94e
+
+### A rename fallback when Python has no `os.link`
+* **Status**: Accepted
+* **Context**: This was found on the K88: Termux's Python has no `os.link` (Android forbids hard links), so photo upload returned 500.
+* **Decision**: Uploads use `os.link` (atomic, and fails if the target exists) where it is available, and fall back to an existence check plus `os.rename`.
+* **Decided by**: orchestrator (Claude) during the K88 deploy.
+* **Rationale**: a platform limitation. User rationale: n/a.
+* **Source**: commit 8864e86
+
+---
+
+## Security
+
+### Settings security: an optional PIN
+* **Status**: Accepted
+* **Decision**:
+  - With a PIN set, every write, plus the secrets, logs and token lists, needs a session cookie or an API token. Without a PIN, the home node is open.
+  - The PIN is stored as PBKDF2-HMAC-SHA256 with 200k iterations.
+  - Sessions last 365 days.
+* **Rationale**: "optional pin -- can trust the lan if wanted"
+* **Source**: design §3, §7; v0 plan §1.9
+
+### A home node without a PIN is open to the LAN
+* **Status**: Accepted (by the owner's decision above). **Confirm the posture:** without a PIN, anyone on the LAN can run command sources, which means shell access as the server's user.
+* **Decision**: The open-LAN posture stands. Browser-borne attacks are still blocked by the Host and Origin checks.
+* **Rationale**: "can trust the lan if wanted"
+* **Source**: v0 plan §1.9 (T11 security decisions); STATUS
+
+### Satellites always require authentication
+* **Status**: Accepted
+* **Decision**:
+  - Every satellite route except `GET /api/health` needs the node token as a Bearer, an API token, or a PIN session.
+  - The node token is generated on first start.
+* **Decided by**: orchestrator (Claude) during the T11 review.
+* **Rationale**: Orchestrator: satellites hold work credentials and run plugins with them. "Can trust the lan" was said about the home node. User rationale: TBD.
+* **Source**: v0 plan §1.9; commits ec66266, c2058bb
+
+### A Host allowlist (421) against DNS rebinding
+* **Status**: Accepted
+* **Decision**: `Host` must be an IP literal, `localhost`, the node name, `<name>.local`, or a name in `settings.server.allowedHosts`. Anything else gets 421.
+* **Decided by**: orchestrator (Claude) during the T11 review.
+* **Rationale**: Orchestrator: without it, any website could rebind a hostname to the tablet's IP and drive the API from the owner's browser. User rationale: TBD.
+* **Source**: v0 plan §1.9; commit ec66266
+
+### Origin and Content-Type checks (403/415) against CSRF
+* **Status**: Accepted
+* **Decision**:
+  - A non-GET request whose `Origin` differs from `Host` gets 403, and so does `Origin: null`.
+  - A non-JSON body gets 415. The only exception is multipart on the photo upload route.
+* **Decided by**: orchestrator (Claude) during the T11 review.
+* **Rationale**: Orchestrator: blocks cross-site writes and keeps sandboxed html cards off the API. User rationale: TBD.
+* **Source**: v0 plan §1.9; commit ec66266
+
+### Escalating, per-IP login throttling
+* **Status**: Accepted
+* **Decision**:
+  - Attempts are reserved before hashing.
+  - After every 5 wrong PINs, the IP is locked out for 30 s, then 60 s and so on, capped at 15 min, with 429 and `Retry-After`.
+* **Decided by**: orchestrator (Claude) during the T11 review.
+* **Rationale**: Orchestrator: a 4-digit PIN is brute-forceable without it. User rationale: TBD.
+* **Source**: `docs/api.md`; commit c2058bb
+
+### Secrets are write-only, scrubbed, and never resolved from reserved names
+* **Status**: Accepted
+* **Decision**:
+  - No endpoint returns a secret's value; only names are listed.
+  - Resolved secrets are scrubbed from errors and from test output.
+  - Reserved `_` secrets never resolve in templates.
+  - `secret set` reads the value from stdin, never from argv.
+* **Rationale**: Design constraint ("No secrets in logs or API responses"). User rationale: TBD.
+* **Source**: v0 plan §0, §1.9; commit 39f07bf
+
+### HTML from Claude/API renders sandboxed
+* **Status**: Accepted
+* **Decision**:
+  - HTML renders in `<iframe sandbox="allow-scripts" srcdoc>`, with no `allow-same-origin`, plus a CSP.
+  - The server rejects `Origin: null`.
+  - The `js` action exists only in settings. It is never accepted from show payloads, cards or satellites.
+* **Rationale**: "because easy and most flexible for claude" / "and richer outputs"
+* **Source**: design §2c, §5, §7; STATUS log 02:40
+
+### Kiosk client reports stay unauthenticated but strict
+* **Status**: Accepted
+* **Decision**: `POST /api/client/state` and `/api/client/event` work without a login even with a PIN set, so the kiosk never needs one. Their bodies are validated strictly (fixed keys, sizes, at most 64 tracked clients).
+* **Decided by**: orchestrator (Claude) during the T11 and final reviews.
+* **Rationale**: Orchestrator: a wall kiosk shouldn't have to log in. User rationale: TBD.
+* **Source**: `docs/api.md`; STATUS
+
+### The demo binds 127.0.0.1 by default
+* **Status**: Accepted
+* **Decision**: `scripts/serve-demo` binds `127.0.0.1` unless `--host` is given. `deckwall serve` itself defaults to `0.0.0.0`.
+* **Decided by**: orchestrator (Claude) during the final v0 review.
+* **Rationale**: Orchestrator: the demo has command sources and no PIN. User rationale: TBD.
+* **Source**: commit 0dfb58b
+
+### CLI tokens are bound to their server
+* **Status**: Accepted
+* **Decision**: Tokens in `~/.config/deckwall/cli.json` are stored per server URL and never sent to a server found by LAN discovery.
+* **Decided by**: orchestrator (Claude) during the T12 review.
+* **Rationale**: Orchestrator: a spoofed discovery packet must not harvest tokens. User rationale: TBD.
+* **Source**: commit 02f119b
+
+### A generated node token goes to a file, not stderr
+* **Status**: Deferred (a follow-up)
+* **Context**: An agent printed a satellite's generated token while tailing its stderr. The token was rotated immediately.
+* **Decision (proposed)**: `serve` writes the token to a mode-600 `DIR/node-token` and prints only the path.
+* **Decided by**: orchestrator (Claude), proposed in the final review.
+* **Rationale**: Orchestrator: stderr ends up in transcripts and logs. User rationale: TBD.
+* **Source**: STATUS
+
+---
+
+## Satellites
+
+### One `KIND` per plugin file
+* **Status**: Accepted
+* **Decision**: The ADO plugin is two files, `ado_workitems.py` (`ado-workitems`) and `ado_pipelines.py` (`ado-pipelines`). `jira.py` is `jira-search`. All three are read-only (no `ACTIONS`).
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: keeps the plugin contract simple. User rationale: TBD.
+* **Source**: v0 plan Task 18
+
+### Jira uses `/rest/api/3/search/jql`
+* **Status**: Accepted
+* **Decision**: The deprecated `/rest/api/3/search` endpoint is not used.
+* **Rationale**: Technical: Atlassian deprecated the old endpoint.
+* **Source**: `docs/satellites.md`
+
+### ADO work-item links use each item's own project
+* **Status**: Accepted
+* **Context**: Found in the first live run: the default WIQL is org-wide, so links built from the default project were wrong.
+* **Decision**: Each item's link is `{org}/{System.TeamProject}/_workitems/edit/{id}`.
+* **Rationale**: a bug fix.
+* **Source**: commit b2b0588
+
+### Satellites listen on 0.0.0.0 with token auth so the tablet can reach them
+* **Status**: Accepted (live since 2026-12-04)
+* **Context**:
+  - The laptop satellite first ran on 127.0.0.1 next to a local stand-in home node.
+  - The real tablet needs it on the LAN. The tablet reaches it by IP literal, which the Host allowlist always accepts.
+* **Decision**: The satellite serves `--host 0.0.0.0 --port 8090`. Every route except health requires the node token; unauthenticated requests get 401.
+* **Decided by**: orchestrator (Claude) during the K88 deploy.
+* **Rationale**: Orchestrator: safe because satellites always require auth. User rationale: TBD.
+* **Source**: STATUS log 07:30
+
+### The default node name is the hostname
+* **Status**: Accepted, with a follow-up open
+* **Context**: A home node and a satellite on the same machine collide (both are `libre`).
+* **Decision (proposed)**: Default to `<hostname>-<role>`. Until then, set `node.name` explicitly.
+* **Decided by**: orchestrator (Claude), proposed in the final review.
+* **Rationale**: Orchestrator: avoid the collision. User rationale: TBD.
+* **Source**: STATUS
+
+### The discovery tag is the one wire use of the product name
+* **Status**: Accepted
+* **Decision**: `DISCOVERY_TAG = "deckwall-node"` in `app/nodes.py`.
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: discovery packets must not collide with other apps.
+* **Source**: v0 plan Task 11
+
+### Satellite credentials are imported without being printed
+* **Status**: Accepted (process)
+* **Context**: An earlier credential-discovery agent printed work secrets into a transcript, because its masking regex failed. Those secrets still need rotating.
+* **Decision**: Secrets files are inspected only through a parser that prints names and value lengths, never with grep/cat/sed. The satellite's secrets were imported from `~/.config/deckwall/staging-secrets.json` this way.
+* **Decided by**: orchestrator (Claude) after the leak.
+* **Rationale**: Orchestrator: grep-and-mask fails open. User rationale: TBD.
+* **Source**: v0 agent brief; STATUS
+
+---
+
+## CLI and Claude channel
+
+### Minimal context for Claude: a short skill over the CLI, no MCP
+* **Status**: Accepted
+* **Decision**:
+  - `docs/claude-skill/SKILL.md` stays under 120 lines.
+  - `deckwall get screen` answers "what's on the tablet?" cheaply.
+  - `events watch` prints JSON lines for the Monitor tool.
+* **Rationale**: "(using minimal contet from claude)" (from the hot-reload/API/Claude quote above)
+* **Source**: design §5; v0 plan Task 12
+
+### `deckwall show` is temporary by default
+* **Status**: Accepted
+* **Decision**:
+  - A show takes over the screen with a countdown chip (default `15m`), then restores what was there before.
+  - `--pin` keeps it, and a tap dismisses it.
+  - `--canvas` uses the `claude` dashboard instead of an overlay.
+* **Rationale**: TBD (design, validated)
+* **Source**: design §5
+
+### How the CLI finds its server
+* **Status**: Accepted
+* **Decision**: It tries, in order:
+  1. `--server`
+  2. `$DECKWALL_SERVER`
+  3. `~/.config/deckwall/cli.json`
+  4. a 3 s UDP discovery
+  5. `http://localhost:8088`
+* **Rationale**: TBD (design, validated)
+* **Source**: design §5; v0 plan Task 12
+
+---
+
+## Dates and times
+
+### Template filter syntax: `strftime:'FMT'`, not a parenthesised call
+* **Status**: Accepted. The parenthesised syntax was dropped.
+* **Context**:
+  - He asked for an expression that puts the current date in a card's text, formattable with strftime, and sketched a parenthesised call syntax.
+  - He then said it needn't use parens and should match the existing filter syntax.
+* **Decision**: Every template context has `now` (epoch seconds). The new filters are `strftime:FMT`, `strftime_utc:FMT` and `tz:ZONE`, in the existing `name:arg` style.
+* **Rationale**: TBD (his instruction was to match the existing syntax; his words are in the 2026-12-04 session, not yet quoted in a doc)
+* **Source**: commit e7c8e16; `docs/config.md` templates
+
+### A world clock card (`clock` view) with one shared ticker
+* **Status**: Accepted
+* **Context**: He asked for Claude's recommendation for a world clock, then asked for it to be added.
+* **Decision**:
+  - A `clock` view shows rows of `{label, tz}`, an optional big local time and date, and offset/day hints.
+  - Cards whose templates use `now` re-render each minute, or each second for `%S`.
+  - One shared timer drives them all, and it stops when nothing is visible.
+* **Decided by**: orchestrator (Claude) designed it, and he approved adding it.
+* **Rationale**: TBD
+* **Source**: commit e7c8e16
+
+### Local `%Z` renders as `GMT±h`, the same on both sides
+* **Status**: Accepted
+* **Decision**: For local time, `%Z` is `UTC` at +0, otherwise `GMT+8`, `GMT-5` or `GMT+5:30`. This holds in both Python and JS.
+* **Decided by**: orchestrator (Claude) during the world-clock review.
+* **Rationale**: Orchestrator: platform zone names differ between Python and browsers (and on Android), and shared vectors need one answer. User rationale: TBD.
+* **Source**: commit e7c8e16; `app/template.py`
+
+### No silent UTC for unresolvable zones
+* **Status**: Accepted
+* **Decision**: An invalid zone, or an IANA name on the server (Python 3.8 has no `zoneinfo`), renders `""` and logs one warning per name. It is never guessed as UTC. Fixed offsets work on both sides. Times that fall in a DST gap are handled.
+* **Decided by**: orchestrator (Claude) during the v0.1 cross-module review.
+* **Rationale**: Orchestrator: a wrong time that looks right is worse than a blank. User rationale: TBD.
+* **Source**: commit c80940e
+
+### IANA zones work in the browser only
+* **Status**: Accepted (a known limitation)
+* **Decision**: Cards, chips and toasts accept IANA names (`Intl`). Server-side templates (sources, actions, webhooks) need fixed offsets.
+* **Rationale**: a consequence of the Python 3.8 stdlib constraint (no `zoneinfo`).
+* **Source**: `docs/config.md` templates
+
+---
+
+## Platform and device
+
+### Sideload everything; no Play Store login
+* **Status**: Accepted (done)
+* **Rationale**: "i haven't logged into the play store and would prefer to sideload if we can o avoid logging in"
+* **Source**: design §7
+
+### Remove all four bloat groups
+* **Status**: Accepted (done, via `pm uninstall -k --user 0`, because `pm disable-user` is refused to the shell on this ROM)
+* **Decision**: Remove the carrier/third-party apps, the update agents, the unused Google apps, and Play Services plus the Store. The list, and how to undo it, is in `k88-tablet/tablet/removed-packages.txt`.
+* **Rationale**: "to improve performance on an old device and lightly for security/privacy if unnecessary"
+* **Source**: design §7
+
+### Update System WebView from 46 to 106 by sideloading
+* **Status**: Accepted (done)
+* **Context**: WebView 46 lacks CSS custom properties and Grid. 106 is the last version supporting Android 6.
+* **Rationale**: "because the tablet asked us to? :p" (Fully Kiosk showed "Please update Android Webview (current ver. 46)")
+* **Source**: design §7
+
+### Install ISRG Root X1 as a user CA (accepting a screen-lock PIN)
+* **Status**: Accepted (done)
+* **Context**: Without it, every Let's Encrypt site fails in the WebView.
+* **Rationale**: "because ignoring SSL errors looks meh, and idek what "skipping browsing" means as an option -- like using a different path for the UI? like a native app? because that would be a lot less portale"
+* **Source**: design §7
+
+### Chromium 106 is the browser floor and a test target
+* **Status**: Accepted
+* **Decision**:
+  - UI code avoids anything newer than Chromium 106.
+  - Every e2e script runs on both the newest Playwright Chromium and a real Chromium 106 (`~/.cache/deckwall/c106`).
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: 106 is the K88 WebView's engine and the newest an Android 6 device can get. User rationale: TBD.
+* **Source**: v0 plan §0, Task 16; commit 50dcc6b
+
+### Start at boot: Termux:Boot only if its certificate matches Termux's
+* **Status**: Accepted (done: the certificates matched, and Termux:Boot is installed)
+* **Decision**:
+  - `scripts/deploy --install-boot` installs Termux:Boot only after the signing certificates compare equal.
+  - The supervisor script (`k88-tablet/tablet/deckwall-boot.sh`) takes a wake lock and runs a restart-on-crash loop.
+* **Decided by**: orchestrator (Claude) in the v0 plan.
+* **Rationale**: Orchestrator: a mismatched add-on can't share Termux's uid and fails to install. User rationale: TBD.
+* **Source**: design §4; v0 plan Task 17; STATUS log 07:30
+
+### Deploys never touch data
+* **Status**: Accepted
+* **Decision**:
+  - `scripts/deploy` swaps the code atomically.
+  - It seeds the data dir only when the dir doesn't exist, and never changes it after that.
+  - Its health check accepts only a freshly started server.
+* **Rationale**: Design: "It never touches config or albums." User rationale: TBD.
+* **Source**: design §4; `docs/deploy.md`
+
+### `scripts/deploy --worktree`
+* **Status**: Accepted
+* **Decision**: Ship the working tree (tracked plus untracked, not ignored files) instead of `git archive REF`.
+* **Decided by**: orchestrator (Claude) during the v0.1 U6 deploy.
+* **Rationale**: Orchestrator: deploy and measure on the device before committing. User rationale: TBD.
+* **Source**: `docs/deploy.md`; STATUS log 10:20
+
+### Fully Kiosk's left-edge swipe
+* **Status**: Open (awaiting the user)
+* **Context**: Fully takes left-edge swipes (at least 29 px in) for its own menu, so deckwall's left-edge swipe (drawer, Back) never reaches the page on the K88. The right edge, the ☰ icon and Android Back all work.
+* **Decision**: Not changed yet. There are two options:
+  1. turn off Fully's swipe-to-open-menu (a Fully setting);
+  2. widen deckwall's edge zone.
+* **Rationale**: TBD
+* **Source**: STATUS (K88 findings)
+
+### Plan B: flash LineageOS 14.1 via EDL
+* **Status**: Deferred (not pursued). Plan A met the goals: measured at about 61 fps on WebView 106.
+* **Context**: It needs a stock Nougat update zip that is missing from every archive found, and the EDL tool "can render your device permanently unusable".
+* **Rationale**: See Plan A above.
+* **Source**: `k88-tablet/README.md`
+
+---
+
+## Process
+
+### Throwaway POC kept separate from v0
+* **Status**: Accepted
+* **Decision**: `poc/` (in `k88-tablet`) was not evolved into deckwall. v0 was planned and built fresh.
+* **Rationale**: Shaun's standing preference (global CLAUDE.md): "Don't evolve a POC into production — keep a clean line between the two."
+* **Source**: design §8
+
+### Subagent-driven build; agents don't commit; the orchestrator reviews, then commits
+* **Status**: Accepted
+* **Decision**:
+  - Each task follows TDD, is black-formatted, and touches only its own files.
+  - A reviewer (and the orchestrator) reviews it before the orchestrator commits through the git wrapper.
+  - The "Decisions from the Tx review" blocks in the plans record what the reviews settled.
+* **Rationale**: He asked: "would you mind moving forward with the implementation plan and then delegating the implementation to subagents overnight?" (Rationale beyond that: TBD.)
+* **Source**: v0 plan §0, §4; v0 agent brief
+
+### Every commit on the branch passes the tests (bisectability)
+* **Status**: Accepted
+* **Decision**: Before the v0.1 merge, intermediate commits that didn't pass on their own were folded together, so the history bisects.
+* **Decided by**: orchestrator (Claude).
+* **Rationale**: Orchestrator: `git bisect` needs green commits. User rationale: TBD.
+* **Source**: commits f21e2ec, 6093c66
+
+### Decision records quote rationale verbatim
+* **Status**: Accepted
+* **Decision**:
+  - Use this file's format.
+  - Quote only his words, or write TBD. Never paraphrase his reasons.
+  - Label orchestrator decisions.
+  - Keep superseded entries.
+* **Rationale**: Shaun's global instruction: "Never infer, assume, or paraphrase rationale - misattributed or misinterpreted rationale can derail future planning"
+* **Source**: global CLAUDE.md; design §7 preamble
+
+---
+
+## Decisions awaiting the user's rationale or confirmation
+
+**Needs a decision:**
+1. **The Fully Kiosk left-edge swipe:** turn off Fully's swipe menu, or widen deckwall's edge zone?
+2. **The `serverUrl` removal**, which reverses half of the "Both" answer: confirm, or ask for it back (it needs CORS).
+3. **The open-LAN home node without a PIN**: confirm, or set a PIN on the tablet.
+4. **The default node name** `<hostname>-<role>`, and **the node token written to a file**: accept the proposed follow-ups?
+
+**Rationale TBD (orchestrator or reviewer decisions):**
+
+- *Security:* satellite auth always on; the Host allowlist; the Origin/Content-Type checks; login throttling; kiosk reports unauthenticated; demo on 127.0.0.1; CLI tokens bound to their server.
+- *Limits:* `maxBodyMB` 64; the 2 KB event values and 64-connection cap.
+- *UI:* common tasks are basic; the left-edge swipe opens the drawer; the quick-pick asks before replacing rules.
+- *Themes:* overlay themes; `--card-style` from `:root` only; no glass blur behind opaque views; no 3-stop gradients (a device quirk).
+- *Dates and times:* local `%Z` as `GMT±h`; no silent UTC; the world clock design; the `strftime:'FMT'` syntax (his words exist in the session and could be quoted here).
+- *Platform and build:* `--worktree`; Chromium 106 as a test target; ImageMagick over Pillow; the scheduler and live-stream semantics.
+- *Photos:* the photo fit setting (his request is the context; reason TBD).
+
+**Design items he validated without stating a reason (TBD):**
+
+- server-side fetching;
+- SSE push;
+- JSON config with backups;
+- `show` temporary by default;
+- the CLI server-resolution order;
+- read-only presets.

@@ -78,6 +78,24 @@ node's token (generated when not given), which a home node must present to `/run
  "plugins": [{"kind": "hackernews", "options": {...}, "actions": [], "file": "...", "error": null}]}
 ```
 
+**Themes** in `GET /api/config` include the four built-in presets (`app/themes/*.json`)
+with `"builtin": true`. A user theme whose id matches a preset is an **overlay**: it is
+served merged over the preset, with `"builtin": false`, `"base": "<preset id>"` and
+`"preset": {"label", "vars", "css"?}` (the bare built-in, so an editor can save only
+the user's changes). See `docs/config.md` → Themes.
+
+`GET /api/registry` → `spec/registry.json`: labels, groups, types, levels, defaults and
+help for every theme variable (`themeVars`) and setting (`settings`), with the missing
+`rule`/`json` defaults filled from the server defaults. Public (no auth, also under a
+PIN), `Cache-Control: public, max-age=300`. The settings page and theme editor are
+built from it.
+```json
+{"version": 1, "groups": {"themeVars": ["Background", "Cards", ...], "settings": ["Appearance", ...]},
+ "themeVars": {"--card-bg": {"label": "Card background", "group": "Cards", "type": "color",
+                             "level": "basic", "default": "#1b2130", "help": "..."}},
+ "settings": {"longPressMs": {"label": "Long-press time", "type": "number", "min": 200, ...}}}
+```
+
 `GET /api/config/{kind}/{id}` → the object (404 if absent; 404 for an unknown kind; 400
 for an invalid id). Kinds: `sources`, `cards`, `dashboards`, `themes`, `webhooks`.
 
@@ -91,7 +109,14 @@ curl -X PUT $S/api/config/sources/greet -H 'Content-Type: application/json' \
 
 `DELETE /api/config/{kind}/{id}` → `{"ok": true}` (404 if absent).
 
-`GET /api/config/settings` → `{"raw": {...stored...}, "effective": {...merged over the
+Built-in themes are read-only: `PUT` or `DELETE` of a preset id with no user overlay
+file → **409** `{"error": "theme 'glass' is built-in (read-only); save a copy"}`. Once an
+overlay file exists, `PUT` updates the overlay and `DELETE` removes it (bringing the
+preset back). The server-assigned keys `builtin`, `base` and `preset` are stripped from
+a theme `PUT`. Theme and settings writes also return registry type **warnings** (never
+errors) in `warnings`.
+
+`GET /api/config/settings` (open, `auth` left out when unauthenticated) → `{"raw": {...stored...}, "effective": {...merged over the
 defaults...}, "problems": [{"file": "cards/x.json", "error": "invalid JSON: ..."}]}`
 
 `PUT /api/config/settings` `{...}` replaces the stored settings; `PATCH` deep-merges a

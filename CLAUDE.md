@@ -1,47 +1,73 @@
-# deckwall — notes for Claude
+# deckwall: notes for Claude
 
-Self-hosted dashboard: a Python 3.8 stdlib server (`app/`) plus a no-build ES-module
-browser UI (`app/ui/`), a CLI (`bin/deckwall`) and an HTTP/SSE API.
+A self-hosted photo and dashboard kiosk. It has four parts:
+
+- a Python 3.8 stdlib server (`app/`);
+- a no-build ES-module browser UI (`app/ui/`);
+- a CLI (`bin/deckwall`);
+- an HTTP/SSE API.
+
+First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/projects/k88-tablet`.
 
 ## Read first
-- Current state, open items and the task board: `docs/STATUS.md`.
-- Design: `docs/plans/2026-12-03-dashboard-design.md` (§1–§6 before any task).
-- v0 plan: `docs/plans/2026-12-03-v0-implementation.md` (§0 ground rules and §1 shared
-  contracts are binding; §1 is what parallel tasks build against).
+- `docs/STATUS.md`: the current state, open items and follow-ups.
+- `CONTRIBUTING.md`: architecture, layout, constraints, how to add things, and the commit and decision process.
+- `docs/DECISIONS.md`: every decision, with its rationale.
+  - Check it before changing behaviour.
+  - Add an entry for any new decision.
+  - Quote Shaun only verbatim, or write TBD. Label orchestrator decisions as such.
+- Design history: `docs/plans/` (the v0 design, the v0 and v0.1 plans, the agent brief).
 
-## Run tests
-- Everything: `scripts/test` (Python unittest on 3.8.20, then `node --test`; exits non-zero
-  and names the failing suite).
-- One Python module: `~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_<x> -v`
-- One JS file: `node --test tests/js/<x>.test.mjs`
-- No network in tests: use local stub servers.
-- End-to-end browser run: `node tests/e2e/screenshot.mjs` (Chromium + playwright-core; see
-  `tests/e2e/README.md`). Not part of `scripts/test`.
+## Branches
+- `v0.1` is the current tip and contains all of v0.
+- `v0` ends at the v0.1 plan.
+- `main` holds only the initial design commit until v0.1 is merged.
+- Fetch and check which branch is newest before building on one.
 
-## Run the demo
-- `scripts/serve-demo [serve args]` copies `examples/demo` to `./data-demo` (or
-  `$DECKWALL_DEMO_DATA`) and serves it on 127.0.0.1:8088 (`--host 0.0.0.0` for the LAN).
-- Config format reference: `docs/config.md`.
+## Tests
+- Unit tests: `scripts/test` runs Python unittest on `~/.pyenv/versions/3.8.20`, then `node --test 'tests/js/**/*.test.mjs'`.
+  - One Python module: `~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_<x> -v`
+  - One JS file: `node --test tests/js/<x>.test.mjs`
+  - No network in tests: use local stub servers.
+- E2E: `tests/e2e/run-all.sh [name-filter]` runs every script on the newest Playwright Chromium **and** Chromium 106.
+  - Chromium 106: `~/.cache/deckwall/c106/chrome-linux/chrome`.
+  - playwright-core: `~/git/github.com/shitchell/playlite/node_modules/playwright-core`.
+  - E2E is not part of `scripts/test`. UI changes must pass on 106.
+- Format Python with `black`. The commit hook checks it.
 
 ## Hard constraints
-- **Python 3.8, stdlib only** in `app/`. No `match`, `X | Y`, runtime `list[str]` (unless
-  `from __future__ import annotations`), `removeprefix`/`removesuffix`, dict `|`,
-  `asyncio.to_thread`, `functools.cache`, `zoneinfo`. ImageMagick only via `subprocess`.
-- **Chromium 106** for UI code. No CSS nesting, `color-mix()`, `dvh`/`svh`/`lvh`, Popover
-  API, `:has()` in critical paths, View Transitions, `toSorted`/`toReversed`/`with`,
-  `Object.groupBy`.
-- **Naming rule:** "deckwall" appears only in human-facing strings, docs, `bin/deckwall`,
-  `DECKWALL_*` env vars and config. Code identifiers, the package (`app/`), cookie names,
-  wire event names and file formats stay neutral, so a rename is a mechanical grep. The
-  one allowed wire use is `DISCOVERY_TAG = "deckwall-node"` (`app/nodes.py`), the UDP
-  discovery tag.
-- **DRY:** one implementation per behaviour. The CLI and settings UI are clients of the
-  HTTP API, never of server internals. `expr` and `template` each have Python and JS
-  implementations tested against one shared vector file in `spec/`.
-- **Secrets** never appear in logs or API responses; they are write-only over the API.
+- **Python 3.8, stdlib only** in `app/`. Never use:
+  - `match`, `X | Y`, runtime `list[str]`;
+  - `removeprefix`, dict `|`;
+  - `asyncio.to_thread`, `functools.cache`, `zoneinfo`.
+
+  ImageMagick is called only through `subprocess`. Don't assume `os.link` exists, nor git or ImageMagick ≥ 7.1: Termux has none of them.
+- **Chromium 106** for UI code. Never use:
+  - CSS nesting, `color-mix()`, `dvh`/`svh`/`lvh`;
+  - the Popover API, View Transitions, `:has()` in critical paths;
+  - `toSorted`/`toReversed`/`with`, `Object.groupBy`.
+- **Registry rule:** every `--*` CSS variable and every `DEFAULT_SETTINGS` key needs an entry in `spec/registry.json`, with a human label, group, type, level and the same default as in `base.css` `:root` or `app/config.py`. The completeness tests fail otherwise. Edit the registry in small, targeted pieces.
+- **Naming rule:** "deckwall" appears only in human-facing strings, docs, `bin/deckwall`, `DECKWALL_*` env vars and config. Code identifiers, cookies, wire event names and file formats stay neutral. The one wire exception is `DISCOVERY_TAG = "deckwall-node"`.
+- **DRY:** the CLI and the settings UI are API clients. Shared languages (`expr`, `rules`, `template`, `duration`, `registry` checks) have Python and JS implementations that both pass one vector file in `spec/`.
+- **Secrets:**
+  - Never in logs, API responses or argv.
+  - Inspect a secrets file only with a parser that prints names and lengths, never with cat, grep or sed.
+  - UI text goes in with `textContent` only.
+
+## Device and deploy
+- `scripts/deploy --adb-termux [--worktree]` ships the code to the K88 and restarts the server under the Termux:Boot supervisor. `--worktree` ships uncommitted changes. Docs: `docs/deploy.md`.
+- On the K88, `~/projects/k88-tablet/tablet/tx '<cmd>'` runs a command in Termux.
+  - Logs: `~/deckwall-boot.log` and `~/deckwall-data/logs/server.log`.
+- **Fully Kiosk gotchas:**
+  - It takes left-edge swipes for its own menu, so deckwall's left-edge gestures never arrive. Test gestures with the right edge, or turn Fully's swipe off.
+  - `--open-fully` only loads the page once. Fully's Start URL is set by hand.
+- Never `pkill -f <pattern>` inside `bash -c`: it matches its own shell. Kill by PID, or put the command in a script file.
 
 ## Working rules
 - TDD: write the test, watch it fail, implement, watch it pass.
-- Touch only the files your task owns; report needed changes to other files instead.
+- Subagents don't commit. The orchestrator reviews, then commits through the `git` wrapper. Touch only your own files.
 - If the plan is wrong or impossible, say so with evidence instead of working around it.
-- Node 22's `node --test` takes glob patterns, not directories.
+- Doc owners:
+  - `docs/config.md` is the config reference.
+  - `docs/api.md` is the API reference; keep it in step with `app/api.py`.
+  - `docs/USER-GUIDE.md` is for owners.

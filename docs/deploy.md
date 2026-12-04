@@ -1,7 +1,10 @@
 # Deploying deckwall
 
 `scripts/deploy` ships the code to a device, seeds a data dir the first time, and
-restarts the server. Every mode runs the **same target-side script**; only the transport
+restarts the server. **Verified on the K88 (Android 6.0.1, Termux apt-android-5,
+Python 3.8.0) on 2026-12-04**, including `--install-boot` and `--worktree`. For a
+first-time Android install (Termux, Python, Fully Kiosk), start with
+[`USER-GUIDE.md`](USER-GUIDE.md#install-on-an-old-android-tablet). Every mode runs the **same target-side script**; only the transport
 differs:
 
 | Mode | Transport | Typical target |
@@ -15,7 +18,12 @@ scripts/deploy --adb-termux --albums-root /storage/542D-2B58/k88 --open-fully   
 scripts/deploy --ssh libre --port 8090 --data-dir '~/.local/share/deckwall-satellite'
 scripts/deploy --local --app-dir /tmp/dw-app --data-dir /tmp/dw-data --port 8099
 scripts/deploy --adb-termux --print-adb-steps --albums-root /storage/542D-2B58/k88  # dry run
+scripts/deploy --adb-termux --worktree    # ship uncommitted changes (measure on the device before committing)
 ```
+
+The usual K88 redeploy is just `scripts/deploy --adb-termux` (add `--worktree` for
+uncommitted work). It stops the boot supervisor, swaps the code, and starts the
+supervisor again, so the server stays supervised.
 
 ## Options
 
@@ -94,6 +102,8 @@ The script:
 3. compares the signing-certificate SHA-256s (via `apksigner`, then `keytool`, then
    `openssl` on the v1 signature block, whichever is available).
 
+On the K88 they **matched** (2026-12-04), and Termux:Boot is installed.
+
 **Only if they match**, it runs `adb install`, launches `com.termux.boot/.BootActivity`
 once (Termux:Boot only receives `BOOT_COMPLETED` after its first launch), and copies the
 boot script to `~/.termux/boot/deckwall` (mode 700). If they differ, or can't be read,
@@ -120,8 +130,36 @@ deploy's defaults.
 
 `--open-fully` runs
 `am start -a android.intent.action.VIEW -d http://localhost:8088/ -n de.ozerov.fully/.MainActivity`.
-This loads the page once. Fully's persistent **Start URL** has to be set by hand in
-Fully's settings (Web Content Settings → Start URL).
+This loads the page once. Change these by hand in Fully's settings:
+
+| Setting | Value | Why |
+|---|---|---|
+| Web Content Settings → **Start URL** | `http://localhost:8088/` | so Fully opens deckwall after a reboot or a crash |
+| the setting that opens **Fully's menu by swiping from the left edge** (its location varies by Fully version; Kiosk mode also disables it) | off | Fully takes left-edge swipes at least 29 px in for its own menu, so deckwall's left-edge swipe (drawer, and Back from a focused card) never reaches the page. Until it's off, use the right-edge swipe, the ☰ icon or Android Back. |
+
+Fully runs in the system WebView, so its engine is the sideloaded **WebView 106**.
+
+## Android findings
+
+- **No hard links.** Termux's Python on Android has no `os.link` (Android forbids
+  hard links), so album uploads fall back to `os.rename` after an existence check
+  (commit 8864e86). Code must not assume `os.link`, git, or ImageMagick ≥ 7.1 on the
+  device.
+- **The test suite runs on the device.** Ship the tests (`--worktree` includes them),
+  then `tablet/tx 'cd ~/deckwall-app && python -m unittest discover -s tests -t .'`
+  from the `k88-tablet` repo.
+- **Termux env over `run-as`.** See the section above; `k88-tablet/tablet/tx` wraps it
+  for interactive use.
+- **`termux-wake-lock` can fail when the supervisor is started via `run-as`** (by a
+  deploy). That is harmless: the lock taken at boot by Termux:Boot stays held.
+
+## Logs on the device
+
+| Log | Path (Termux home) | Read with |
+|---|---|---|
+| Supervisor (start/exit/restart lines + server stdout/stderr) | `~/deckwall-boot.log` (rotated at 1 MB to `.1`) | `tablet/tx 'tail -50 ~/deckwall-boot.log'` |
+| Server log | `~/deckwall-data/logs/server.log` (1 MB × 3) | `tablet/tx 'tail -50 ~/deckwall-data/logs/server.log'`, or `/settings` → System → Logs |
+| Deploy without a supervisor | `~/deckwall-app.log` | `tablet/tx 'tail ~/deckwall-app.log'` |
 
 ## Troubleshooting
 
@@ -131,3 +169,13 @@ Fully's settings (Web Content Settings → Start URL).
   `ss -ltnp` / `pgrep -af serve`.
 - Health check failed: the script prints the tail of `APP.log`. With the supervisor,
   read `~/deckwall-boot.log`. The server's own log is `DATA/logs/server.log`.
+- **Dashboard blank or "server unreachable" banner after a reboot:** check the
+  supervisor is running (`tablet/tx 'pgrep -af deckwall'`) and read
+  `~/deckwall-boot.log`. If Termux:Boot never ran, open the Termux:Boot app once (it
+  only receives `BOOT_COMPLETED` after a first launch), or re-run
+  `scripts/deploy --adb-termux`.
+- **Fully shows its own menu on a left-edge swipe:** see [Fully Kiosk](#fully-kiosk).
+- **Fully shows an old page after a deploy:** use the drawer's Refresh, or re-run
+  with `--open-fully`.
+- **`adb: no devices`:** USB debugging must be on and the laptop authorised; the K88's
+  serial is `b89fd8ef`.

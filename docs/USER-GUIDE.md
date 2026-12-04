@@ -1,0 +1,315 @@
+# deckwall user guide
+
+This guide covers installing and using deckwall, for whoever owns the screen. You don't need to be a developer to follow it.
+
+For every config field, see [`config.md`](config.md). For the reasons behind the design, see [`DECISIONS.md`](DECISIONS.md).
+
+Contents:
+- [What you need](#what-you-need)
+- [Install on a desktop or Linux box](#install-on-a-desktop-or-linux-box)
+- [Install on an old Android tablet](#install-on-an-old-android-tablet)
+- [First run and the demo](#first-run-and-the-demo)
+- [Using the dashboard](#using-the-dashboard)
+- [Photos and albums](#photos-and-albums)
+- [Themes](#themes)
+- [A tour of the settings page](#a-tour-of-the-settings-page)
+- [Adding cards and sources](#adding-cards-and-sources)
+- [Clocks and dates](#clocks-and-dates)
+- [Satellites](#satellites)
+- [PIN and security](#pin-and-security)
+- [Backups and undo](#backups-and-undo)
+- [Troubleshooting](#troubleshooting)
+
+## What you need
+
+| | Minimum | Notes |
+|---|---|---|
+| Server | Python **3.8** or newer | The server uses only Python's standard library, so there's no `pip install`. |
+| Photo resizing | ImageMagick (`magick` or `convert`) | Optional, but strongly recommended on tablets. Without it, the full-size photos are sent, and an old tablet stutters decoding them. |
+| Screen | Any browser as capable as **Chromium 106** (or a recent Firefox or Safari) | On Android, that means a kiosk browser running a System WebView ≥ 106. |
+| Disk | A few MB for the app | Plus your photos and their resized cache. |
+
+The server normally runs **on the screen device itself**, so the tablet works on its own. A browser on the same device opens `http://localhost:8088/`.
+
+## Install on a desktop or Linux box
+
+```sh
+git clone <deckwall repo> ~/deckwall && cd ~/deckwall
+mkdir -p ~/deckwall-data && cp -r examples/demo/config examples/demo/plugins examples/demo/todo.md ~/deckwall-data/
+bin/deckwall serve --data ~/deckwall-data --port 8088 --host 127.0.0.1
+```
+
+Then open `http://127.0.0.1:8088/`.
+
+- To use another machine's screen, bind the LAN with `--host 0.0.0.0`, which is the default. **Set a PIN first** (see [PIN and security](#pin-and-security)).
+- To run it as a service, any supervisor works: a systemd user unit, or a `while true; do …; sleep 2; done` loop.
+- `scripts/deploy --ssh HOST` or `scripts/deploy --local` installs the code and restarts the server for you. See [`deploy.md`](deploy.md).
+
+## Install on an old Android tablet
+
+deckwall's first device is an Android 6 tablet (a ZTE K88). This recipe works without root, a Play Store login or flashing.
+
+### 1. Termux (runs the server)
+
+Install Termux by sideloading it from its GitHub releases. Pick the build that matches your Android version:
+
+| Android | Termux build | Python you get |
+|---|---|---|
+| 5 or 6 | the **`apt-android-5`** build. Its package repo is frozen. | 3.8.0, which is enough |
+| 7 or newer | the normal (`apt-android-7`) build, from GitHub or F-Droid | current |
+
+**Install every Termux add-on (Termux:Boot) from the same source as Termux.** Add-ons must be signed with the same key. A mismatched add-on fails with `INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`.
+
+Then, in Termux, install the packages: Python, ImageMagick for photo resizing, and `procps` for `pkill`/`pgrep`, which deploy uses.
+
+```sh
+pkg install python imagemagick procps
+termux-setup-storage          # lets Termux read the SD card / shared storage
+```
+
+### 2. A kiosk browser
+
+Any full-screen browser works. **Fully Kiosk Browser** (sideloaded from its website) is what the K88 uses.
+
+- Set its **Start URL** to `http://localhost:8088/`.
+- **Turn off its swipe-from-the-left-edge menu.** Fully otherwise eats deckwall's left-edge swipe (see [Troubleshooting](#troubleshooting)).
+- Have it launch on boot.
+
+Fully renders with the **Android System WebView**. If it says "Please update Android Webview", update the WebView:
+
+- Android 5–6 tops out at **WebView 106**. Sideload `com.google.android.webview` 106.0.5249.126 (signed by Google, the same key as the system copy). Anything older than about 57 lacks CSS Grid and variables, and deckwall won't render.
+- Android 7 and newer can take newer WebView releases.
+- To undo the update: Settings → Apps → Android System WebView → Uninstall updates.
+
+### 3. The Let's Encrypt root (Android older than 7.1.1)
+
+Android versions before 7.1.1 don't trust **ISRG Root X1**, so every Let's Encrypt site shows an "SSL error" in the WebView. **deckwall itself doesn't need it**, because the server fetches all card data and Termux has its own up-to-date certificates. You only need the root for browsing other sites, or for `image` cards and links that point at Let's Encrypt hosts.
+
+To install it:
+
+1. Download `isrgrootx1.der` from letsencrypt.org.
+2. Go to Settings → Security → Install from storage.
+3. Android insists on a screen-lock PIN for any user CA.
+
+To undo it: Settings → Security → Trusted credentials → User.
+
+### 4. Get deckwall onto the tablet
+
+| Method | Steps |
+|---|---|
+| **With a computer, over USB (recommended)** | Enable USB debugging. From a checkout on the computer, run:<br>`scripts/deploy --adb-termux --albums-root /storage/XXXX-XXXX/photos --open-fully`<br>This copies the code to `~/deckwall-app`, creates `~/deckwall-data` from the demo, starts the server and opens Fully. It needs Termux to be a debuggable build; the GitHub builds are. |
+| **Start at boot** | Run `scripts/deploy --adb-termux --install-boot --boot-script <supervisor script>`. It installs Termux:Boot only when the certificates match, and adds a restart-on-crash supervisor. Open the Termux:Boot app once afterwards. Details: [`deploy.md`](deploy.md). |
+| **By hand, no computer** | In Termux: `pkg install git`, `git clone` the repo to `~/deckwall-app`, copy `examples/demo/{config,plugins,todo.md}` into `~/deckwall-data`, then run `~/deckwall-app/bin/deckwall serve --data ~/deckwall-data`. For start-at-boot, put that command (with `termux-wake-lock` first) in `~/.termux/boot/deckwall`. |
+
+**Photos on the SD card:** set `albums.root` to a folder on the card, for example `/storage/XXXX-XXXX/photos`. Each subfolder becomes an album. Deploy's `--albums-root` does this on the first deploy. Afterwards, change it in `/settings` → Photos → Advanced → Photo folder.
+
+## First run and the demo
+
+On a computer with the repo, `scripts/serve-demo` starts the demo at `http://127.0.0.1:8088/`, using a scratch data dir (`./data-demo`).
+
+The demo has three dashboards:
+
+| Dashboard | What it shows |
+|---|---|
+| `main` | Photos, Bitcoin, weather, a todo checklist, the ISS position, Hacker News, a dad joke |
+| `work` | A load average, a log tail and a world clock |
+| `photos` | A full-screen slideshow |
+
+Settings switch to `photos` at night (23:00–06:00) and to the Daylight theme by day. Everything in it is ordinary config you can change or delete.
+
+The data dir holds everything that is yours:
+
+- `config/`: your cards, sources, dashboards, themes and settings, as JSON;
+- `config/secrets.json`;
+- `albums/` (unless `albums.root` points elsewhere);
+- `plugins/` and `logs/`.
+
+Back it up by copying the directory. Deploys never touch it.
+
+## Using the dashboard
+
+| To… | Do this |
+|---|---|
+| Look closer at a card | **Tap** it. It zooms, keeping a margin you can tap. In a focused card, taps go to its items, for example ticking a todo. |
+| Go back | **Tap outside** the card, **swipe in from the left or right edge**, or press Android **Back**. |
+| Switch dashboards | **Swipe left or right** on the dashboard, but not from the very edge. |
+| Open the menu (drawer) | Tap the faint **☰** in the corner, **long-press** empty space, or **swipe in from the left edge**. |
+| Card actions | **Long-press** a card for its sheet: Refresh, Focus, Hide until tomorrow, Edit card. |
+| Photo-frame mode | Drawer → Photo frame, which switches to a `bare` full-screen photo dashboard. |
+
+The drawer has:
+
+- the dashboard list;
+- a **theme quick-pick**. If your theme is set by rules (for example day and night), it asks before replacing them;
+- Settings, Albums and Refresh (reload the page);
+- the status of paired satellites.
+
+A dashboard you pick by hand stays for 30 minutes (`screen.manualHold`). After that, the rules take over again.
+
+Card states:
+
+| What you see | Meaning |
+|---|---|
+| Live data | All good |
+| Greyed out, with a timestamp | Its source failed or its satellite is offline. You're seeing the last good value. |
+| A banner at the top | The page lost the server for more than 10 seconds |
+
+Every gesture is a rule in `settings.gestures`, so you can rebind or add any of them ([config.md → gestures](config.md#gestures-and-actions)).
+
+## Photos and albums
+
+- **Upload:** open `/albums` from any device on the network. Create an album, then drop photos on it or use the picker, which on a phone opens the camera roll. Or use `deckwall albums put ALBUM *.jpg`.
+- **SD card or USB:** copy photos straight into the albums folder. A scan picks them up within a minute (`albums.scanEvery`).
+- **Download** an album as a zip from `/albums`, or with `deckwall albums get ALBUM -o album.zip`.
+- **Resizing:** the server makes screen-size copies (`albums.screenMax`, 1280 px by default) and thumbnails, and caches them. Your originals are never changed.
+- **How photos fit** is set in `/settings` → Photos:
+
+  | Setting | Options |
+  |---|---|
+  | **Fit** | Shows the whole photo (contain) |
+  | **Fill** | Covers the card and crops the edges (cover) |
+  | **Empty space**, when fitting | Black, see-through, or a blurred copy of the photo |
+
+  A slideshow or image card can override both in its own `options`. See [config.md](config.md) for the exact option names.
+- **Slideshow card options:** `interval` (`20s`), crossfade `duration`, `order` (`sequential`, `shuffle` or `random`) and a `caption` template.
+- **Several albums in one slideshow:** list them in the `album` source's `albums`. Add `recursive: true` to include subfolders.
+
+## Themes
+
+Open `/settings` → **Appearance**.
+
+- **Pick a theme:** tap a preview tile. Every connected screen switches.
+- **Built-in themes:**
+
+  | Theme | Look |
+  |---|---|
+  | Midnight | dark |
+  | Daylight | light |
+  | Glass | frosted cards over a gradient |
+  | High contrast | |
+
+  You can't edit these directly. Use **Edit a copy**.
+- **The theme editor** shows every variable by a plain name (the CSS variable name is the small grey text), grouped as:
+  - Background, Cards, Text and fonts, Accent and status;
+  - Shape and spacing, Motion, Glass.
+
+  Basic settings show first, and the rest are under **Advanced**. A live preview updates as you edit. **Save** pushes the theme to every screen, and **Revert** drops unsaved edits.
+- **Background:** a colour, a gradient, or an image (**pick from album**, or a URL), with fit, dim and blur.
+- **Card styles:** solid, tonal, outlined or **glass**.
+  - Glass is translucent with a blur behind it. On a slow device, set *Glass blur* to `0px` to keep the look without the cost.
+  - Glass cards showing photos are drawn solid, because nothing is visible behind them.
+- **Themes by time of day:** set the theme to rules in `settings.theme`. For example: `["midnight", {"when": "time.hour in 7..18", "value": "daylight"}]`. A dashboard can also force its own theme.
+- **Gradients on old tablet GPUs:** use **2 stops, or 4 or more**, never exactly 3. The K88's GPU (Adreno 405) draws a 3-colour gradient's first part in the middle colour, so it looks wrong or flat. `#000 0, transparent 45%` also counts as 3 stops, because of the implied end.
+
+## A tour of the settings page
+
+`/settings` works from any browser on the network. The sections run down the left (along the top on a phone). Each shows its common settings and tasks, with an **Advanced** fold for the rest.
+
+| Section | Up front (basic) | Under Advanced |
+|---|---|---|
+| Appearance | Theme picker and editor | Theme rules, menu-button corner and style, chrome styles |
+| Dashboards | Default dashboard | Manual-choice hold time, message overlay time and history, raw JSON, "why is this active?" |
+| Cards | Focused card size | Zoomed card margin, card JSON editors |
+| Data sources | Source list and **Test** (raw response next to the picked value) | Interval override rules, time limit, raw JSON |
+| Photos | **How photos fit**, **empty space when fitting** | Photo folder, resized-photo folder, sizes, quality, scan interval |
+| Gestures | Long-press time, swipe distance | Gesture rules |
+| Nodes | Pair a satellite, node status | Discovery, device name and role |
+| Security | Set or clear the PIN | Session length, API tokens |
+| System | Backups and **Undo** | Logs, plugins and their errors, port, upload limit, extra host names, frame-rate overlay |
+
+Changes save as you make them. Each save shows a toast with **Undo**.
+
+## Adding cards and sources
+
+A **source** fetches data. A **card** shows it. A **dashboard** places cards. For example, to add a weather card:
+
+1. **Add the source.** In `/settings` → Data sources → Advanced, or `deckwall config set sources weather @weather.json`:
+   ```json
+   {"id": "weather", "kind": "http", "every": "10m",
+    "request": {"url": "https://api.open-meteo.com/v1/forecast?latitude=14.6&longitude=121.0&current=temperature_2m"},
+    "pick": "$.current.{temp: temperature_2m}"}
+   ```
+   Press **Test** to see the raw response next to the picked result.
+2. **Add the card:**
+   ```json
+   {"id": "weather", "source": "weather", "view": "bignum", "title": "Manila",
+    "options": {"unit": "°C"}, "style": [{"when": "data.temp > 32", "--card-bg": "#6b2a1d"}]}
+   ```
+   `bignum` wants a number or `{value, unit, label}`. With the `pick` above, use `"view": "template"` with `"template": "{{data.temp}}°C"`, or pick a bare number: `"pick": "$.current.temperature_2m"`.
+3. **Put it on a dashboard:** add `"weather"` to the dashboard's `cards`. On a dashboard with a grid layout, also give it a place: `"weather": [col, row, colspan, rowspan]`.
+
+**Other source kinds:**
+
+| Kind | What it does |
+|---|---|
+| `command` | Runs a shell command, e.g. `cat /proc/loadavg` |
+| `file` | Reads a file. A markdown checklist becomes a tickable todo list. |
+| `static` | A fixed value |
+| `album` | Photos |
+| `plugin` | A Python plugin, for logic or several API calls |
+
+Credentials go in **secrets**, never in config. Set one with `deckwall secret set jira_token` (the value comes from stdin) or in `/settings`, and reference it as `{{secret:jira_token}}`. More in [config.md](config.md#sources).
+
+## Clocks and dates
+
+- **A world clock card:**
+  ```json
+  {"id": "world", "view": "clock", "title": "World clock",
+   "options": {"showLocal": true, "showDate": true,
+               "zones": [{"label": "Manila", "tz": "Asia/Manila"}, {"label": "Taipei", "tz": "Asia/Taipei"}]}}
+  ```
+  Each row shows the time, plus hints like `+13h` and `tomorrow`.
+- **Dates in any text:** `{{ now | strftime:'%a %d %b, %H:%M' }}` works in titles, chips and `template` cards.
+  - For another zone: `{{ now | tz:'Asia/Manila' | strftime:'%H:%M %Z' }}`.
+  - Cards that show the time refresh themselves each minute, or each second if the format has `%S`.
+- **On the server side** (source URLs, webhooks), use fixed offsets like `tz:'+08:00'`. Zone names such as `Asia/Manila` only work in the browser. On the server they render blank, never as a wrong time.
+
+## Satellites
+
+A satellite is a second copy of deckwall running on another computer, for example your work laptop. It fetches data the tablet shouldn't hold credentials for, such as Jira or Azure DevOps, and the tablet only ever sees the results.
+
+1. On the laptop, run `bin/deckwall serve --role satellite --data ~/deckwall-satellite --port 8090`. Note the **node token** it prints once.
+2. Give it its credentials with `deckwall secret set …`, and add its sources (`examples/satellite-work/` has Jira and ADO ready-made).
+3. On the tablet, go to `/settings` → Nodes → pair, giving a name, `http://<laptop IP>:8090` and the token.
+4. Add sources on the tablet with `"node": "<name>"` and the same id.
+
+When the laptop sleeps or leaves the network, those cards go grey and recover on their own. Full guide: [`satellites.md`](satellites.md).
+
+## PIN and security
+
+- **With no PIN, anyone on your network can change anything**, including command sources, which run shell commands. That's fine on a network that's only yours. Otherwise, set a PIN in `/settings` → Security.
+- With a PIN, the settings and albums pages ask for it once per browser (sessions last a year). The kiosk screen itself never needs it. The CLI uses `deckwall login --server http://tablet:8088`.
+- Satellites always require their token.
+- Pages from other websites can't reach deckwall, even from inside your network: the Host and Origin checks block them.
+- Secrets can be written but never read back.
+- Wrong PINs are throttled: after 5 tries, a lockout starts at 30 s and grows to 15 min.
+
+## Backups and undo
+
+Every change made through the settings page, the CLI or the API is backed up. The last 100 are kept.
+
+To undo the most recent change, use any of:
+
+- the toast's **Undo**;
+- `/settings` → System → Backups;
+- `deckwall config undo`.
+
+Repeat to go further back. Hand edits to the JSON files aren't backed up, so copy the data dir first.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| **A card is blank** | Check it has a `source` that exists and is on a visible dashboard (sources are only polled while shown). Check the view matches the data shape (`bignum` wants a number). `/settings` → Data sources → **Test** shows the raw and picked value. A `pick` that matches nothing gives `null`. |
+| **A card is grey, with a time** | Its source is failing, and you're seeing the last good value. Test it in `/settings`. The error says what went wrong, with secrets removed. If the source runs on a satellite, check the satellite is up: `/settings` → Nodes, or the drawer. |
+| **An error state on a satellite card** | `HTTP 401` means bad credentials. An HTML sign-in page from ADO means a wrong or expired PAT. `missing secret 'x'` means a secret isn't set. |
+| **The left-edge swipe does nothing (Fully Kiosk)** | Fully uses left-edge swipes for its own menu. Turn that off in Fully's settings, or use the right-edge swipe, the ☰ icon or Android Back. |
+| **The server doesn't start at boot (Android)** | Open the **Termux:Boot** app once (it only runs at boot after a first launch). Check `~/deckwall-boot.log` in Termux. Re-running `scripts/deploy --adb-termux` starts the server either way. Also check Fully's Start URL is `http://localhost:8088/`. |
+| **"SSL error" in the browser on old Android** | Install the Let's Encrypt root ([above](#3-the-lets-encrypt-root-android-older-than-711)). This never affects deckwall's own cards. |
+| **The page looks unstyled or broken on a tablet** | The WebView is too old: update it (Android 5–6: up to 106). |
+| **A gradient looks wrong or flat on the tablet** | Use 2 or 4+ colour stops, not 3 ([Themes](#themes)). |
+| **Photos stutter or the slideshow is slow** | Install ImageMagick, so photos get resized. Lower `--glass-blur` or `--bg-blur`. Add `?fps=1` to the dashboard URL to see the frame rate. |
+| **Upload fails** | Only JPEG, PNG, GIF, WebP and BMP files are accepted (HEIC is not: convert those first). Uploads larger than `server.maxBodyMB` (64) are refused. |
+| **"Misdirected request" (421)** | You reached the server by a name it doesn't know. Use its IP, or add the name to `settings.server.allowedHosts`. |
+| **I broke the config** | Run `deckwall config undo`, or `/settings` → System → Backups. Files that aren't valid JSON are ignored and listed in `/settings`. |
+| **Logs** | `/settings` → System → Logs, or `DATA/logs/server.log`. On the tablet, there's also `~/deckwall-boot.log`. |

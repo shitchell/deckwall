@@ -1,81 +1,158 @@
-# deckwall build status (v0, v0.1)
+# deckwall status
 
-Live board for the v0 overnight build (2026-12-03 → 04) and v0.1 (2026-12-04). Newest at top of "Log".
+As of 2026-12-04. **v0.1** is at the tip of branch `v0.1`.
+
+**Branches:**
+
+| Branch | State |
+|---|---|
+| `main` | Holds only the initial design commit |
+| `v0` | Ends at the v0.1 plan |
+| `v0.1` | Contains all of v0 |
+
+Merging `v0.1` to `main` is the orchestrator's wrap-up step. Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 
 ## Open items for Shaun
-- ✅ **On the K88 (2026-12-04 morning):** deployed and running from Termux under the Termux:Boot supervisor (cert matched; reboot untested). 3 photos in album `photos`. Paired with the laptop satellite `libre`, now on the LAN at 10.0.0.20:8090 (token required; unauthenticated gets 401), so the work dashboard shows live Jira and ADO data. Those cards go grey when the laptop is away or asleep. The `~/Pictures` copies from the speed test were deleted from the SD card at your request.
-- Found on the device: Termux's Python has no `os.link` (Android forbids hard links), so photo upload 500'd. Fixed with a test (rename fallback).
-- ✅ **Live now on this laptop:** home node http://127.0.0.1:8088/ (tablet stand-in) + work satellite `libre` on :8090 (127.0.0.1 only), serving REAL Jira (20 issues) and ADO builds (10, one failed) on the `work` dashboard. Screenshots: `~/.local/share/deckwall-home/screenshots/` (kept out of git — work data). Running as PIDs 815906 (satellite :8090) and 815908 (home :8088), started with nohup from the repo with `bin/deckwall serve [--role satellite] --data ~/.local/share/deckwall-{satellite,home} --port … --host 127.0.0.1`; output in each data dir's serve.out/serve.err; they won't survive a reboot.
-- ADO work items card is empty because nothing is assigned to you in ADO (you track work in Jira). Give the satellite's `ado-items` source a different `wiql` if you want it populated.
-- Another self-inflicted token print: the T18B agent printed the satellite's own auto-generated node token while tailing its stderr. It was rotated immediately (the old token gets 401). Follow-up: `serve` should write the generated node token to a mode-600 file (`DIR/node-token`) and print only the path.
-- Default node name = hostname, so home and satellite on the same machine collide (`libre`). The tablet will have a different hostname, but the default should probably be `<hostname>-<role>`.
-- Security posture to confirm: the home node with no PIN lets anyone on the LAN run anything (command sources via the API), per your "can trust the lan if wanted". Browser-based attacks (rebinding, CSRF) are blocked by the Host and Origin checks. Satellites always require their token. Set a PIN on the tablet if the Wi-Fi isn't yours alone.
-- With a PIN set: the settings and albums pages show a login box and retry after it; dashboard actions toast "login required — open /settings"; the kiosk's own client reports stay unauthenticated by design (sessions last 365 days).
-- ⚠️ **Rotate leaked work secrets.** The credential-discovery agent printed them into the session transcript (masking regex failed): WORK_AZURE_PAT/AZURE_PAT, JIRA_TOKEN/JIRA_PAT, CLIENT_AZURE_PAT, TAILSCALE_TOKEN, AZURE_EMAIL_CLIENT_SECRET, plus an old commented-out AZURE_PAT. The local log copies are scrubbed, but the values already reached the model API. Rotating the Jira or work PAT means re-staging them for the satellite.
-- This laptop's `~/.config/jira/config` token is stale (it differs from work-laptop's JIRA_TOKEN). Left unchanged.
-- The K88 died (battery) at ~23:30. Task 17 (deploy) is deferred until it's charged.
-- Manual step after the deploy: set Fully Kiosk's Start URL to `http://localhost:8088/`.
 
-## Task board
-| T | name | state |
-|---|---|---|
-| 1 | scaffold | ✅ 30f1041 |
-| 2 | expr + rules | ✅ e8cea30 |
-| 3 | template + pick | ✅ b8875c4 |
-| 4 | events | ✅ 1d13ca7 |
-| 5 | httpd | ✅ 61a348c |
-| 6 | config | ✅ 3f93a2e |
-| 7 | albums | ✅ 30af94e |
-| 8 | sources + actions | ✅ 39f07bf |
-| 9 | plugins | ✅ e7db839 |
-| 10 | scheduler | ✅ 2806cb5 |
-| 11 | api/server | ✅ c2058bb |
-| 12 | cli | ✅ 02f119b |
-| 13 | ui core | ✅ d86955b |
-| 14 | views | ✅ d86955b |
-| 15 | gestures/demo | ✅ d86955b |
-| 16 | settings/e2e | ✅ 6ebbbe7 |
-| 17 | deploy K88 | A ✅ adb643d; device run waits for the tablet |
-| 18 | work satellite | ✅ A 6ce2b0e, B live run + fix b2b0588 |
+**Security**
+- ⚠️ **Rotate the leaked work secrets.** A credential-discovery agent printed these into a session transcript because its masking regex failed:
+  - `WORK_AZURE_PAT`/`AZURE_PAT`
+  - `JIRA_TOKEN`/`JIRA_PAT`
+  - `CLIENT_AZURE_PAT`
+  - `TAILSCALE_TOKEN`
+  - `AZURE_EMAIL_CLIENT_SECRET`
+  - an old commented-out `AZURE_PAT`
 
-## v0.1 task board
-| U | name | state |
-|---|---|---|
-| 1 | registry | ✅ 96f3239 |
-| 2 | visual system + presets | ✅ ba9de69 |
-| 3 | drawer, sheets, back gesture | ✅ 8010e24 |
-| 4 | settings page | ✅ bbcd715 |
-| 5 | theme picker + editor | ✅ 9885ecf |
-| — | world clock, strftime/tz, ticker | ✅ ae189c0, 5468edf |
-| — | config/api support (presets, overlays, focus margin) | ✅ 6b36c09 |
-| 6 | e2e, docs, fps overlay, K88 deploy | ✅ (uncommitted at time of writing) |
+  The local log copies are scrubbed, but the values have already reached the model API. Rotating the Jira or work PAT means setting it again on the satellite (`deckwall secret set jira_token --server http://127.0.0.1:8090`, with the value on stdin).
+- **Delete the staging secrets file** `~/.config/deckwall/staging-secrets.json`. The satellite's secrets were already imported from it, and nothing reads it any more.
+- **Confirm the security posture.** A home node with no PIN lets anyone on the LAN run anything, including command sources, per your "can trust the lan if wanted". The Host and Origin checks block browser-based attacks, and satellites always require their token. If the tablet's Wi-Fi isn't yours alone, set a PIN in `/settings` → Security.
 
-## K88 findings (v0.1 deploy)
-- **Fully Kiosk takes left-edge swipes** for its own menu, at least 29 px in, so deckwall's left-edge swipe (drawer / Back) never reaches the page on the tablet. The right-edge swipe Back works, and so do the ☰ icon and Android Back. Fix on the device: turn off Fully's swipe-to-open-menu (it's a Fully setting, or Kiosk mode), or widen deckwall's edge zone. Not changed.
-- The `world` clock card was added to the tablet's `work` dashboard (landscape grid 5×3, world in column 5; portrait grid 2×8, world in rows 7–8). In portrait the big local time is clipped under the card title: the clock view overflows a 2-row slot when `showLocal` + `showDate` + 3 zones are all on.
-- The `iss` source times out on the tablet (its card shows `*, *`); the BTC unit is clipped (`US`) in a 1×1 portrait card; the Jira count chip sits under the ☰ icon.
+**The tablet (Fully Kiosk)**
+- **Turn off Fully Kiosk's left-edge swipe menu.** Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. The alternative is to widen deckwall's edge zone (your call; see DECISIONS).
+- **Set Fully's Start URL** to `http://localhost:8088/` (Fully settings → Web Content Settings → Start URL). Deploy only opens the page once.
 
-## v0.1 follow-ups (from the final cross-module review)
-- DRY: one outbound HTTP helper (sources/webhooks/nodes); `parse_duration(x, default=)` instead of four fallback copies; shared JS helpers (`isObj` ×7, dashboard list, a `page.js` for the settings/albums helpers, `api.sendForm`).
-- Trim the tolerant shape handling in `app.js`/`chrome.js` now that the live contract is pinned; rename `visible_cards` (it carries source ids); rename the `__dw*` DOM expandos (a grep for the name won't find them).
-- A shared context test-vector file so the server and client `when` contexts can't drift.
-- A fake clock for `test_scheduler` (12 s of real sleeps; could get flaky on slow machines); silence the BrokenPipe noise in the `test_sources` stub.
+**The laptop servers**
+- **They run under `nohup`**, so they won't survive a reboot:
+
+  | Role | Address | Data dir | PID |
+  |---|---|---|---|
+  | Satellite | `0.0.0.0:8090` | `~/.local/share/deckwall-satellite` | 857716 |
+  | Home stand-in | `127.0.0.1:8088` | `~/.local/share/deckwall-home` | 815908 |
+
+  Both run from the repo checkout:
+  ```sh
+  bin/deckwall serve [--role satellite] --data ~/.local/share/deckwall-{satellite,home} --port … --host …
+  ```
+  Their output goes to `serve.out` and `serve.err` in each data dir. The tablet's work cards go grey whenever the satellite is down or the laptop sleeps. The home stand-in is no longer needed now that the tablet is live.
+
+**Data**
+- **The ADO work items card is empty**, because nothing in ADO is assigned to you (you track work in Jira). To fill it, give the satellite's `ado-items` source a different `wiql`.
+- **This laptop's `~/.config/jira/config` token is stale.** It differs from the work laptop's `JIRA_TOKEN`. Left unchanged.
+
+**Decisions to confirm**
+- Any of the items listed at the end of [`DECISIONS.md`](DECISIONS.md#decisions-awaiting-the-users-rationale-or-confirmation). The main one: the removal of the "point the UI at another server" setting.
+
+## In progress (2026-12-04)
+
+- **Photo-fit setting.** Fit (contain) or fill (cover). In fit mode, the empty space is filled with black, transparency, or a blurred copy of the photo.
+- **`docs/config.md` updates** for the photo-fit setting.
+
+## What's done
+
+**v0 (2026-12-03 → 04, overnight, T1–T18)**
+
+| Area | Done |
+|---|---|
+| Server | The server, written with the Python 3.8 standard library only: config store with backups and undo, write-only secrets, `when` rules, templates, `pick`, event bus, sources and actions, hot-reloadable plugins, scheduler, albums, screen/show/claude card, auth, nodes, webhooks |
+| API and CLI | The full HTTP/SSE API, the CLI, and the Claude skill |
+| UI | The no-build UI: dashboards, 13 views, gestures, chrome, the show overlay, settings and albums pages |
+| Testing and deploy | The e2e harness, passing on a real Chromium 106; `scripts/deploy` |
+| Work satellite | Jira, ADO work items and ADO builds, with real data |
+
+**K88 deploy (2026-12-04 morning)**
+
+| Item | State |
+|---|---|
+| Server | Runs from Termux under the Termux:Boot supervisor. The certificates matched, so Termux:Boot is installed. |
+| Photos | Album `photos` (3 photos) on the SD card. The speed-test `~/Pictures` copies were deleted. |
+| Satellite | Paired with the laptop satellite `libre` (10.0.0.20:8090) |
+| Python suite | Passes on the tablet's Python 3.8, after two tests stopped assuming `os.link`, git and ImageMagick ≥ 7.1 |
+| Fixes from the deploy | Photo upload fell back to rename when `os.link` is missing (8864e86) |
+
+**v0.1 (2026-12-04, U1–U6 plus dates and times)**
+
+| Area | Done |
+|---|---|
+| Registry | Every theme variable and setting has a label, type and level; completeness tests enforce it |
+| Look | M3 look, glass cards, background layer, 4 presets (with overlay semantics) |
+| Navigation | Drawer, card sheet, edge-swipe and tap-outside back |
+| Settings | Registry-driven settings page with Advanced folds, save on change and Undo |
+| Themes | Theme picker and live editor, with an album background picker |
+| Dates and times | `now`, `strftime`/`strftime_utc`/`tz`, the `clock` world-clock view, a shared ticker |
+| Debugging | `?fps=1` / `debug.fpsOverlay` |
+| Device fix | The K88's GPU (Adreno 405) mis-renders 3-stop gradients, so the Glass preset now uses 4 stops, with a guard test (d9844af) |
+| Tests | `tests/e2e/run-all.sh` runs all four e2e scripts on the newest Chromium and on Chromium 106, and all pass |
+
+v0.1 was deployed to the K88 (with `--worktree`). On-device fps was 60 for solid and glass themes on main, work and photos. Glass on main had one 22 and one 51 one-second sample among 18.
+
+## Follow-ups and polish (v0.2 candidates)
+
+Deduplicated from the final v0 review, the v0.1 cross-module review and the K88 findings.
+
+**Device and UX**
+- Fully's left-edge swipe: turn off its swipe menu, or widen deckwall's edge zone. This is pending your choice, above.
+- The clock view overflows a 2-row portrait slot when `showLocal`, `showDate` and 3 zones are all on. The big local time clips under the title.
+- The demo's `iss` source times out on the K88: its card shows `*, *`.
+- The BTC unit clips (`US`) in a 1×1 portrait card.
+- The Jira count chip, and in landscape any card chip, sits under the ☰ icon in the top-right corner.
+- The todo chip counts all items, not the remaining ones.
+
+**Settings UI**
+- The theme editor should warn about 3-stop gradients. The K88's GPU draws a 3-stop gradient's first segment in the middle colour; 2 or 4+ stops are fine.
+- Show webhook pause and failure status.
+- Manage node tokens.
+
+**Server**
+- `serve` should write a generated node token to a mode-600 file (`DIR/node-token`) and print only the path, not the token.
+- The default node name should be `<hostname>-<role>`, because home and satellite on one machine collide.
+
+**DRY**
+- One outbound HTTP helper for sources, webhooks and nodes.
+- `parse_duration(x, default=)` instead of four fallback copies.
+- Shared JS helpers: `isObj` (×7), the dashboard list, a `page.js` for the settings and albums helpers, and `api.sendForm`.
+
+**Cleanup**
+- Trim the tolerant shape handling in `app.js` and `chrome.js`, now that the live contract is pinned.
+- Rename `visible_cards`: it carries source ids.
+- Rename the `__dw*` DOM expandos, because a grep for the product name won't find them.
 - `scripts/deploy`: put the ~25 hard-coded install paths behind one NAME variable.
-- `serve` writes a generated node token to a mode-600 file instead of stderr; default node name `<hostname>-<role>`.
-- Polish seen in screenshots: the todo chip counts all items, not remaining; in landscape the faint menu icon shares the top-right corner with card chips.
-- Webhook pause/failure status and node-token management in the settings UI.
 
-## Log
-- 10:20 v0.1 U6: `tests/e2e/run-all.sh` runs all four e2e scripts on Chromium (newest) and 106: all pass (screenshot now also checks the world clock's 3 rows and `?fps=1`). docs/config.md: presets, 409, overlays, `{"theme"}` action, default gestures, `focus.margin`, drawer/sheet/scrim, `--card-style` `:root` limit, registry, IANA/%Z server rules. `?fps=1` / `debug.fpsOverlay` added. Deployed to the K88 (`--worktree`); on-device rAF fps 60 for solid and glass on main/work/photos (glass main had one 22 and one 51 one-second sample among 18). Fully's left-edge swipe steals deckwall's drawer gesture (see K88 findings).
-- 07:30 Deployed to the K88; Termux:Boot installed; fixed the missing os.link on Android; 3 photos uploaded; tablet paired with the work satellite (satellite now listens on 0.0.0.0:8090, auth required).
-- 04:45 Final-review fixes committed (README + docs/config.md, demo on 127.0.0.1, serverUrl removed, 2 KB event values, cached settings, connection cap). 569 Python + 552 JS tests green; e2e passes on Chromium 158 and 106. 41 commits on `v0`, not merged to `main`. Both local nodes restarted on the final code.
-- 04:15 Final review: no Critical issues. Fixing README/config docs, demo binding to 127.0.0.1, the dead serverUrl setting, event-buffer memory and cached settings reads; the rest is listed as v0.1 follow-ups.
-- 04:00 All v0 tasks committed except the on-device deploy. Full suite: 559 Python + 545 JS tests green. Both local nodes restarted on the final code (Jira 20 / ADO builds 10 ok). Final cross-module review running.
-- 03:40 T18B live: real Jira and ADO data on the work dashboard via the satellite. Fixed the ado-workitems cross-project link bug. T16 passes e2e on real Chromium 106.
-- 02:40 UI batch committed (T13–T15; 544 JS tests). Review catches: cubic markdown regex (24 s → 35 ms), sandboxed-iframe API access (CSP + server checks), touch swipes swallowed by scrollable cards, prototype pollution via ui keys. Remaining: T7 fixes, T11 implementing, then T12, T16, T18B.
-- 01:30 T6, T8 and T9 committed (secret redaction, stale-checklist guard, same-second reload fix). T11 started. T14 in review; T7 and T10 fixing.
-- 00:40 G2 complete (T2–T5 committed). T8 in review; T9, T10, T13 and T14 implementing; T6 and T7 fixing review findings.
-- 00:05 Reviews returned fixes for T3, T4 and T5; maxBodyMB default lowered to 64. G3 (T6, T7) started early.
-- 23:35 Session restart wiped the scratchpad, so the brief moved to `docs/plans/2026-12-03-v0-agent-brief.md` and this board moved here. G2 (T2–T5) is running in parallel.
-- 23:25 Found that the run had stalled after T1: the orchestrator ended its turn without launching G2. Resumed.
-- 23:15 T1 scaffold committed.
+**Tests**
+- A shared context test-vector file, so the server and client `when` contexts can't drift.
+- A fake clock for `test_scheduler`, which has 12 s of real sleeps and could get flaky on slow machines.
+- Silence the BrokenPipe noise in the `test_sources` stub.
+
+**Deferred by design**
+- Drag-to-arrange layout editing.
+- Form-based card and source editors.
+- Playlists, more transitions and a slideshow control strip.
+- Folder sync from satellites.
+
+## History
+
+| When | What |
+|---|---|
+| 2026-12-03 day | K88 Plan A set up: bloat removed, WebView 46→106, ISRG root, Fully and Termux sideloaded. The speed POC measured ~61 fps on WebView 106. Design brainstormed and validated, then named deckwall. |
+| 2026-12-03 23:15 | v0 plan written. T1 scaffold committed. The tablet's battery died, so the K88 deploy was deferred, with local stand-ins for the home node and the screenshots. |
+| 23:35 | A session restart wiped the scratchpad, so the agent brief and this board moved into the repo. Found that the run had stalled after T1, and resumed it. |
+| 12-04 00:05–01:30 | G2 and G3 committed (expr/rules, template/pick, events, httpd, config, albums, sources, plugins). `maxBodyMB` lowered to 64. |
+| 02:40 | UI committed (T13–T15). Review caught: a cubic markdown regex (24 s → 35 ms), sandboxed-iframe API access (fixed with CSP and server checks), touch swipes swallowed by scrollable cards, and prototype pollution via `ui` keys. |
+| 03:40 | T18B live: real Jira and ADO data through the satellite. Fixed the ado-workitems cross-project link bug. T16 passes e2e on Chromium 106. |
+| 04:00–04:45 | All v0 tasks committed. Final review: no Critical issues. Fixed the docs, the demo bind address, the dead `serverUrl` setting, event-buffer memory, cached settings reads and a connection cap. 569 Python + 552 JS tests green. |
+| 07:30 | Deployed to the K88. Termux:Boot installed. Fixed the missing `os.link`. 3 photos uploaded. Paired with the satellite, which now listens on 0.0.0.0:8090 with auth required. |
+| ~08:40 | v0.1 asked for (back gesture; "modernize"). Designed: drawer, M3, registry, theme editor. Rationale recorded at ~09:05. |
+| 09:05–10:20 | U1–U5 implemented and reviewed. Decisions recorded: common tasks are basic; the left-edge swipe opens the drawer; the quick-pick asks before replacing rules. At ~09:55, dates and times were asked for and added: `now`, `strftime`, `tz`, the world clock. Then the cross-module review: no silent UTC, DST gaps, ticker resilience. |
+| 10:20 | U6: `run-all.sh` passes on both builds. Docs updated. Deployed to the K88 (`--worktree`), with fps measured on the device. Found that Fully steals the left-edge swipe. Commits then squashed for bisectability (every commit passes the tests). |
+| ~10:45 | Photo-fit setting asked for, and work on it started. The user found the Glass gradient missing on the tablet; diagnosed as a 3-stop-gradient GPU quirk and fixed with 4 stops at 10:54 (d9844af). Documentation wrap-up started (this file, DECISIONS, the user guide, CONTRIBUTING). |
+
+Commits: `git log --oneline v0.1`. The per-task commit hashes are in the plans and in DECISIONS.

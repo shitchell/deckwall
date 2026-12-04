@@ -57,6 +57,8 @@ never put a secret in argv). Config kinds: sources, cards, dashboards, themes, w
 | `sparkline` | numbers or `{t, v}` |
 | `logtail` | string or array of lines; `options.maxLines` |
 | `image` | URL or `{src, fit}` |
+| `template` | anything; `options.template` e.g. `"{{ now \| strftime:'%H:%M' }}"` |
+| `clock` | none; `options.zones = [{"label","tz"}]` (IANA names ok), `showLocal`, `showDate` |
 
 Show flags: `--ttl 30s|15m|1h`, `--pin` (stays until dismissed), `--canvas` (switches
 to the `claude` dashboard; ending the show restores the previous one). A new show
