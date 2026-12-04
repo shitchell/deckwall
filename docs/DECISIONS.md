@@ -534,7 +534,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - fit (contain) or fill (cover);
   - for fit, what fills the empty space: black, transparency, or a blurred copy of the image.
 * **Decision**: As requested. The exact setting and option names are in `docs/config.md` once the work lands.
-* **Rationale**: TBD (the request itself is the context)
+* **Rationale**: "can we have a setting to determine how photo cards fit pictures? i would like fit (contain), fill (cover), and then for fit have 3 options for what to do with any empty space -- fil with black, fill with transparency, or fill with blurred copies of the image"
 * **Source**: the 2026-12-04 session; `docs/config.md`
 
 ### Album uploads are checked and contained
@@ -757,7 +757,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - He asked for an expression that puts the current date in a card's text, formattable with strftime, and sketched a parenthesised call syntax.
   - He then said it needn't use parens and should match the existing filter syntax.
 * **Decision**: Every template context has `now` (epoch seconds). The new filters are `strftime:FMT`, `strftime_utc:FMT` and `tz:ZONE`, in the existing `name:arg` style.
-* **Rationale**: TBD (his instruction was to match the existing syntax; his words are in the 2026-12-04 session, not yet quoted in a doc)
+* **Rationale**: the request: "as a small ask, could we also get some data or something expression that can go into a text string in a card which includes the current date?  possibly formattable using strftime formatting? i'm imagining something like `{{datetime|strftim(%Y-%m-%d %H:%M)}}`". On the syntax: "it doesn't need parens, it can be whatever matches what we already use :p"
 * **Source**: commit e7c8e16; `docs/config.md` templates
 
 ### A world clock card (`clock` view) with one shared ticker
@@ -768,7 +768,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - Cards whose templates use `now` re-render each minute, or each second for `%S`.
   - One shared timer drives them all, and it stops when nothing is visible.
 * **Decided by**: orchestrator (Claude) designed it, and he approved adding it.
-* **Rationale**: TBD
+* **Rationale**: the ask: "whatwould your recco be for having a world clock sort of thing? where we can display the time in another timezone?"; approval of the recommended `tz` filter + `clock` view: "please add that :)". Rationale for the specific design: TBD.
 * **Source**: commit e7c8e16
 
 ### Local `%Z` renders as `GMT±h`, the same on both sides
@@ -919,9 +919,8 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 - *Limits:* `maxBodyMB` 64; the 2 KB event values and 64-connection cap.
 - *UI:* common tasks are basic; the left-edge swipe opens the drawer; the quick-pick asks before replacing rules.
 - *Themes:* overlay themes; `--card-style` from `:root` only; no glass blur behind opaque views; no 3-stop gradients (a device quirk).
-- *Dates and times:* local `%Z` as `GMT±h`; no silent UTC; the world clock design; the `strftime:'FMT'` syntax (his words exist in the session and could be quoted here).
+- *Dates and times:* local `%Z` as `GMT±h`; no silent UTC; the world clock's specific design.
 - *Platform and build:* `--worktree`; Chromium 106 as a test target; ImageMagick over Pillow; the scheduler and live-stream semantics.
-- *Photos:* the photo fit setting (his request is the context; reason TBD).
 
 **Design items he validated without stating a reason (TBD):**
 
