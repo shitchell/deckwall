@@ -12,12 +12,12 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | T | name | state |
 |---|---|---|
 | 1 | scaffold | ✅ 30f1041 |
-| 2 | expr + rules | implementing |
-| 3 | template + pick | implementing |
-| 4 | events | implementing |
-| 5 | httpd | implementing |
-| 6 | config | — |
-| 7 | albums | — |
+| 2 | expr + rules | in review |
+| 3 | template + pick | fixing review items |
+| 4 | events | fixing review items |
+| 5 | httpd | fixing review items (auth-bypass path, header injection, memory) |
+| 6 | config | implementing |
+| 7 | albums | implementing |
 | 8 | sources + actions | — |
 | 9 | plugins | — |
 | 10 | scheduler | — |
@@ -30,7 +30,14 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 17 | deploy K88 | deferred (tablet dead) |
 | 18 | work satellite | — (creds staged: Jira ✓, ADO work ✓) |
 
+## Notes to pass to later tasks
+- T11: the SSE writer must skip the `id:` line when an event has no `id` (the bus's `subscriber.dropped` marker carries `last_id` instead).
+- T11: validate `when` up front with `expr.parse` and return 400 on a bad filter (the bus silently matches nothing).
+- T11: use `httpd.content_disposition()` for zip downloads; pass `max_body=maxBodyMB*1024*1024` (default now 64).
+- T11: emit snapshots, not live dicts (e.g. `screen.changed`).
+
 ## Log
+- 00:05 Reviews returned fixes for T3, T4 and T5; maxBodyMB default lowered to 64. G3 (T6, T7) started early.
 - 23:35 Session restart wiped the scratchpad, so the brief moved to `docs/plans/2026-12-03-v0-agent-brief.md` and this board moved here. G2 (T2–T5) is running in parallel.
 - 23:25 Found that the run had stalled after T1: the orchestrator ended its turn without launching G2. Resumed.
 - 23:15 T1 scaffold committed.
