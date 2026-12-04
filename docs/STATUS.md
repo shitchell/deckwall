@@ -36,18 +36,18 @@ Live board for the overnight build (2026-12-03 → 04). Newest at top of "Log".
 | 17 | deploy K88 | A ✅ adb643d; device run waits for the tablet |
 | 18 | work satellite | ✅ A 6ce2b0e, B live run + fix b2b0588 |
 
-## Notes to pass to later tasks
-- T11: the SSE writer must skip the `id:` line when an event has no `id` (the bus's `subscriber.dropped` marker carries `last_id` instead).
-- T11: validate `when` up front with `expr.parse` and return 400 on a bad filter (the bus silently matches nothing).
-- T11: use `httpd.content_disposition()` for zip downloads; pass `max_body=maxBodyMB*1024*1024` (default now 64).
-- T11: emit snapshots, not live dicts (e.g. `screen.changed`).
-- T11: §1.9's `settings.auth.pin` / `settings.node.token` now live in secrets (`_auth.pin`, `_auth.tokens`, `_node.token`, `_nodes.<name>.token`), per the §1.6 T6-review decisions. `undo()` returns None when empty → 409. Map albums `.status` errors straight through. Run config writes, album media and zip in the executor.
-- T11: call `scheduler.context_changed()` on `POST /api/client/state`, screen changes and settings changes. The server-side context must carry `screen.on`, `orientation` and similar keys from client reports. `/api/live` sends values from `scheduler.snapshot()`. Run `plugins.poll()` and `load_all()` in the executor (the swap is safe).
-- T13/T15: the checklist toggle action must send BOTH `id` and `text` (the server rejects stale ids with "checklist changed, refresh").
-- T16: plugin OPTIONS format is `{name: {type, default, label}}` (de facto, from the hackernews example).
-- T13: layout placements count from 0, with `col + colspan <= cols` (validated server-side).
+## v0.1 follow-ups (from the final cross-module review)
+- DRY: one outbound HTTP helper (sources/webhooks/nodes); `parse_duration(x, default=)` instead of four fallback copies; shared JS helpers (`isObj` ×7, dashboard list, a `page.js` for the settings/albums helpers, `api.sendForm`).
+- Trim the tolerant shape handling in `app.js`/`chrome.js` now that the live contract is pinned; rename `visible_cards` (it carries source ids); rename the `__dw*` DOM expandos (a grep for the name won't find them).
+- A shared context test-vector file so the server and client `when` contexts can't drift.
+- A fake clock for `test_scheduler` (12 s of real sleeps; could get flaky on slow machines); silence the BrokenPipe noise in the `test_sources` stub.
+- `scripts/deploy`: put the ~25 hard-coded install paths behind one NAME variable.
+- `serve` writes a generated node token to a mode-600 file instead of stderr; default node name `<hostname>-<role>`.
+- Polish seen in screenshots: the todo chip counts all items, not remaining; in landscape the faint menu icon shares the top-right corner with card chips.
+- Webhook pause/failure status and node-token management in the settings UI.
 
 ## Log
+- 04:15 Final review: no Critical issues. Fixing README/config docs, demo binding to 127.0.0.1, the dead serverUrl setting, event-buffer memory and cached settings reads; the rest is listed as v0.1 follow-ups.
 - 04:00 All v0 tasks committed except the on-device deploy. Full suite: 559 Python + 545 JS tests green. Both local nodes restarted on the final code (Jira 20 / ADO builds 10 ok). Final cross-module review running.
 - 03:40 T18B live: real Jira and ADO data on the work dashboard via the satellite. Fixed the ado-workitems cross-project link bug. T16 passes e2e on real Chromium 106.
 - 02:40 UI batch committed (T13–T15; 544 JS tests). Review catches: cubic markdown regex (24 s → 35 ms), sandboxed-iframe API access (CSP + server checks), touch swipes swallowed by scrollable cards, prototype pollution via ui keys. Remaining: T7 fixes, T11 implementing, then T12, T16, T18B.
