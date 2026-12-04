@@ -252,19 +252,30 @@ test('switching dashboards while focused pops the focus history entry', async ()
   assert.equal(s.win.history.state, null);
 });
 
-test('back(): an open menu closes first and Back stays armed for unfocus', async () => {
+test('back(): chrome handles it first (a menu entry), else Back unfocuses', async () => {
   const s = setup();
   withTodo(s);
   await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
-  s.win.history.state = null; // the popstate already popped the entry
-  s.menu.open = true;
+  s.menu.open = true; // chrome owns its own history entry: the pop just closes it
+  const n = s.hist.length;
   s.actions.back();
   assert.equal(s.menu.open, false);
   assert.equal(s.store.get('ui.focus'), 'todo', 'still focused');
-  assert.deepEqual(s.win.history.state, { focus: 'todo' }, 'entry pushed again');
+  assert.equal(s.hist.length, n, 'no history change: the focus entry is still underneath');
   s.win.history.state = null;
   s.actions.back();
   assert.equal(s.store.get('ui.focus'), null);
+});
+
+test('{theme: id} applies a theme through PATCH /api/config/settings', async () => {
+  const s = setup();
+  s.store.set('config.themes', { daylight: { id: 'daylight', vars: {} } });
+  await s.actions.run({ theme: 'daylight' }, s.store.context());
+  assert.deepEqual(s.calls, [{ method: 'PATCH', path: '/api/config/settings', body: { theme: 'daylight' } }]);
+  await s.actions.run({ theme: '' }, s.store.context());
+  await s.actions.run({ theme: 'nope' }, s.store.context());
+  assert.equal(s.calls.length, 1, 'empty and unknown ids are not written');
+  assert.ok(s.toasts.some((t) => /unknown theme: nope/.test(t)));
 });
 
 test('uiPath rejects prototype segments', () => {

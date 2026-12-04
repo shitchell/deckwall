@@ -1,18 +1,26 @@
-// Chrome: the menu icon, global/card menus (<dialog>), the show overlay with its
-// countdown chip, toasts and the disconnected banner (contract: v0 plan §1.10).
-// Every element carries data-chrome="<name>" (gestures ignore pointers on them) and
-// takes style rules from settings.chrome[name]; the menu icon also from
-// settings.menuIcon.style.
+// Chrome: the menu icon, the navigation drawer (global menu) and the card bottom sheet,
+// the focus backdrop, the show overlay with its countdown chip, toasts and the
+// disconnected banner (contract: v0 plan §1.10; v0.1 design §1–§2).
+// Every interactive element carries data-chrome="<name>" (gestures ignore pointers on
+// them) and takes style rules from settings.chrome[name]; the menu icon also from
+// settings.menuIcon.style. The focus backdrop deliberately has no data-chrome: a tap
+// or edge swipe on it reaches the gesture rules (ui.focused -> unfocus).
+//
+// Look: hand-rolled Material 3 on the theme variables (m3.css classes + chrome.css).
+// Motion is CSS transitions on transform/opacity only; no JS animation loops.
 import { resolve_merge } from './rules.js';
 import { renderCard, disposeCard, resolveClaude, applyStyle } from './card.js';
 import { parseDuration } from './views/util.js';
+import { EDGE_PX } from './gestures.js';
 
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const TOAST_MS = 4000;
 const TOAST_MAX = 3;
 const BANNER_AFTER_MS = 10000;
 const HOT_MS = 3000;
-
+export const MIN_FOCUS_MARGIN = 48;
+const DRAG_SLOP_PX = 10;
+const POP_FALLBACK_MS = 600;
 
 /**
  * When the show overlay expires, in epoch ms (null when pinned).
@@ -42,23 +50,185 @@ export function toastText(t) {
   return null;
 }
 
-/** [{label, do}] for a menu kind ("global" | "card"). */
-export function menuItems(kind, ctx, config = {}) {
-  if (kind === 'card') {
-    const items = [ctx.card?.focused ? { label: 'Unfocus', do: 'unfocus' } : { label: 'Focus', do: 'focus' }];
-    if (ctx.source?.id) items.push({ label: 'Refresh', do: 'refresh' });
-    items.push({ label: 'Menu…', do: { menu: 'global' } });
-    return items;
+/** ms from `now` to the next local midnight (a full day when it is midnight now). */
+export function msUntilMidnight(now = new Date()) {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  return next.getTime() - now.getTime();
+}
+
+/** [{label, do}] for the card sheet. */
+export function menuItems(kind, ctx, config = {}, now = new Date()) {
+  if (kind !== 'card') return [];
+  const id = ctx.card?.id;
+  const focused = !!ctx.card?.focused;
+  const hide = { set: { [`hidden.${id}`]: true }, for: msUntilMidnight(now) };
+  const items = [];
+  if (ctx.source?.id) items.push({ label: 'Refresh', do: 'refresh' });
+  items.push(focused ? { label: 'Unfocus', do: 'unfocus' } : { label: 'Focus', do: 'focus' });
+  items.push({ label: 'Hide until tomorrow', do: focused ? ['unfocus', hide] : hide });
+  items.push({ label: 'Edit card', do: { open: `/settings#cards/${encodeURIComponent(id)}` } });
+  items.push({ label: 'Menu…', do: { menu: 'global' } });
+  return items;
+}
+
+const SWATCH_DEFAULT = { bg: '#0f1420', card: '#1a2130', accent: '#5aa9ff' };
+// Only plain colour values reach a swatch (no url(), var() or expressions).
+const COLORISH = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%/]+\)|[a-z]+)$/i;
+
+/** {bg, card, accent} for a theme tile: theme.preview, else its vars, else defaults. */
+export function themeSwatch(theme) {
+  const p = theme && typeof theme.preview === 'object' && theme.preview ? theme.preview : {};
+  const v = theme && typeof theme.vars === 'object' && theme.vars ? theme.vars : {};
+  const pick = (a, b, d) => [a, b].find((x) => typeof x === 'string' && COLORISH.test(x.trim()))?.trim() ?? d;
+  return {
+    bg: pick(p.bg, v['--bg'], SWATCH_DEFAULT.bg),
+    card: pick(p.card, v['--card-bg'], SWATCH_DEFAULT.card),
+    accent: pick(p.accent, v['--accent'], SWATCH_DEFAULT.accent),
+  };
+}
+
+/** True when settings.theme is a rule list/object, which a quick-pick would replace. */
+export function themePickNeedsConfirm(current) {
+  return current !== null && current !== undefined && typeof current !== 'string';
+}
+
+const dashLabel = (d, id) => (d && (d.label || d.title)) || id;
+
+/**
+ * The drawer's content as data:
+ * {dashboards: [{id, label, current, do}], auto, photoFrame | null,
+ *  themes: [{id, label, current, swatch, do}], pages: [{label, do}],
+ *  status: {connected, nodes: [{name, online}]}}.
+ * Photo frame = the first bare dashboard (sorted); it is listed only there.
+ */
+export function drawerModel({ ctx = {}, config = {}, themeId = null, connected = false, nodes = null } = {}) {
+  const current = ctx.dashboard?.id ?? null;
+  const dash = config.dashboards || {};
+  const ids = Object.keys(dash).filter((id) => id !== 'claude').sort();
+  const frameId = ids.find((id) => dash[id] && dash[id].bare) ?? null;
+  const dashboards = ids.filter((id) => id !== frameId).map((id) => ({
+    id, label: dashLabel(dash[id], id), current: id === current, do: { dashboard: id },
+  }));
+  const themes = Object.keys(config.themes || {}).sort().map((id) => {
+    const t = config.themes[id] || {};
+    return { id, label: t.label || id, current: id === themeId, swatch: themeSwatch(t), do: { theme: id } };
+  });
+  const paired = Array.isArray(nodes?.paired) ? nodes.paired : [];
+  return {
+    dashboards,
+    auto: { label: 'Auto (rules)', do: { dashboard: 'auto' } },
+    photoFrame: frameId ? { label: 'Photo frame', do: { dashboard: frameId }, current: frameId === current } : null,
+    themes,
+    pages: [
+      { label: 'Settings', do: { open: '/settings' } },
+      { label: 'Albums', do: { open: '/albums' } },
+      { label: 'Refresh', do: 'reload' },
+    ],
+    status: {
+      connected: !!connected,
+      nodes: paired.filter((n) => n && n.name != null)
+        .map((n) => ({ name: String(n.name), online: !!n.online }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    },
+  };
+}
+
+/** Zoom-mode focus geometry: at least MIN_FOCUS_MARGIN px all round (room to tap out). */
+export function focusCss(margin) {
+  const n = Number(margin);
+  const m = Math.max(MIN_FOCUS_MARGIN, Number.isFinite(n) ? Math.round(n) : MIN_FOCUS_MARGIN);
+  return `body[data-focus-mode="zoom"] .card.focused { top: max(5vh, ${m}px); bottom: max(5vh, ${m}px); `
+    + `left: max(5vw, ${m}px); right: max(5vw, ${m}px); width: auto; height: auto; }\n`;
+}
+
+const cssString = (s) => String(s).replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, ' ');
+
+/**
+ * The open/close/Back state machine shared by the drawer and the sheet.
+ * Opening pushes a history entry ({menu: kind}), so Android Back closes the menu
+ * instead of leaving the page; switching menus replaces it. Closing from the UI pops
+ * that entry (history.back()) and runs `then` once the popstate arrives, so a
+ * follow-up action (focus pushes its own entry) never races the pop. back() is the
+ * popstate handler: true when chrome consumed the pop.
+ */
+export function createMenuState({
+  history = null, show = () => {}, hide = () => {},
+  setTimeout: setT = (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: clearT = (id) => globalThis.clearTimeout(id),
+} = {}) {
+  let open = null; // kind
+  let expect = 0; // pops we caused and have not seen yet
+  let after = null; // follow-up waiting for our pop
+  let timer = null; // lost-pop fallback
+
+  const flush = () => {
+    if (timer !== null) {
+      clearT(timer);
+      timer = null;
+    }
+    const f = after;
+    after = null;
+    if (f) f();
+  };
+
+  function openMenu(kind, ctx) {
+    if (expect > 0) {
+      // Our history.back() has not landed yet: pushing now would be popped by it.
+      const prev = after;
+      after = () => {
+        if (prev) prev();
+        openMenu(kind, ctx);
+      };
+      return;
+    }
+    if (open) hide(open);
+    open = kind;
+    if (history) {
+      if (history.state && history.state.menu) history.replaceState({ menu: kind }, '');
+      else history.pushState({ menu: kind }, '');
+    }
+    show(kind, ctx);
   }
-  const current = ctx.dashboard?.id;
-  const ids = Object.keys(config.dashboards || {}).filter((id) => id !== 'claude').sort();
-  return [
-    ...ids.map((id) => ({ label: id === current ? `${id} ✓` : id, do: { dashboard: id } })),
-    { label: 'Auto (rules)', do: { dashboard: 'auto' } },
-    { label: 'Settings', do: { open: '/settings' } },
-    { label: 'Albums', do: { open: '/albums' } },
-    { label: 'Reload', do: 'reload' },
-  ];
+
+  function close(then) {
+    if (!open) {
+      if (then) then();
+      return false;
+    }
+    hide(open);
+    open = null;
+    if (history && history.state && history.state.menu) {
+      expect += 1;
+      after = then || null;
+      history.back();
+      // Same-document pops arrive within a frame; if one is lost, still run the
+      // follow-up (but keep expecting the pop, so it never unfocuses).
+      if (timer !== null) clearT(timer);
+      timer = setT(() => {
+        timer = null;
+        flush();
+      }, POP_FALLBACK_MS);
+    } else if (then) {
+      then();
+    }
+    return true;
+  }
+
+  function back() {
+    if (expect > 0) {
+      expect -= 1;
+      flush();
+      return true;
+    }
+    if (open) {
+      hide(open);
+      open = null;
+      return true;
+    }
+    return false;
+  }
+
+  return { open: openMenu, close, back, current: () => open };
 }
 
 function el(tag, cls, name, text) {
@@ -69,10 +239,71 @@ function el(tag, cls, name, text) {
   return e;
 }
 
+function button(cls, text) {
+  const b = el('button', cls, null, text);
+  b.type = 'button';
+  return b;
+}
+
+/**
+ * Drag `panel` to dismiss it: along `axis` ('x' | 'y') in direction `sign` (-1 left/up,
+ * +1 right/down). Pointers starting on any of `sources` drive it. The panel follows the
+ * finger (inline transform, transitions off via .dragging); past a third of its size
+ * (max 80 px) it closes, else it springs back. The click ending a drag is swallowed.
+ */
+function dragToClose(sources, panel, axis, sign, onClose) {
+  let s = null;
+  let lastDrag = -1e9;
+  const along = (e) => (axis === 'x' ? e.clientX - s.x : e.clientY - s.y);
+  const across = (e) => (axis === 'x' ? e.clientY - s.y : e.clientX - s.x);
+  const end = (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    const d = along(e);
+    const was = s;
+    s = null;
+    if (!was.drag) return;
+    lastDrag = e.timeStamp;
+    panel.classList.remove('dragging');
+    panel.style.transform = '';
+    const size = axis === 'x' ? panel.offsetWidth : panel.offsetHeight;
+    if (e.type === 'pointerup' && d * sign > Math.min(80, size / 3)) onClose();
+  };
+  for (const src of sources) {
+    src.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      s = { id: e.pointerId, x: e.clientX, y: e.clientY, drag: false, src };
+    });
+    src.addEventListener('pointermove', (e) => {
+      if (!s || e.pointerId !== s.id) return;
+      const d = along(e);
+      if (!s.drag) {
+        if (Math.abs(d) < DRAG_SLOP_PX || Math.abs(d) < Math.abs(across(e))) return;
+        s.drag = true;
+        panel.classList.add('dragging');
+        try {
+          s.src.setPointerCapture(e.pointerId);
+        } catch {
+          // capture is a nicety (moves outside the window); not required
+        }
+      }
+      const v = sign < 0 ? Math.min(0, d) : Math.max(0, d);
+      panel.style.transform = axis === 'x' ? `translateX(${v}px)` : `translateY(${v}px)`;
+    });
+    src.addEventListener('pointerup', end);
+    src.addEventListener('pointercancel', end);
+    src.addEventListener('click', (e) => {
+      if (e.timeStamp - lastDrag < 500) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+}
+
 const SHOW_CARD = { id: 'show', view: 'text', options: {} };
 
-/** createChrome({store, run}) -> {toast(text), openMenu(kind, ctx), closeMenu() -> wasOpen}. */
-export function createChrome({ store, run }) {
+/** createChrome({store, run}) -> {toast(text), openMenu(kind, ctx), closeMenu() -> consumed Back}. */
+export function createChrome({ store, run, win = window }) {
   const settings = () => store.get('config.settings') || {};
 
   const icon = el('button', 'chrome-menu-icon', 'menu-icon', '☰');
@@ -80,20 +311,50 @@ export function createChrome({ store, run }) {
   icon.setAttribute('aria-label', 'Menu');
   icon.addEventListener('click', () => run({ menu: 'global' }, store.context()));
 
-  const dialog = el('dialog', 'chrome-menu', 'menu');
-  const box = el('div', 'chrome-menu-box');
-  const title = el('div', 'chrome-menu-title');
-  const list = el('div', 'chrome-menu-items');
-  box.append(title, list);
-  dialog.append(box);
-  // A click on the backdrop lands on the <dialog> itself.
-  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+  // ---- focus backdrop (no data-chrome: taps and edge swipes on it are gestures) ----
+  const backdrop = el('div', 'chrome-backdrop');
+  backdrop.setAttribute('aria-hidden', 'true');
+  // Transparent edge strips above a focused card (zoom and fullscreen), so an edge
+  // swipe always reaches the recogniser, even over an iframe or a sideways-scrolling
+  // body. Also no data-chrome.
+  const edges = ['left', 'right'].map((side) => {
+    const e = el('div', `chrome-edge chrome-edge-${side}`);
+    e.setAttribute('aria-hidden', 'true');
+    e.style.width = `${EDGE_PX}px`;
+    return e;
+  });
 
+  // ---- scrim, drawer, sheet ----
+  const scrim = el('div', 'chrome-scrim', 'scrim');
+  const drawer = el('aside', 'chrome-drawer surface-1 elevation-3', 'drawer');
+  drawer.setAttribute('role', 'dialog');
+  drawer.setAttribute('aria-label', 'Menu');
+  drawer.setAttribute('aria-modal', 'true');
+  drawer.setAttribute('aria-hidden', 'true');
+  drawer.tabIndex = -1;
+  const drawerHead = el('div', 'chrome-drawer-head type-title', null, 'deckwall');
+  const drawerBody = el('nav', 'chrome-drawer-body');
+  const drawerStatus = el('div', 'chrome-drawer-status type-label');
+  drawer.append(drawerHead, drawerBody, drawerStatus);
+
+  const sheet = el('div', 'chrome-sheet surface-1 elevation-3', 'sheet');
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-modal', 'true');
+  sheet.setAttribute('aria-hidden', 'true');
+  sheet.setAttribute('aria-labelledby', 'chrome-sheet-title');
+  sheet.tabIndex = -1;
+  const sheetHandle = el('div', 'chrome-sheet-handle');
+  const sheetTitle = el('div', 'chrome-sheet-title type-title');
+  sheetTitle.id = 'chrome-sheet-title';
+  const sheetItems = el('div', 'chrome-sheet-items');
+  sheet.append(sheetHandle, sheetTitle, sheetItems);
+
+  // ---- show overlay ----
   const show = el('div', 'chrome-show', 'show');
   show.hidden = true;
   const showCard = el('div');
   const countdown = el('span', 'chip chrome-countdown', 'countdown');
-  const close = el('button', 'chrome-show-close', 'show-close', '×');
+  const close = el('button', 'chrome-show-close surface-3', 'show-close', '×');
   close.type = 'button';
   close.setAttribute('aria-label', 'Dismiss');
   show.append(showCard, countdown, close);
@@ -102,8 +363,11 @@ export function createChrome({ store, run }) {
   const toasts = el('div', 'chrome-toasts', 'toasts');
   const banner = el('div', 'chrome-banner', 'banner', 'Disconnected from the server. Retrying…');
   banner.hidden = true;
+  const css = el('style');
+  css.id = 'chrome-css';
 
-  document.body.append(icon, dialog, show, toasts, banner);
+  document.head.append(css);
+  document.body.append(backdrop, ...edges, icon, scrim, drawer, sheet, show, toasts, banner);
 
   // The menu icon lights up (ui.menu-icon.hot) for a moment after any touch.
   // Only when not already hot: re-setting it on every touch would re-render each time.
@@ -114,38 +378,227 @@ export function createChrome({ store, run }) {
   // ---- toasts ----
 
   function toast(text) {
-    const t = el('div', 'chrome-toast', 'toast', text);
+    const t = el('div', 'chrome-toast surface-3 elevation-3 type-body', 'toast', text);
     applyStyle(t, resolve_merge(settings().chrome?.toast, store.context()));
     toasts.append(t);
     while (toasts.children.length > TOAST_MAX) toasts.firstChild.remove();
     setTimeout(() => t.remove(), TOAST_MS);
   }
 
-  // ---- menus ----
+  // ---- drawer + sheet ----
+
+  const panels = { global: drawer, card: sheet };
+  let drawerKey = '';
+  let statusKey = '';
+  let pendingTheme = null; // a quick-pick waiting for "replace your theme rules?"
+  let lastFocus = null; // restored when the menu closes
+
+  const menus = createMenuState({
+    history: win.history || null,
+    show(kind) {
+      const p = panels[kind];
+      p.classList.add('open');
+      p.setAttribute('aria-hidden', 'false');
+      scrim.classList.add('open');
+      const active = document.activeElement;
+      if (active && !drawer.contains(active) && !sheet.contains(active)) lastFocus = active;
+      p.focus({ preventScroll: true });
+    },
+    hide(kind) {
+      const p = panels[kind];
+      p.classList.remove('open');
+      p.setAttribute('aria-hidden', 'true');
+      if (kind === 'global' && pendingTheme !== null) {
+        pendingTheme = null;
+        drawerKey = '';
+      }
+      if (!drawer.classList.contains('open') && !sheet.classList.contains('open')) {
+        scrim.classList.remove('open');
+        if (p.contains(document.activeElement)) {
+          if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true });
+          else document.activeElement.blur();
+        }
+        lastFocus = null;
+      }
+    },
+  });
+
+  // Keyboard: Escape closes; Tab stays inside the open panel.
+  document.addEventListener('keydown', (e) => {
+    const kind = menus.current();
+    if (!kind) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      menus.close();
+    } else if (e.key === 'Tab') {
+      const p = panels[kind];
+      const f = [...p.querySelectorAll('button, [href], input, select, textarea')].filter((x) => !x.disabled);
+      if (!f.length) {
+        e.preventDefault();
+        return;
+      }
+      const first = f[0];
+      const last = f[f.length - 1];
+      const a = document.activeElement;
+      if (e.shiftKey && (a === first || a === p || !p.contains(a))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (a === last || !p.contains(a))) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
+
+  function pickTheme(id) {
+    if (themePickNeedsConfirm(settings().theme)) {
+      pendingTheme = id;
+      renderDrawer();
+      return;
+    }
+    run({ theme: id }, store.context());
+  }
+
+  /** Choose an item: close the menu, then run its action once Back history settles. */
+  const choose = (action, ctxFn) => menus.close(() => run(action, ctxFn()));
+
+  function drawerItem(label, action, { current = false, cls = '' } = {}) {
+    const b = button(`chrome-item ripple ${cls}${current ? ' current' : ''}`, label);
+    if (current) b.setAttribute('aria-current', 'true');
+    b.addEventListener('click', () => choose(action, () => store.context()));
+    return b;
+  }
+
+  function section(label) {
+    return el('div', 'chrome-section type-label', null, label);
+  }
+
+  function renderDrawer() {
+    const model = drawerModel({
+      ctx: store.context(),
+      config: store.get('config') || {},
+      themeId: document.documentElement.dataset.theme || null,
+      connected: !!store.get('client.connected'),
+      nodes: store.get('nodes'),
+    });
+    renderStatus(model.status);
+    // Rebuild only when the content changed: the store changes often (values), and
+    // replacing a button under a finger would lose the tap. Status has its own key.
+    const key = JSON.stringify({ ...model, status: null, pendingTheme });
+    if (key === drawerKey) return;
+    drawerKey = key;
+
+    const out = [section('Dashboards')];
+    for (const d of model.dashboards) out.push(drawerItem(d.label, d.do, { current: d.current }));
+    out.push(drawerItem(model.auto.label, model.auto.do));
+    if (model.photoFrame) {
+      out.push(drawerItem(model.photoFrame.label, model.photoFrame.do, { current: model.photoFrame.current }));
+    }
+    if (model.themes.length) {
+      out.push(el('hr', 'divider'), section('Theme'));
+      const grid = el('div', 'chrome-themes');
+      for (const t of model.themes) {
+        const b = button(`chrome-theme${t.current ? ' current' : ''}`);
+        b.title = t.label;
+        if (t.current) b.setAttribute('aria-current', 'true');
+        const tile = el('span', 'chrome-theme-tile');
+        tile.style.background = t.swatch.bg;
+        const card = el('span', 'chrome-theme-card');
+        card.style.background = t.swatch.card;
+        const dot = el('span', 'chrome-theme-accent');
+        dot.style.background = t.swatch.accent;
+        card.append(dot);
+        tile.append(card);
+        b.append(tile, el('span', 'chrome-theme-label', null, t.label));
+        // Quick-pick keeps the drawer open: the theme applies live behind it.
+        b.addEventListener('click', () => pickTheme(t.id));
+        grid.append(b);
+      }
+      out.push(grid);
+      if (pendingTheme !== null) out.push(themeConfirm(pendingTheme));
+    }
+    out.push(el('hr', 'divider'));
+    for (const p of model.pages) out.push(drawerItem(p.label, p.do));
+    drawerBody.replaceChildren(...out);
+  }
+
+  /** "This replaces your time-of-day theme rules — continue?" inline in the drawer. */
+  function themeConfirm(id) {
+    const box = el('div', 'chrome-confirm surface-2 shape-m');
+    box.setAttribute('role', 'alertdialog');
+    box.append(el('div', 'chrome-confirm-text type-body', null, 'This replaces your time-of-day theme rules — continue?'));
+    const row = el('div', 'chrome-confirm-actions');
+    const no = button('btn', 'Cancel');
+    const yes = button('btn btn-filled', 'Replace');
+    no.addEventListener('click', () => {
+      pendingTheme = null;
+      renderDrawer();
+    });
+    yes.addEventListener('click', () => {
+      pendingTheme = null;
+      renderDrawer();
+      run({ theme: id }, store.context());
+    });
+    row.append(no, yes);
+    box.append(row);
+    return box;
+  }
+
+  function renderStatus(status) {
+    const key = JSON.stringify(status);
+    if (key === statusKey) return;
+    statusKey = key;
+    const st = [];
+    const dot = (ok) => el('span', `chrome-dot ${ok ? 'ok' : 'bad'}`);
+    const server = el('div', 'chrome-status-row');
+    server.append(dot(status.connected), document.createTextNode(status.connected ? 'Server connected' : 'Server offline'));
+    st.push(server);
+    for (const n of status.nodes) {
+      const row = el('div', 'chrome-status-row');
+      row.append(dot(n.online), document.createTextNode(`${n.name} ${n.online ? 'online' : 'offline'}`));
+      st.push(row);
+    }
+    drawerStatus.replaceChildren(...st);
+  }
+
+  function renderSheet(ctx) {
+    const card = store.get(`config.cards.${ctx.card.id}`);
+    sheetTitle.textContent = card?.title || ctx.card.id;
+    const items = menuItems('card', ctx, store.get('config') || {});
+    sheetItems.replaceChildren(...items.map((item) => {
+      const b = button('chrome-item ripple', item.label);
+      // The global menu gets a fresh context; card items keep the card's.
+      b.addEventListener('click', () => choose(item.do, () => (item.do?.menu === 'global' ? store.context() : ctx)));
+      return b;
+    }));
+  }
 
   function openMenu(kind, ctx) {
-    const k = kind === 'card' && ctx.card?.id ? 'card' : 'global';
-    const card = k === 'card' ? store.get(`config.cards.${ctx.card.id}`) : null;
-    title.textContent = k === 'card' ? (card?.title || ctx.card.id) : 'deckwall';
-    list.textContent = '';
-    for (const item of menuItems(k, ctx, store.get('config') || {})) {
-      const b = el('button', null, null, item.label);
-      b.type = 'button';
-      b.addEventListener('click', () => {
-        dialog.close();
-        run(item.do, item.do?.menu === 'global' ? store.context() : ctx);
-      });
-      list.append(b);
+    const k = kind === 'card' && ctx?.card?.id ? 'card' : 'global';
+    if (k === 'card') {
+      renderSheet(ctx);
+    } else {
+      renderDrawer();
     }
-    if (dialog.open) dialog.close();
-    dialog.showModal();
+    menus.open(k, ctx);
   }
 
-  function closeMenu() {
-    if (!dialog.open) return false;
-    dialog.close();
-    return true;
+  // A long-press opens the sheet under a finger that is still down; on release the
+  // browser clicks whatever is now under it (the scrim, or a sheet item). Only clicks
+  // whose press started on the same panel count (keyboard clicks have detail 0).
+  let pressedOn = null;
+  document.addEventListener('pointerdown', (e) => { pressedOn = e.target; }, true);
+  for (const p of [scrim, drawer, sheet]) {
+    p.addEventListener('click', (e) => {
+      if (e.detail !== 0 && !(pressedOn && p.contains(pressedOn))) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
+  scrim.addEventListener('click', () => menus.close());
+  dragToClose([drawer, scrim], drawer, 'x', -1, () => menus.close());
+  dragToClose([sheet], sheet, 'y', 1, () => menus.close());
 
   // ---- show overlay ----
 
@@ -216,16 +669,23 @@ export function createChrome({ store, run }) {
     }
   }
 
-  // ---- styles ----
+  // ---- focus backdrop, hidden cards, styles ----
 
-  function updateStyles() {
+  function updateFocus(ctx) {
+    document.body.classList.toggle('chrome-focused', !!ctx.ui?.focused);
+    const text = focusCss(settings().focus?.margin); // ui.hidden is handled by card.js renderCard
+    if (css.textContent !== text) css.textContent = text;
+  }
+
+  function updateStyles(ctx) {
     const s = settings();
-    const ctx = store.context();
     const rules = s.chrome || {};
     const corner = CORNERS.includes(s.menuIcon?.corner) ? s.menuIcon.corner : 'tr';
     icon.className = `chrome-menu-icon corner-${corner}`;
     applyStyle(icon, { ...resolve_merge(s.menuIcon?.style, ctx), ...resolve_merge(rules['menu-icon'], ctx) });
-    applyStyle(dialog, resolve_merge(rules.menu, ctx));
+    applyStyle(drawer, resolve_merge(rules.drawer, ctx));
+    applyStyle(sheet, resolve_merge(rules.sheet, ctx));
+    applyStyle(scrim, resolve_merge(rules.scrim, ctx));
     applyStyle(show, resolve_merge(rules.show, ctx));
     applyStyle(countdown, resolve_merge(rules.countdown, ctx));
     applyStyle(toasts, resolve_merge(rules.toasts, ctx));
@@ -235,15 +695,23 @@ export function createChrome({ store, run }) {
   let frame = null;
   function update() {
     frame = null;
-    updateStyles();
+    const ctx = store.context();
+    updateStyles(ctx);
+    updateFocus(ctx);
     updateShow();
     updateServerToast();
     updateBanner();
+    if (menus.current() === 'global') renderDrawer();
   }
   store.subscribe(() => {
     if (frame === null) frame = requestAnimationFrame(update);
   });
   update();
 
-  return { toast, openMenu, closeMenu };
+  return {
+    toast,
+    openMenu,
+    /** Back (popstate): true when chrome consumed it (closed a menu, or our own pop). */
+    closeMenu: () => menus.back(),
+  };
 }

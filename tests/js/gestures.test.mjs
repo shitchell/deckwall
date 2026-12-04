@@ -291,9 +291,21 @@ test('the default settings gestures (app/config.py) behave as designed', () => {
   assert.deepEqual(run(sl, { card: { id: 'a', focused: false } }), { dashboard: 'next' });
   assert.deepEqual(run(sr), { dashboard: 'prev' });
   assert.equal(run(sl, { ui: { focused: true }, card: { id: 'a', focused: true } }), null, 'no switching while focused');
-  // Edge swipes belong to Android.
-  assert.equal(run({ type: 'swipe', dir: 'right', zones: ['empty', 'left-edge', 'left-third'] }), null);
-  assert.equal(run({ type: 'swipe', dir: 'left', zones: ['empty', 'right-edge', 'right-third'] }), null);
+  // Edge swipes never switch dashboards. In from the left edge opens the drawer.
+  const inL = { type: 'swipe', dir: 'right', zones: ['empty', 'left-edge', 'left-third'] };
+  const inR = { type: 'swipe', dir: 'left', zones: ['empty', 'right-edge', 'right-third'] };
+  assert.deepEqual(run(inL), { menu: 'global' });
+  assert.equal(run(inR), null);
+  // Back gesture: in from either side edge unfocuses, over the card or the backdrop
+  // (fullscreen focus has no outside to tap).
+  const focused = { ui: { focused: true }, card: { id: 'a', focused: true } };
+  assert.equal(run({ ...inL, zones: ['card', 'left-edge', 'left-third'] }, focused), 'unfocus');
+  assert.equal(run({ ...inR, zones: ['card', 'right-edge', 'right-third'] }, focused), 'unfocus');
+  assert.equal(run(inL, { ui: { focused: true } }), 'unfocus');
+  assert.equal(run(inR, { ui: { focused: true } }), 'unfocus');
+  // Outward edge swipes and mid-screen swipes do nothing while focused.
+  assert.equal(run({ type: 'swipe', dir: 'left', zones: ['card', 'left-edge', 'left-third'] }, focused), null);
+  assert.equal(run({ type: 'swipe', dir: 'right', zones: ['card', 'center-third'] }, focused), null);
 });
 
 // ---------------------------------------------------------------- items
@@ -311,4 +323,20 @@ test('itemFromElement maps data-item to the source value element', () => {
     { index: 0, id: '7', url: 'http://u' });
   assert.equal(itemFromElement(null, data), null);
   assert.equal(itemFromElement(fakeEl({ 'data-item': 'zz' }), data), null);
+});
+
+test('dispatch: a gesture starting in an edge zone tries the global edge rules before card rules', () => {
+  const cardRules = [{ gesture: { type: 'swipe', dir: 'right' }, do: 'card-swipe' }];
+  const globalRules = [
+    { gesture: { type: 'swipe', dir: 'right', zone: 'left-edge' }, when: 'ui.focused', do: 'unfocus' },
+    { gesture: { type: 'swipe', dir: 'right' }, do: 'global-swipe' },
+  ];
+  const ctx = { ui: { focused: true } };
+  const edge = { type: 'swipe', dir: 'right', zones: ['card', 'left-edge', 'left-third'] };
+  assert.deepEqual(dispatch(edge, { cardRules, globalRules, ctx }), { do: 'unfocus', trusted: true });
+  // No edge rule matches (not focused): the usual order, card rules first.
+  assert.deepEqual(dispatch(edge, { cardRules, globalRules, ctx: { ui: { focused: false } } }), { do: 'card-swipe', trusted: false });
+  // Not in an edge zone: card rules first, as before.
+  const mid = { type: 'swipe', dir: 'right', zones: ['card', 'center-third'] };
+  assert.deepEqual(dispatch(mid, { cardRules, globalRules, ctx }), { do: 'card-swipe', trusted: false });
 });

@@ -165,8 +165,23 @@ export function pickAction(rules, g, ctx) {
   return out;
 }
 
-/** -> {do, trusted} | null. Card `on` rules first, then settings.gestures (trusted). */
+const EDGE_ZONES = new Set(['left-edge', 'right-edge', 'top-edge', 'bottom-edge']);
+const isEdgeRule = (r) => !!r && isObj(r.gesture) && EDGE_ZONES.has(r.gesture.zone);
+function isObj(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * -> {do, trusted} | null. Card `on` rules first, then settings.gestures (trusted).
+ * Exception: a gesture that starts in an edge zone tries the global rules aimed at an
+ * edge zone first, so the edge Back gesture works over any card (one whose own swipe
+ * rules would otherwise win).
+ */
 export function dispatch(g, { cardRules, globalRules, ctx }) {
+  if ((g.zones || []).some((z) => EDGE_ZONES.has(z))) {
+    const e = pickAction((Array.isArray(globalRules) ? globalRules : []).filter(isEdgeRule), g, ctx);
+    if (e !== undefined) return { do: e, trusted: true };
+  }
   const a = pickAction(cardRules, g, ctx);
   if (a !== undefined) return { do: a, trusted: false };
   const b = pickAction(globalRules, g, ctx);

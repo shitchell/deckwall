@@ -133,16 +133,23 @@ export function createActions({ store, api, chrome, win = globalThis }) {
   }
 
   /**
-   * Android Back (popstate). An open menu closes first; the popped focus entry is
-   * pushed again so the next Back still unfocuses. Otherwise Back unfocuses.
+   * Android Back (popstate). Chrome goes first: an open drawer or sheet owns its own
+   * history entry, so the pop just closes it (chrome.closeMenu() -> true; it also
+   * swallows the pops it causes itself). Otherwise Back unfocuses.
    */
   function back() {
-    if (chrome.closeMenu && chrome.closeMenu()) {
-      const f = store.get('ui.focus');
-      if (f != null && win.history) win.history.pushState({ focus: f }, '');
-      return;
-    }
+    if (chrome.closeMenu && chrome.closeMenu()) return;
     unfocus({ fromHistory: true });
+  }
+
+  async function theme(id) {
+    if (!id) return;
+    if (!isObj(store.get(`config.themes.${id}`))) return toast(`unknown theme: ${id}`);
+    try {
+      await api.send('PATCH', '/api/config/settings', { theme: id });
+    } catch (e) {
+      fail(e, 'theme');
+    }
   }
 
   async function dismissShow() {
@@ -201,6 +208,7 @@ export function createActions({ store, api, chrome, win = globalThis }) {
       if (!isObj(action)) return;
       if (has(action, 'menu')) return chrome.openMenu(action.menu, ctx);
       if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
+      if (has(action, 'theme')) return await theme(String(action.theme ?? ''));
       if (has(action, 'action')) return await sourceAction(action, ctx);
       if (has(action, 'open')) return open(render(action.open, ctx));
       if (has(action, 'set')) return isObj(action.set) && setUi(action.set, action.for);

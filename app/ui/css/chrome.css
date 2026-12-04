@@ -1,4 +1,5 @@
-/* Chrome: menu icon, menus, show overlay, toasts, disconnected banner (js/chrome.js).
+/* Chrome: menu icon, drawer, card sheet, focus backdrop, show overlay, toasts and the
+   disconnected banner (js/chrome.js). Surfaces/elevation/shape come from m3.css classes.
    Every element carries data-chrome="<name>"; settings.chrome[name] style rules
    are applied inline on top of these defaults. Chromium 106 safe. */
 
@@ -47,48 +48,298 @@ body.bare .chrome-menu-icon {
   display: none;
 }
 
-.chrome-menu {
-  padding: 0;
-  border: 0;
-  border-radius: var(--card-radius);
-  background: var(--card-bg);
-  color: var(--card-fg);
-  box-shadow: var(--shadow);
-  min-width: min(320px, 80vw);
-  max-width: 90vw;
-}
+/* ---- focus backdrop: dims the dashboard behind a focused card and gives taps
+   somewhere to land (zoom keeps >= 48px of it all round; js/chrome.js focusCss).
+   No data-chrome: taps and edge swipes on it are gestures (ui.focused -> unfocus). */
 
-.chrome-menu::backdrop {
+.chrome-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 49;
   background: rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  pointer-events: none; /* also while fading out */
+  visibility: hidden;
+  touch-action: none;
+  transition: opacity var(--motion-medium) var(--ease), visibility 0s linear var(--motion-medium);
 }
 
-.chrome-menu-box {
-  max-height: 80vh;
-  padding: 8px;
+body.chrome-focused .chrome-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transition: opacity var(--motion-medium) var(--ease);
+}
+
+/* Edge strips (width = gestures.js EDGE_PX, set inline) above a focused card, so an
+   edge swipe is never eaten by an iframe or a sideways-scrolling card body. */
+.chrome-edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 51;
+  display: none;
+  background: transparent;
+  touch-action: none;
+}
+
+.chrome-edge-left { left: 0; }
+.chrome-edge-right { right: 0; }
+
+body.chrome-focused .chrome-edge {
+  display: block;
+}
+
+/* ---- scrim behind the drawer and the sheet ---- */
+
+.chrome-scrim {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 84;
+  background: rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none; /* also while fading out */
+  visibility: hidden;
+  touch-action: none;
+  transition: opacity var(--motion-medium) var(--ease), visibility 0s linear var(--motion-medium);
+}
+
+.chrome-scrim.open {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transition: opacity var(--motion-medium) var(--ease);
+}
+
+/* ---- navigation drawer (slides in from the left) ---- */
+
+.chrome-drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 85;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, 85vw);
+  padding: 12px 12px 0;
+  border-radius: 0 var(--radius-l) var(--radius-l) 0;
+  transform: translateX(-105%);
+  pointer-events: none; /* also while fading out */
+  visibility: hidden;
+  /* Vertical scrolling stays native; horizontal drags reach dragToClose. */
+  touch-action: pan-y;
+  transition: transform var(--motion-medium) var(--ease), visibility 0s linear var(--motion-medium);
+}
+
+.chrome-drawer.open {
+  transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
+  transition: transform var(--motion-medium) var(--ease);
+}
+
+.chrome-drawer.dragging,
+.chrome-sheet.dragging {
+  transition: none;
+}
+
+/* A compositor layer only while it can move. */
+.chrome-drawer.open,
+.chrome-drawer.dragging,
+.chrome-sheet.open,
+.chrome-sheet.dragging {
+  will-change: transform;
+}
+
+/* Programmatic focus lands on the panel itself (keyboard users then Tab in). */
+.chrome-drawer:focus,
+.chrome-sheet:focus {
+  outline: none;
+}
+
+/* Quick-pick over a theme rule list asks first. */
+.chrome-confirm {
+  margin: 8px;
+  padding: 12px;
+}
+
+.chrome-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chrome-drawer-head {
+  padding: 12px 16px 8px;
+}
+
+.chrome-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  touch-action: pan-y;
 }
 
-.chrome-menu-title {
-  padding: 8px 12px;
-  font-size: var(--title-size);
+.chrome-section {
+  padding: 14px 16px 6px;
   color: var(--muted);
 }
 
-.chrome-menu-items button {
+.chrome-item {
   display: block;
   width: 100%;
-  padding: 14px 16px;
+  min-height: 48px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 1.1rem;
+  font-size: var(--font-size-body);
   text-align: left;
 }
 
-.chrome-menu-items button:active {
-  background: rgba(127, 127, 127, 0.2);
+.chrome-item.current {
+  background: var(--surface-3);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chrome-drawer-status {
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--outline);
+  color: var(--muted);
+}
+
+.chrome-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.chrome-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bad);
+}
+
+.chrome-dot.ok {
+  background: var(--ok);
+}
+
+/* Theme quick-pick: a tiny swatch per theme (background, a card, the accent). */
+.chrome-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
+  padding: 4px 8px;
+}
+
+.chrome-theme {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.chrome-theme-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 44px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-s);
+}
+
+.chrome-theme.current .chrome-theme-tile {
+  border: 2px solid var(--accent);
+}
+
+.chrome-theme-card {
+  position: relative;
+  width: 36px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.chrome-theme-accent {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.chrome-theme-label {
+  max-width: 76px;
+  overflow: hidden;
+  font-size: var(--font-size-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- card bottom sheet (slides up) ---- */
+
+.chrome-sheet {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 85;
+  width: min(560px, 100vw);
+  max-height: 80vh;
+  margin-left: max(-280px, -50vw);
+  padding: 8px 12px 16px;
+  overflow-y: auto;
+  border-radius: var(--radius-l) var(--radius-l) 0 0;
+  transform: translateY(105%);
+  pointer-events: none; /* also while fading out */
+  visibility: hidden;
+  touch-action: none;
+  transition: transform var(--motion-medium) var(--ease), visibility 0s linear var(--motion-medium);
+}
+
+.chrome-sheet.open {
+  transform: translateY(0);
+  pointer-events: auto;
+  visibility: visible;
+  transition: transform var(--motion-medium) var(--ease);
+}
+
+.chrome-sheet-handle {
+  width: 32px;
+  height: 4px;
+  margin: 4px auto 8px;
+  border-radius: 2px;
+  background: var(--muted);
+  opacity: 0.5;
+}
+
+.chrome-sheet-title {
+  padding: 4px 16px 8px;
+}
+
+/* State layer for chrome buttons (the ripple is m3.css .ripple). */
+.chrome-item:active,
+.chrome-theme:active {
+  background: rgba(127, 127, 127, 0.16);
 }
 
 .chrome-show {
@@ -98,11 +349,27 @@ body.bare .chrome-menu-icon {
   display: flex;
   padding: 4vh 4vw;
   background: rgba(0, 0, 0, 0.6);
+  animation: chrome-fade-in var(--motion-medium) var(--ease);
 }
 
 .chrome-show > .card {
   flex: 1 1 auto;
+  border-radius: var(--radius-l);
+  box-shadow: var(--elevation-3);
   font-size: 1.4rem;
+}
+
+@keyframes chrome-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes chrome-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
 .chrome-countdown {
@@ -123,8 +390,7 @@ body.bare .chrome-menu-icon {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--chip-bg);
-  color: var(--fg);
+  box-shadow: var(--elevation-2);
   font-size: 24px;
   line-height: 40px;
 }
@@ -144,11 +410,9 @@ body.bare .chrome-menu-icon {
 
 .chrome-toast {
   max-width: 80vw;
-  padding: 10px 18px;
-  border-radius: 999px;
-  background: rgba(20, 20, 20, 0.92);
-  color: #fff;
-  box-shadow: var(--shadow);
+  padding: 12px 20px;
+  border-radius: var(--radius-s);
+  animation: chrome-rise-in var(--motion-medium) var(--ease);
 }
 
 .chrome-banner {
@@ -161,4 +425,18 @@ body.bare .chrome-menu-icon {
   background: var(--bad);
   color: #fff;
   text-align: center;
+}
+
+/* m3.css makes every transition instant under reduced motion; this keeps the chrome
+   correct even without it. */
+@media (prefers-reduced-motion: reduce) {
+  .chrome-drawer,
+  .chrome-sheet,
+  .chrome-scrim,
+  .chrome-backdrop,
+  .chrome-toast,
+  .chrome-show {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }
