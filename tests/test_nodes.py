@@ -23,13 +23,14 @@ class StubSatellite:
 
     def __init__(self):
         self.calls = []
+        self.bodies = []
         self.reply = (200, {"value": 7, "at": 1.0, "state": "ok", "error": None})
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(n)
+                stub.bodies.append(json.loads(self.rfile.read(n) or b"null"))
                 stub.calls.append((self.path, self.headers.get("Authorization")))
                 status, body = stub.reply
                 data = json.dumps(body).encode()
@@ -109,6 +110,14 @@ class NodesTest(unittest.TestCase):
         self.assertIsNone(self.store.secrets.get(node_token_secret("libre")))
         with self.assertRaises(KeyError):
             self.nodes.unpair("libre")
+
+    def test_run_remote_forwards_options(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "secret-token")
+        asyncio.run(self.nodes.run_remote("libre", "jira"))
+        asyncio.run(self.nodes.run_remote("libre", "jira", {"jql": "project = X"}))
+        self.assertEqual(stub.bodies, [{}, {"options": {"jql": "project = X"}}])
 
     def test_pair_validation(self):
         for args in (

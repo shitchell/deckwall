@@ -153,7 +153,10 @@ unknown).
 
 `POST /api/sources/{id}/run` `{"max_age"?: seconds}` (satellite endpoint) → `{"value",
 "at", "state", "error"}`. A cached run newer than `max_age` (default 5 s) is returned as
-is; otherwise the source runs now.
+is; otherwise the source runs now. With `{"options": {...}}` (what a home node sends for
+a plugin source whose copy has options), the satellite runs its source once with those
+merged over its saved `options` and returns the result without caching it. Only plugin
+sources take overrides (else 400); the kind, plugin and any URL or command never change.
 
 `POST /api/sources/{id}/actions/{name}` `{"args": {...}, "item"?: any}` →
 `{"ok": true, "result": ...}`. 404 for an unknown source or action, **502**

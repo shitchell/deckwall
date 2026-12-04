@@ -37,7 +37,7 @@ from app.albums import AlbumError, is_photo
 from app.auth import COOKIE
 from app.config import KINDS, ReadOnlyError, ValidationError, validate
 from app.httpd import SSE, HTTPError, Response, Router, content_disposition
-from app.sources import SourceError, test_source
+from app.sources import SourceError, run_source as run_src, test_source, timeout_of
 from app.sources.actions import invoke
 
 LIVE_TYPES = (
@@ -581,10 +581,40 @@ def build_router(app):
     async def refresh(req):
         return Response.json(json_safe(await refresh_entry(req.params["id"])))
 
+    async def run_with_options(id, overrides):
+        """One-off run of a plugin source with ``overrides`` merged over its saved
+        options (a home node sends its copy's options, e.g. an edited JQL). The saved
+        source and the cached value are left alone. Only plugin options can change;
+        never the kind, plugin, URL or command."""
+        if not isinstance(overrides, dict):
+            raise HTTPError(400, "options must be an object")
+        src = await source_or_404(id)
+        if src.get("kind") != "plugin":
+            raise HTTPError(400, "option overrides need a plugin source")
+        merged = dict(src, options=dict(src.get("options") or {}, **overrides))
+        try:
+            value = await asyncio.wait_for(
+                run_src(merged, app.source_ctx), timeout_of(merged)
+            )
+        except asyncio.TimeoutError:
+            value, state, error = None, "error", "timed out"
+        except SourceError as e:
+            value, state, error = None, "error", str(e)
+        else:
+            state, error = "ok", None
+        return Response.json(
+            json_safe(
+                {"value": value, "at": time.time(), "state": state, "error": error}
+            )
+        )
+
     @route("POST", "/api/sources/{id}/run")
     async def run_source(req):
         id = req.params["id"]
-        max_age = body_obj(req).get("max_age", RUN_MAX_AGE)
+        body = body_obj(req)
+        if "options" in body:
+            return await run_with_options(id, body["options"])
+        max_age = body.get("max_age", RUN_MAX_AGE)
         if not isinstance(max_age, (int, float)) or isinstance(max_age, bool):
             raise HTTPError(400, "max_age must be a number of seconds")
         entry = app.scheduler.snapshot().get(id)

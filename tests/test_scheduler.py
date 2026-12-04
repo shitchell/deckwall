@@ -573,8 +573,10 @@ class TestNodes(SchedCase):
         super().setUp()
         self.remote_calls = []
 
-        async def remote(node, src_id):
-            self.remote_calls.append((node, src_id))
+        async def remote(node, src_id, options=None):
+            self.remote_calls.append(
+                (node, src_id) if options is None else (node, src_id, options)
+            )
             return {"from": node}
 
         self.remote = remote
@@ -603,6 +605,17 @@ class TestNodes(SchedCase):
         self.assertEqual(self.remote_calls, [("work", "w")])
         self.assertEqual(entry["value"], {"from": "work"})
         self.assertNotIn("w", self.runner.calls)
+
+    def test_remote_plugin_source_forwards_its_options(self):
+        src = {
+            "id": "j",
+            "kind": "plugin",
+            "plugin": "jira-search",
+            "node": "work",
+            "options": {"jql": "project = X"},
+        }
+        self.run_one(src, remote_runner=self.remote)
+        self.assertEqual(self.remote_calls, [("work", "j", {"jql": "project = X"})])
 
     def test_other_node_without_remote_runner_errors(self):
         entry = self.run_one(static("w", node="work"))

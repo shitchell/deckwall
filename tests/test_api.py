@@ -624,7 +624,54 @@ def route_paths(router):
     return out
 
 
+ECHO_PLUGIN = """
+KIND = "echo"
+OPTIONS = {"jql": {"type": "string", "default": "saved"}}
+
+
+async def fetch(options, ctx):
+    return dict(options)
+"""
+
+
 class SatelliteTest(unittest.TestCase):
+    def test_run_merges_option_overrides_for_plugin_sources(self):
+        sat = TestServer(
+            role="satellite",
+            settings={"node": {"name": "libre"}},
+            files={"plugins/echo.py": ECHO_PLUGIN},
+        )
+        self.addCleanup(sat.close)
+        bearer = {"Authorization": "Bearer " + sat.app.generated_node_token}
+        src = {
+            "id": "j",
+            "kind": "plugin",
+            "plugin": "echo",
+            "options": {"jql": "saved", "max": 5},
+        }
+        self.assertEqual(
+            sat.request("PUT", "/api/config/sources/j", src, headers=bearer)[0], 200
+        )
+        run = lambda body: sat.request(
+            "POST", "/api/sources/j/run", body, headers=bearer
+        )
+        self.assertEqual(run({})[2]["value"], {"jql": "saved", "max": 5})
+        status, _, body = run({"options": {"jql": "mine"}})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["value"], {"jql": "mine", "max": 5})
+        self.assertEqual(body["state"], "ok")
+        # the override is one-off: the saved source and its cached value are unchanged
+        self.assertEqual(run({})[2]["value"], {"jql": "saved", "max": 5})
+        self.assertEqual(run({"options": "x"})[0], 400)
+        # only plugin sources take overrides
+        st = {"id": "s", "kind": "static", "value": 1}
+        sat.request("PUT", "/api/config/sources/s", st, headers=bearer)
+        status, _, body = sat.request(
+            "POST", "/api/sources/s/run", {"options": {"a": 1}}, headers=bearer
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("plugin", body["error"])
+
     def test_pairing_and_remote_source(self):
         sat = TestServer(role="satellite", settings={"node": {"name": "libre"}})
         self.addCleanup(sat.close)

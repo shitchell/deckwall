@@ -337,7 +337,13 @@ class Scheduler:
             if self._is_local(node, settings):
                 aw = self._runner(src)
             elif self._remote_runner is not None:
-                aw = self._remote_runner(node, id)
+                # A plugin source's options travel with it (e.g. an edited JQL).
+                opts = src.get("options") if src.get("kind") == "plugin" else None
+                aw = (
+                    self._remote_runner(node, id, opts)
+                    if opts
+                    else self._remote_runner(node, id)
+                )
             else:
                 raise RuntimeError("no remote runner for node %r" % node)
             fut = asyncio.ensure_future(aw)

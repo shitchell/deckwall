@@ -138,6 +138,9 @@ never contains a token:
    locally, so the source `id` must match one on the satellite. The easiest way is to copy
    the satellite's source JSON and add `"node": "libre"`. The home copy still has to pass
    validation, so it keeps its `kind` and `plugin`, but the home node never loads the plugin.
+   The home copy's `options` travel with each run and are merged over the satellite's
+   (for plugin sources), so options such as Jira's `jql` can be edited on the home node,
+   e.g. in its `/settings` → Data sources. Credentials stay on the satellite.
 3. Point cards at those sources as usual. For example: `jira-mine` as a list with a count
    chip, `ado-items` as a list, `ado-builds` as a table. `ado-pipelines` rows carry `state`,
    `when` and `who` for the table's typed columns:

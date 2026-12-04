@@ -330,7 +330,7 @@ class Nodes:
 
     # --- remote runs ----------------------------------------------------
 
-    def _run_blocking(self, node, src_id):
+    def _run_blocking(self, node, src_id, options=None):
         info = self.paired().get(node)
         if info is None:
             raise SourceError("unknown node %r (not paired)" % node)
@@ -342,7 +342,8 @@ class Nodes:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        req = urllib.request.Request(url, data=b"{}", headers=headers, method="POST")
+        body = json.dumps({"options": options} if options else {}).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=RUN_TIMEOUT) as resp:
                 body = resp.read(MAX_RESPONSE_BYTES + 1)
@@ -358,11 +359,14 @@ class Nodes:
         except (ValueError, UnicodeDecodeError):
             return "http", (200, "node %s sent an invalid response" % node)
 
-    async def run_remote(self, node, src_id):
-        """Run source ``src_id`` on paired node ``node``; returns its value."""
+    async def run_remote(self, node, src_id, options=None):
+        """Run source ``src_id`` on paired node ``node``; returns its value.
+
+        ``options`` (a plugin source's own options on this node) are merged over the
+        node's saved ones for this run, so e.g. a JQL can be edited here."""
         loop = asyncio.get_running_loop()
         kind, result = await loop.run_in_executor(
-            self._pool, self._run_blocking, node, src_id
+            self._pool, self._run_blocking, node, src_id, options
         )
         if kind == "down":
             self.mark_failed(node)

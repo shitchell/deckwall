@@ -474,6 +474,22 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (Unread and Jira formats, keep Backlog, a toggle between °C and °F); orchestrator (Claude) for `lead`, hard breaks, the filters, card-corner zones, and keeping the toggle in `ui` (per screen, resets on reload) rather than settings.
 * **Rationale**: "for the unread, can we do "Teams <b>{n}</b>" and "Outlook <b>{n}</b>"?" / "for jira, yeah, issue keys in the lead. don't hide backlog. honestly, a JQL filter i can edit might be the easiest :p for now, we'll just add the keys. i think i'd like `<b>{key}</b> {summary}`" / "can we have an easy toggle to flip between celsius and farenheit?" / on the open tablet API: "i'm aware of the security implications. i'm going to leave it as-is for now while developing for ease." Orchestrator choices: TBD (pending his review).
 
+### A home node's plugin options travel to the satellite (editable JQL)
+* **Status**: Accepted
+* **Context**: He wanted to edit the Jira filter from the tablet; the satellite holds the Jira credentials and the source.
+* **Decision**:
+  - When a satellite-backed source is a plugin source with `options`, the home node sends them with `POST /api/sources/{id}/run`; the satellite merges them over its saved options for a one-off, uncached run.
+  - Only plugin options can be overridden; non-plugin sources answer 400. The call needs the node token, as before.
+  - The tablet's `jira-mine` carries an explicit `jql`, so it can be edited there.
+* **Decided by**: Shaun (an editable JQL on the tablet: "1. please :)"); orchestrator (Claude) for forwarding options rather than adding a JQL field elsewhere.
+* **Rationale**: "honestly, a JQL filter i can edit might be the easiest :p" Orchestrator: generic for every satellite plugin; credentials never leave the satellite. User rationale for the mechanism: TBD.
+
+### A local "Today" checklist on the work dashboard
+* **Status**: Accepted
+* **Decision**: A `today` file source (`today.md`, md-checklist, toggle action) and a 1×1 "Today" list card fill the free slot (portrait `[0,7]`, landscape `[4,2]`). The items are mock for now.
+* **Decided by**: Shaun.
+* **Rationale**: "i think a local today's items would be good :) for now, just a mock todo list is fine"
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables
