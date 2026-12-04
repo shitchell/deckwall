@@ -1,0 +1,695 @@
+"""Config store: JSON objects on disk, settings, secrets, backups and undo.
+
+Contract: v0 plan §1.6. Layout under ``<root>/config/``:
+
+- ``settings.json`` (singleton), ``<kind>/<id>.json`` for each of ``KINDS``
+- ``secrets.json`` (mode 600, ``{name: value}``; never backed up)
+- ``.backups/<seq>-<kind>-<id>.json`` plus ``.backups/manifest.jsonl`` and
+  ``.backups/seq`` (a persistent counter, so sequence numbers are never reused)
+
+Secret-ish values live in the secrets store, never in settings. Secret names
+starting with ``_`` are reserved for the server (see ``SECRET_*`` below).
+"""
+
+import copy
+import json
+import logging
+import math
+import os
+import re
+import tempfile
+import threading
+import time
+
+from app import pick as _pick
+
+KINDS = ("sources", "cards", "dashboards", "themes", "webhooks")
+SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin")
+CARD_SIZES = ("s", "w", "t", "l")
+ORIENTATIONS = ("landscape", "portrait")
+MAX_BACKUPS = 100
+
+log = logging.getLogger(__name__)
+
+# Reserved secret names (written with ``reserved=True``).
+SECRET_PIN = "_auth.pin"  # the PIN hash string
+SECRET_TOKENS = "_auth.tokens"  # JSON-encoded list of {name, hash}
+SECRET_NODE_TOKEN = "_node.token"
+
+
+def node_token_secret(name):
+    """Secret name holding the token for paired node ``name``."""
+    return "_nodes.%s.token" % name
+
+
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_DURATION_RE = re.compile(r"^(\d+(?:\.\d+)?|\.\d+)(ms|s|m|h)$")
+_UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+DEFAULT_SETTINGS = {
+    "dashboard": "main",  # rule spec
+    "theme": "midnight",  # rule spec
+    "sourceEvery": [],  # rule spec; a value OVERRIDES each source's own interval
+    "sourceTimeout": "20s",
+    "longPressMs": 600,
+    "swipeMinPx": 60,
+    "focus": {"mode": "zoom"},  # zoom | fullscreen
+    "menuIcon": {
+        "corner": "tr",
+        "style": [{"opacity": "0.15"}, {"when": "ui.menu-icon.hot", "opacity": "0.9"}],
+    },
+    "chrome": {},  # name -> style rule spec
+    "gestures": [  # global gesture rules; card rules are tried first
+        {"gesture": "longpress", "when": "!card.id", "do": {"menu": "global"}},
+        {
+            "gesture": {"type": "swipe", "dir": "left"},
+            "when": "!card.focused",
+            "do": {"dashboard": "next"},
+        },
+        {
+            "gesture": {"type": "swipe", "dir": "right"},
+            "when": "!card.focused",
+            "do": {"dashboard": "prev"},
+        },
+        {"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"},
+        {"gesture": "longpress", "when": "card.id", "do": {"menu": "card"}},
+        {"gesture": "tap", "when": "ui.focused && !card.focused", "do": "unfocus"},
+    ],
+    "screen": {"manualHold": "30m"},
+    "show": {"defaultTtl": "15m", "history": 20},
+    "albums": {
+        "root": None,
+        "cache": None,
+        "screenMax": 1280,
+        "thumbMax": 320,
+        "quality": 85,
+        "scanEvery": "60s",
+    },
+    "auth": {"sessionDays": 365},  # PIN hash and tokens are secrets
+    "node": {"role": "home", "name": None},  # token: secret _node.token
+    "nodes": {},  # name -> {"url": ...}; token: secret _nodes.<name>.token
+    "discovery": {"enabled": True, "port": 8089, "every": "10s"},
+    # 64 MB, not 200: uploads are held in memory at ~2x size on a 2 GB tablet.
+    "server": {"port": 8088, "maxBodyMB": 64},
+}
+
+
+class ValidationError(ValueError):
+    def __init__(self, errors):
+        super().__init__("; ".join(errors))
+        self.errors = list(errors)
+
+
+def parse_duration(x):
+    """``"3s"``, ``"500ms"``, ``"10m"``, ``"1h"`` or a number of seconds -> float."""
+    if isinstance(x, bool):
+        raise ValueError("invalid duration: %r" % (x,))
+    if isinstance(x, (int, float)):
+        if x < 0 or not math.isfinite(x):
+            raise ValueError("invalid duration: %r" % (x,))
+        return float(x)
+    if isinstance(x, str):
+        m = _DURATION_RE.match(x.strip())
+        if m:
+            return float(m.group(1)) * _UNITS[m.group(2)]
+    raise ValueError("invalid duration: %r" % (x,))
+
+
+def check_id(id):
+    if not isinstance(id, str) or not _ID_RE.match(id):
+        raise ValueError("invalid id: %r" % (id,))
+    return id
+
+
+def _check_kind(kind):
+    if kind not in KINDS:
+        raise KeyError("unknown config kind: %r" % (kind,))
+
+
+def deep_merge(base, over):
+    """Dicts merge recursively; lists and scalars in ``over`` replace."""
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+# --- validation -------------------------------------------------------------
+
+
+def _is_int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _opt_type(obj, key, typ, label, errors):
+    if key in obj and not isinstance(obj[key], typ):
+        errors.append("%s must be %s" % (key, label))
+
+
+def _check_duration_or_rule(obj, key, errors, rule_ok):
+    """A positive duration, or (when ``rule_ok``) a rule-spec list."""
+    if key not in obj:
+        return
+    v = obj[key]
+    if rule_ok and isinstance(v, list):
+        return
+    try:
+        ok = parse_duration(v) > 0
+    except ValueError:
+        ok = False
+    if not ok:
+        errors.append("%s: invalid duration %r (must be > 0)" % (key, v))
+
+
+def _validate_source(obj, errors):
+    kind = obj.get("kind")
+    if kind not in SOURCE_KINDS:
+        errors.append("kind must be one of %s" % ", ".join(SOURCE_KINDS))
+    elif kind == "http":
+        req = obj.get("request")
+        if not isinstance(req, dict) or not isinstance(req.get("url"), str):
+            errors.append("http source needs request.url")
+    elif kind == "command":
+        if not isinstance(obj.get("cmd"), (str, list)):
+            errors.append("command source needs cmd (string or list)")
+    elif kind == "file":
+        if not isinstance(obj.get("path"), str):
+            errors.append("file source needs path")
+    elif kind == "static":
+        if "value" not in obj:
+            errors.append("static source needs value")
+    elif kind == "album":
+        if not isinstance(obj.get("albums"), list):
+            errors.append("album source needs albums (a list)")
+    elif kind == "plugin":
+        if not isinstance(obj.get("plugin"), str):
+            errors.append("plugin source needs plugin")
+    _check_duration_or_rule(obj, "every", errors, rule_ok=True)
+    _check_duration_or_rule(obj, "timeout", errors, rule_ok=False)
+    if obj.get("pick"):  # "" or null means identity
+        if not isinstance(obj["pick"], str):
+            errors.append("pick must be a string")
+        else:
+            try:
+                _pick.parse(obj["pick"])
+            except _pick.PickError as e:
+                errors.append("pick: %s" % e)
+    _opt_type(obj, "node", str, "a string", errors)
+    _opt_type(obj, "actions", dict, "an object", errors)
+
+
+def _validate_card(obj, errors):
+    if not isinstance(obj.get("view"), str):
+        errors.append("view must be a string")
+    _opt_type(obj, "source", str, "a string", errors)
+    _opt_type(obj, "title", str, "a string", errors)
+    _opt_type(obj, "options", dict, "an object", errors)
+    _opt_type(obj, "chips", list, "a list", errors)
+    _opt_type(obj, "on", list, "a list", errors)
+    if "size" in obj and obj["size"] not in CARD_SIZES:
+        errors.append("size must be one of %s" % ", ".join(CARD_SIZES))
+
+
+def _validate_layout(name, lay, errors):
+    if not isinstance(lay, dict):
+        errors.append("layouts.%s must be an object" % name)
+        return
+    grid = lay.get("grid")
+    if not (
+        isinstance(grid, list)
+        and len(grid) == 2
+        and all(_is_int(n) and n > 0 for n in grid)
+    ):
+        errors.append("layouts.%s.grid must be [cols, rows] (positive ints)" % name)
+        return
+    place = lay.get("place", {})
+    if not isinstance(place, dict):
+        errors.append("layouts.%s.place must be an object" % name)
+        return
+    cols, rows = grid
+    for card, p in place.items():
+        where = "layouts.%s.place.%s" % (name, card)
+        if not (isinstance(p, list) and len(p) == 4 and all(_is_int(n) for n in p)):
+            errors.append("%s must be [col, row, colspan, rowspan]" % where)
+            continue
+        col, row, cs, rs = p
+        if col < 0 or row < 0 or cs < 1 or rs < 1 or col + cs > cols or row + rs > rows:
+            errors.append("%s is outside the %dx%d grid" % (where, cols, rows))
+
+
+def _validate_dashboard(obj, errors):
+    cards = obj.get("cards")
+    if not isinstance(cards, list) or not all(isinstance(c, str) for c in cards):
+        errors.append("cards must be a list of card ids")
+    _opt_type(obj, "theme", str, "a string", errors)
+    _opt_type(obj, "bare", bool, "a boolean", errors)
+    layouts = obj.get("layouts")
+    if layouts is None:
+        return
+    if not isinstance(layouts, dict):
+        errors.append("layouts must be an object")
+        return
+    for name, lay in layouts.items():
+        if name not in ORIENTATIONS:
+            errors.append(
+                "layouts.%s: orientation must be landscape or portrait" % name
+            )
+        else:
+            _validate_layout(name, lay, errors)
+
+
+def _validate_theme(obj, errors):
+    vars_ = obj.get("vars")
+    if not isinstance(vars_, dict):
+        errors.append("vars must be an object")
+    else:
+        for k, v in vars_.items():
+            if not k.startswith("--"):
+                errors.append("vars.%s: keys must start with --" % k)
+            elif not isinstance(v, str):
+                errors.append("vars.%s must be a string" % k)
+    _opt_type(obj, "css", str, "a string", errors)
+
+
+def _validate_webhook(obj, errors):
+    if not isinstance(obj.get("url"), str):
+        errors.append("url must be a string")
+    _opt_type(obj, "method", str, "a string", errors)
+    _opt_type(obj, "headers", dict, "an object", errors)
+    _opt_type(obj, "enabled", bool, "a boolean", errors)
+
+
+_VALIDATORS = {
+    "sources": _validate_source,
+    "cards": _validate_card,
+    "dashboards": _validate_dashboard,
+    "themes": _validate_theme,
+    "webhooks": _validate_webhook,
+}
+
+
+def validate(kind, obj):
+    """Human-readable errors for ``obj`` of ``kind`` (empty list when valid)."""
+    _check_kind(kind)
+    if not isinstance(obj, dict):
+        return ["object expected"]
+    errors = []
+    if not isinstance(obj.get("id"), str) or not _ID_RE.match(obj["id"]):
+        errors.append("id must match %s" % _ID_RE.pattern)
+    _VALIDATORS[kind](obj, errors)
+    return errors
+
+
+def settings_warnings(obj, defaults=None, prefix=""):
+    """Warnings for raw settings: unknown keys (where the default is a
+    non-empty object) and nulls where the default is an object."""
+    if defaults is None:
+        defaults = DEFAULT_SETTINGS
+    out = []
+    for k, v in obj.items():
+        name = prefix + k
+        if k not in defaults:
+            out.append("unknown setting %r" % name)
+            continue
+        d = defaults[k]
+        if isinstance(d, dict):
+            if v is None:
+                out.append("setting %r is null; the default is used" % name)
+            elif isinstance(v, dict) and d:
+                out.extend(settings_warnings(v, d, name + "."))
+    if prefix == "" and isinstance(obj.get("nodes"), dict):
+        for n, node in obj["nodes"].items():
+            if isinstance(node, dict) and "token" in node:
+                out.append(
+                    "nodes.%s.token belongs in secret %r" % (n, node_token_secret(n))
+                )
+    return out
+
+
+def merge_settings(defaults, raw):
+    """``deep_merge`` that ignores a null where the default is an object."""
+    out = copy.deepcopy(defaults)
+    for k, v in raw.items():
+        d = out.get(k)
+        if isinstance(d, dict):
+            if v is None:
+                continue
+            if isinstance(v, dict):
+                out[k] = merge_settings(d, v)
+                continue
+        out[k] = copy.deepcopy(v)
+    return out
+
+
+def patch_obj(base, partial):
+    """Deep-merge ``partial`` into ``base``; a None value deletes the key."""
+    out = copy.deepcopy(base)
+    for k, v in partial.items():
+        if v is None:
+            out.pop(k, None)
+        elif isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = patch_obj(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+# --- files ------------------------------------------------------------------
+
+
+def _atomic_write(path, text, mode=None):
+    d = os.path.dirname(path)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-")
+    try:
+        if mode is not None:
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    _fsync_dir(d)
+
+
+def _fsync_dir(d):
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _unlink(path):
+    os.unlink(path)
+    _fsync_dir(os.path.dirname(path))
+
+
+def _dump(obj):
+    return json.dumps(obj, indent=2, ensure_ascii=False) + "\n"
+
+
+def _read_text(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+class Secrets:
+    """Write-only (over the API) secrets in ``secrets.json``, mode 600."""
+
+    def __init__(self, path, lock):
+        self._path = path
+        self._lock = lock
+
+    def _load(self):
+        text = _read_text(self._path)
+        return json.loads(text) if text else {}
+
+    def _save(self, data):
+        _atomic_write(self._path, _dump(data), mode=0o600)
+
+    def get(self, name):
+        with self._lock:
+            return self._load().get(name)
+
+    def names(self, include_reserved=False):
+        with self._lock:
+            names = sorted(self._load())
+        if include_reserved:
+            return names
+        return [n for n in names if not n.startswith("_")]
+
+    @staticmethod
+    def _check_reserved(name, reserved):
+        if name.startswith("_") and not reserved:
+            raise ValueError("secret name %r is reserved" % name)
+
+    def set(self, name, value, reserved=False):
+        if not isinstance(name, str) or not name:
+            raise ValueError("secret name must be a non-empty string")
+        self._check_reserved(name, reserved)
+        if not isinstance(value, str):
+            raise ValueError("secret value must be a string")
+        with self._lock:
+            data = self._load()
+            data[name] = value
+            self._save(data)
+
+    def delete(self, name, reserved=False):
+        self._check_reserved(name, reserved)
+        with self._lock:
+            data = self._load()
+            if name not in data:
+                raise KeyError(name)
+            del data[name]
+            self._save(data)
+
+
+class Store:
+    def __init__(self, root):
+        self.root = os.path.abspath(root)
+        self.dir = os.path.join(self.root, "config")
+        self._bdir = os.path.join(self.dir, ".backups")
+        self._manifest = os.path.join(self._bdir, "manifest.jsonl")
+        self._seq_path = os.path.join(self._bdir, "seq")
+        self._logged = set()
+        self._lock = threading.RLock()
+        self._listeners = []
+        self.secrets = Secrets(os.path.join(self.dir, "secrets.json"), self._lock)
+
+    # paths ("settings" is internal: reachable only via the settings methods)
+    def _path(self, kind, id):
+        if kind == "settings":
+            return os.path.join(self.dir, "settings.json")
+        _check_kind(kind)
+        return os.path.join(self.dir, kind, check_id(id) + ".json")
+
+    # reads
+    def get(self, kind, id):
+        _check_kind(kind)
+        text = _read_text(self._path(kind, id))
+        return None if text is None else json.loads(text)
+
+    def _load(self, path):
+        """``(obj, error)`` for a config file; obj is None when absent or bad."""
+        try:
+            text = _read_text(path)
+            if text is None:
+                return None, None
+            obj = json.loads(text)
+        except (OSError, ValueError) as e:
+            return None, "invalid JSON: %s" % e
+        if not isinstance(obj, dict):
+            return None, "not a JSON object"
+        return obj, None
+
+    def _bad(self, path, error):
+        rel = os.path.relpath(path, self.dir)
+        if (rel, error) not in self._logged:  # log once, not on every read
+            self._logged.add((rel, error))
+            log.error("config file %s ignored: %s", rel, error)
+        return {"file": rel, "error": error}
+
+    def _files(self, kind):
+        d = os.path.join(self.dir, kind)
+        if not os.path.isdir(d):
+            return []
+        return [
+            n[:-5]
+            for n in sorted(os.listdir(d))
+            if n.endswith(".json") and _ID_RE.match(n[:-5])
+        ]
+
+    def _scan(self):
+        """``(all_dict, problems)`` in one pass over the config dir."""
+        problems = []
+        path = self._path("settings", "settings")
+        raw, err = self._load(path)
+        if err:
+            problems.append(self._bad(path, err))
+        out = {"settings": merge_settings(DEFAULT_SETTINGS, raw or {})}
+        for kind in KINDS:
+            out[kind] = {}
+            for id in self._files(kind):
+                path = self._path(kind, id)
+                obj, err = self._load(path)
+                if err:
+                    problems.append(self._bad(path, err))
+                elif obj is not None:
+                    out[kind][id] = obj
+        return out, problems
+
+    def raw_settings(self):
+        """Exactly what is stored ({} when absent or unreadable)."""
+        path = self._path("settings", "settings")
+        raw, err = self._load(path)
+        if err:
+            self._bad(path, err)
+        return raw or {}
+
+    def settings(self):
+        return merge_settings(DEFAULT_SETTINGS, self.raw_settings())
+
+    def all(self):
+        return self._scan()[0]
+
+    def problems(self):
+        """Config files that were ignored: ``[{"file", "error"}]``."""
+        return self._scan()[1]
+
+    # writes
+    def on_change(self, cb):
+        self._listeners.append(cb)
+
+    def _notify(self, kind, id, op):
+        for cb in list(self._listeners):
+            try:
+                cb(kind, id, op)
+            except Exception:
+                log.exception("on_change listener failed for %s/%s %s", kind, id, op)
+
+    def put(self, kind, id, obj):
+        """Validate and write. Returns ``{"obj", "warnings"}``."""
+        _check_kind(kind)
+        check_id(id)
+        if isinstance(obj, dict) and "id" not in obj:
+            obj = dict(obj, id=id)
+        errors = validate(kind, obj)
+        if isinstance(obj, dict) and obj.get("id") != id:
+            errors.append("id %r does not match %r" % (obj.get("id"), id))
+        if errors:
+            raise ValidationError(errors)
+        with self._lock:
+            self._write(kind, id, _dump(obj), "put")
+        self._notify(kind, id, "put")
+        warnings = []
+        src = obj.get("source") if kind == "cards" else None
+        if src is not None and (not _ID_RE.match(src) or not self.get("sources", src)):
+            warnings.append("unknown source %r" % src)
+        return {"obj": copy.deepcopy(obj), "warnings": warnings}
+
+    def put_settings(self, obj):
+        """Replace the raw settings. Returns ``{"obj", "warnings"}``."""
+        if not isinstance(obj, dict):
+            raise ValidationError(["settings must be an object"])
+        with self._lock:
+            self._write("settings", "settings", _dump(obj), "put")
+        self._notify("settings", "settings", "put")
+        return {"obj": copy.deepcopy(obj), "warnings": settings_warnings(obj)}
+
+    def patch_settings(self, partial):
+        """Deep-merge ``partial`` into the raw settings (null deletes a key,
+        reverting it to the default). Returns ``{"obj", "warnings"}``."""
+        if not isinstance(partial, dict):
+            raise ValidationError(["settings patch must be an object"])
+        with self._lock:
+            return self.put_settings(patch_obj(self.raw_settings(), partial))
+
+    def delete(self, kind, id):
+        _check_kind(kind)
+        path = self._path(kind, id)
+        with self._lock:
+            if not os.path.exists(path):
+                raise KeyError("%s/%s not found" % (kind, id))
+            self._write(kind, id, None, "delete")
+        self._notify(kind, id, "delete")
+
+    def _write(self, kind, id, text, op):
+        """Back up the current content, then write ``text`` (None deletes)."""
+        path = self._path(kind, id)
+        self._backup(kind, id, op, _read_text(path))
+        if text is None:
+            _unlink(path)
+        else:
+            _atomic_write(path, text)
+
+    # backups
+    def _entries(self):
+        text = _read_text(self._manifest)
+        if not text:
+            return []
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+    def _save_entries(self, entries):
+        _atomic_write(self._manifest, "".join(json.dumps(e) + "\n" for e in entries))
+
+    def _next_seq(self, entries):
+        """Next value of the persistent counter (never reused, even after
+        undo pops or pruning; falls back to the manifest if the file is lost)."""
+        try:
+            last = int(_read_text(self._seq_path) or 0)
+        except ValueError:
+            last = 0
+        last = max([last] + [e["seq"] for e in entries])
+        _atomic_write(self._seq_path, "%d\n" % (last + 1))
+        return last + 1
+
+    def _backup(self, kind, id, op, previous):
+        entries = self._entries()
+        seq = self._next_seq(entries)
+        fname = "%d-%s-%s.json" % (seq, kind, id)
+        body = {"kind": kind, "id": id, "absent": previous is None, "content": previous}
+        _atomic_write(os.path.join(self._bdir, fname), json.dumps(body))
+        entries.append(
+            {
+                "seq": seq,
+                "kind": kind,
+                "id": id,
+                "op": op,
+                "file": fname,
+                "at": time.time(),
+            }
+        )
+        while len(entries) > MAX_BACKUPS:
+            old = entries.pop(0)
+            try:
+                _unlink(os.path.join(self._bdir, old["file"]))
+            except FileNotFoundError:
+                pass
+        self._save_entries(entries)
+
+    def backups(self):
+        """Manifest entries, newest first."""
+        with self._lock:
+            return list(reversed(self._entries()))
+
+    def undo(self):
+        """Restore the newest backup and pop it. None when there is nothing to undo."""
+        with self._lock:
+            entries = self._entries()
+            body = None
+            while entries and body is None:
+                e = entries.pop()
+                bpath = os.path.join(self._bdir, e["file"])
+                try:
+                    with open(bpath, encoding="utf-8") as f:
+                        body = json.load(f)
+                except (OSError, ValueError) as err:
+                    log.error("backup %s unusable, dropped: %s", e["file"], err)
+            if body is None:
+                self._save_entries(entries)
+                return None
+            path = self._path(e["kind"], e["id"])
+            if body["absent"]:
+                if os.path.exists(path):
+                    _unlink(path)
+                effect = "delete"
+            else:
+                _atomic_write(path, body["content"])
+                effect = "put"
+            self._save_entries(entries)
+            _unlink(bpath)
+        self._notify(e["kind"], e["id"], effect)
+        return {"kind": e["kind"], "id": e["id"], "op": e["op"]}

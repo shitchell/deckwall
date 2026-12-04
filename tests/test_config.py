@@ -1,0 +1,799 @@
+import copy
+import json
+import os
+import shutil
+import stat
+import tempfile
+import unittest
+from unittest import mock
+
+from app import config
+from app.config import (
+    DEFAULT_SETTINGS,
+    Store,
+    ValidationError,
+    parse_duration,
+    validate,
+)
+
+
+class TmpStoreCase(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.store = Store(self.root)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def path(self, *parts):
+        return os.path.join(self.root, "config", *parts)
+
+
+class TestParseDuration(unittest.TestCase):
+    def test_units(self):
+        self.assertEqual(parse_duration("3s"), 3.0)
+        self.assertEqual(parse_duration("500ms"), 0.5)
+        self.assertEqual(parse_duration("10m"), 600.0)
+        self.assertEqual(parse_duration("1h"), 3600.0)
+        self.assertEqual(parse_duration("1.5s"), 1.5)
+        self.assertEqual(parse_duration(" 2m "), 120.0)
+
+    def test_numbers_are_seconds(self):
+        self.assertEqual(parse_duration(5), 5.0)
+        self.assertEqual(parse_duration(0.25), 0.25)
+        self.assertIsInstance(parse_duration(5), float)
+
+    def test_invalid(self):
+        for bad in [
+            "",
+            "3",
+            "s",
+            "3x",
+            "-1s",
+            "abc",
+            None,
+            [],
+            True,
+            -2,
+            float("nan"),
+            float("inf"),
+            "infs",
+            "nans",
+        ]:
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                parse_duration(bad)
+
+
+class TestDefaults(unittest.TestCase):
+    def test_contract_values(self):
+        d = DEFAULT_SETTINGS
+        self.assertEqual(d["dashboard"], "main")
+        self.assertEqual(d["theme"], "midnight")
+        self.assertEqual(d["sourceEvery"], [])
+        self.assertEqual(d["sourceTimeout"], "20s")
+        self.assertEqual(d["longPressMs"], 600)
+        self.assertEqual(d["swipeMinPx"], 60)
+        self.assertEqual(d["focus"], {"mode": "zoom"})
+        self.assertEqual(d["menuIcon"]["corner"], "tr")
+        self.assertEqual(len(d["gestures"]), 6)
+        self.assertEqual(d["albums"]["screenMax"], 1280)
+        self.assertEqual(d["auth"], {"sessionDays": 365})
+        self.assertEqual(d["node"], {"role": "home", "name": None})
+        self.assertEqual(d["node"]["role"], "home")
+        self.assertEqual(d["discovery"]["port"], 8089)
+        self.assertEqual(d["server"], {"port": 8088, "maxBodyMB": 64})
+        self.assertEqual(d["show"], {"defaultTtl": "15m", "history": 20})
+        self.assertEqual(d["screen"], {"manualHold": "30m"})
+
+
+class TestSettings(TmpStoreCase):
+    def test_defaults_when_absent(self):
+        self.assertEqual(self.store.settings(), DEFAULT_SETTINGS)
+
+    def test_deep_merge(self):
+        self.store.put_settings(
+            {
+                "theme": "paper",
+                "albums": {"screenMax": 1024},
+                "gestures": [{"gesture": "tap", "do": "focus"}],
+                "nodes": {"work": {"url": "http://x"}},
+            }
+        )
+        s = self.store.settings()
+        self.assertEqual(s["theme"], "paper")
+        # dicts merge
+        self.assertEqual(s["albums"]["screenMax"], 1024)
+        self.assertEqual(s["albums"]["thumbMax"], 320)
+        # lists replace
+        self.assertEqual(s["gestures"], [{"gesture": "tap", "do": "focus"}])
+        self.assertEqual(s["nodes"], {"work": {"url": "http://x"}})
+        self.assertEqual(s["server"]["port"], 8088)
+
+    def test_scalar_replaces_dict_and_null_overrides(self):
+        self.store.put_settings({"focus": "fullscreen", "dashboard": None})
+        s = self.store.settings()
+        self.assertEqual(s["focus"], "fullscreen")
+        self.assertIsNone(s["dashboard"])
+
+    def test_merge_does_not_mutate_defaults(self):
+        before = copy.deepcopy(DEFAULT_SETTINGS)
+        self.store.put_settings({"albums": {"screenMax": 1}})
+        s = self.store.settings()
+        s["albums"]["thumbMax"] = 0
+        s["gestures"].append("x")
+        self.assertEqual(DEFAULT_SETTINGS, before)
+
+    def test_put_settings_rejects_non_object(self):
+        with self.assertRaises(ValidationError):
+            self.store.put_settings([1, 2])
+
+    def test_put_settings_returns_obj_and_warnings(self):
+        out = self.store.put_settings({"theme": "paper"})
+        self.assertEqual(out, {"obj": {"theme": "paper"}, "warnings": []})
+
+    def test_unknown_top_level_key_is_warning(self):
+        out = self.store.put_settings({"theme": "paper", "colour": "red"})
+        self.assertEqual(len(out["warnings"]), 1)
+        self.assertIn("colour", out["warnings"][0])
+        # still written
+        self.assertEqual(self.store.settings()["colour"], "red")
+
+    def test_settings_undo(self):
+        self.store.put_settings({"theme": "a"})
+        self.store.put_settings({"theme": "b"})
+        self.assertEqual(
+            self.store.undo(), {"kind": "settings", "id": "settings", "op": "put"}
+        )
+        self.assertEqual(self.store.settings()["theme"], "a")
+        self.store.undo()
+        self.assertFalse(os.path.exists(self.path("settings.json")))
+        self.assertEqual(self.store.settings()["theme"], "midnight")
+
+
+class TestCrud(TmpStoreCase):
+    def test_put_get_delete(self):
+        src = {"id": "w", "kind": "static", "value": 1}
+        self.assertEqual(
+            self.store.put("sources", "w", src), {"obj": src, "warnings": []}
+        )
+        self.assertEqual(self.store.get("sources", "w"), src)
+        with open(self.path("sources", "w.json")) as f:
+            self.assertEqual(json.load(f), src)
+        self.store.delete("sources", "w")
+        self.assertIsNone(self.store.get("sources", "w"))
+        self.assertFalse(os.path.exists(self.path("sources", "w.json")))
+
+    def test_id_filled_from_argument(self):
+        out = self.store.put("themes", "dark", {"vars": {"--bg": "#000"}})
+        self.assertEqual(out["obj"]["id"], "dark")
+        self.assertEqual(out["warnings"], [])
+
+    def test_id_mismatch_is_error(self):
+        with self.assertRaises(ValidationError) as cm:
+            self.store.put("themes", "dark", {"id": "light", "vars": {}})
+        self.assertTrue(any("id" in e for e in cm.exception.errors))
+
+    def test_bad_kind_and_bad_id(self):
+        with self.assertRaises(KeyError):
+            self.store.put("widgets", "a", {})
+        for bad in ["", "A", "-x", "a/b", "../x", "a" * 65, "a.b"]:
+            with self.assertRaises(ValueError, msg=bad):
+                self.store.put("themes", bad, {"vars": {}})
+            with self.assertRaises(ValueError, msg=bad):
+                self.store.get("themes", bad)
+
+    def test_delete_missing_raises(self):
+        with self.assertRaises(KeyError):
+            self.store.delete("cards", "nope")
+
+    def test_all(self):
+        self.store.put("sources", "s1", {"kind": "static", "value": 2})
+        self.store.put("cards", "c1", {"view": "bignum", "source": "s1"})
+        self.store.put_settings({"theme": "paper"})
+        self.store.secrets.set("tok", "hunter2")
+        a = self.store.all()
+        self.assertEqual(
+            set(a), {"settings", "sources", "cards", "dashboards", "themes", "webhooks"}
+        )
+        self.assertEqual(a["settings"]["theme"], "paper")
+        self.assertEqual(a["settings"]["server"]["port"], 8088)
+        self.assertEqual(list(a["sources"]), ["s1"])
+        self.assertEqual(a["cards"]["c1"]["view"], "bignum")
+        self.assertEqual(a["webhooks"], {})
+        self.assertNotIn("hunter2", json.dumps(a))
+        self.assertNotIn("secrets", a)
+
+    def test_atomic_write_leaves_no_temp_files(self):
+        for i in range(3):
+            self.store.put("sources", "s", {"kind": "static", "value": i})
+        self.assertEqual(os.listdir(self.path("sources")), ["s.json"])
+
+
+class TestUndo(TmpStoreCase):
+    def test_undo_of_update_restores(self):
+        self.store.put("sources", "s", {"kind": "static", "value": 1})
+        self.store.put("sources", "s", {"kind": "static", "value": 2})
+        self.assertEqual(self.store.undo(), {"kind": "sources", "id": "s", "op": "put"})
+        self.assertEqual(self.store.get("sources", "s")["value"], 1)
+
+    def test_undo_of_create_removes_file(self):
+        self.store.put("sources", "s", {"kind": "static", "value": 1})
+        self.store.undo()
+        self.assertFalse(os.path.exists(self.path("sources", "s.json")))
+        self.assertIsNone(self.store.get("sources", "s"))
+
+    def test_undo_of_delete_restores(self):
+        self.store.put("sources", "s", {"kind": "static", "value": 1})
+        self.store.delete("sources", "s")
+        self.assertEqual(
+            self.store.undo(), {"kind": "sources", "id": "s", "op": "delete"}
+        )
+        self.assertEqual(self.store.get("sources", "s")["value"], 1)
+
+    def test_undo_empty_returns_none(self):
+        self.assertIsNone(self.store.undo())
+
+    def test_undo_is_lifo_and_pops(self):
+        self.store.put("themes", "a", {"vars": {}})
+        self.store.put("themes", "b", {"vars": {}})
+        self.assertEqual(len(self.store.backups()), 2)
+        self.assertEqual(self.store.undo()["id"], "b")
+        self.assertEqual(self.store.undo()["id"], "a")
+        self.assertEqual(self.store.backups(), [])
+        self.assertIsNone(self.store.undo())
+        self.assertEqual(self.store.all()["themes"], {})
+
+    def test_backup_files_and_manifest(self):
+        self.store.put("themes", "a", {"vars": {}})
+        b = self.store.backups()
+        self.assertEqual(len(b), 1)
+        self.assertEqual(b[0]["kind"], "themes")
+        self.assertEqual(b[0]["id"], "a")
+        self.assertEqual(b[0]["op"], "put")
+        self.assertIn("seq", b[0])
+        self.assertIn("at", b[0])
+        names = os.listdir(self.path(".backups"))
+        self.assertIn("%d-themes-a.json" % b[0]["seq"], names)
+
+    def test_backups_newest_first(self):
+        self.store.put("themes", "a", {"vars": {}})
+        self.store.put("themes", "b", {"vars": {}})
+        self.assertEqual([x["id"] for x in self.store.backups()], ["b", "a"])
+
+    def test_keeps_only_last_100(self):
+        for i in range(105):
+            self.store.put("sources", "s", {"kind": "static", "value": i})
+        b = self.store.backups()
+        self.assertEqual(len(b), 100)
+        files = [n for n in os.listdir(self.path(".backups")) if n.endswith(".json")]
+        self.assertEqual(len(files), 100)
+        for _ in range(100):
+            self.store.undo()
+        # the oldest 5 backups were pruned, so value 4 remains
+        self.assertEqual(self.store.get("sources", "s")["value"], 4)
+        self.assertIsNone(self.store.undo())
+
+    def test_backups_survive_restart(self):
+        self.store.put("themes", "a", {"vars": {"--x": "1"}})
+        self.store.put("themes", "a", {"vars": {"--x": "2"}})
+        again = Store(self.root)
+        again.put("themes", "b", {"vars": {}})
+        seqs = [x["seq"] for x in again.backups()]
+        self.assertEqual(len(set(seqs)), 3)
+        again.undo()
+        again.undo()
+        self.assertEqual(again.get("themes", "a")["vars"]["--x"], "1")
+
+
+class TestOnChange(TmpStoreCase):
+    def test_called_after_writes(self):
+        calls = []
+        self.store.on_change(lambda k, i, op: calls.append((k, i, op)))
+        self.store.put("sources", "s", {"kind": "static", "value": 1})
+        self.store.delete("sources", "s")
+        self.store.put_settings({"theme": "x"})
+        self.store.undo()  # undo settings -> settings file removed
+        self.store.undo()  # undo delete -> source restored
+        self.assertEqual(
+            calls,
+            [
+                ("sources", "s", "put"),
+                ("sources", "s", "delete"),
+                ("settings", "settings", "put"),
+                ("settings", "settings", "delete"),
+                ("sources", "s", "put"),
+            ],
+        )
+
+    def test_not_called_on_failed_write(self):
+        calls = []
+        self.store.on_change(lambda *a: calls.append(a))
+        with self.assertRaises(ValidationError):
+            self.store.put("sources", "s", {"kind": "bogus"})
+        self.assertEqual(calls, [])
+        self.assertEqual(self.store.backups(), [])
+
+    def test_sees_new_state(self):
+        seen = []
+        self.store.on_change(
+            lambda k, i, op: seen.append(self.store.get("sources", "s"))
+        )
+        self.store.put("sources", "s", {"kind": "static", "value": 7})
+        self.assertEqual(seen[0]["value"], 7)
+
+
+class TestSecrets(TmpStoreCase):
+    def test_roundtrip_and_mode(self):
+        s = self.store.secrets
+        self.assertEqual(s.names(), [])
+        self.assertIsNone(s.get("jira"))
+        s.set("jira", "abc")
+        s.set("ado", "def")
+        self.assertEqual(s.get("jira"), "abc")
+        self.assertEqual(s.names(), ["ado", "jira"])
+        p = self.path("secrets.json")
+        self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+        s.delete("jira")
+        self.assertEqual(s.names(), ["ado"])
+        self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+
+    def test_persists(self):
+        self.store.secrets.set("k", "v")
+        self.assertEqual(Store(self.root).secrets.get("k"), "v")
+
+    def test_existing_loose_mode_is_tightened(self):
+        os.makedirs(self.path(), exist_ok=True)
+        p = self.path("secrets.json")
+        with open(p, "w") as f:
+            json.dump({"a": "b"}, f)
+        os.chmod(p, 0o644)
+        self.store.secrets.set("c", "d")
+        self.assertEqual(stat.S_IMODE(os.stat(p).st_mode), 0o600)
+        self.assertEqual(self.store.secrets.get("a"), "b")
+
+    def test_not_backed_up_and_no_on_change(self):
+        calls = []
+        self.store.on_change(lambda *a: calls.append(a))
+        self.store.secrets.set("k", "topsecret")
+        self.store.secrets.delete("k")
+        self.assertEqual(calls, [])
+        self.assertEqual(self.store.backups(), [])
+        bdir = self.path(".backups")
+        if os.path.isdir(bdir):
+            for n in os.listdir(bdir):
+                with open(os.path.join(bdir, n)) as f:
+                    self.assertNotIn("topsecret", f.read())
+
+    def test_value_must_be_string(self):
+        with self.assertRaises(ValueError):
+            self.store.secrets.set("k", 5)
+
+    def test_delete_missing_raises(self):
+        with self.assertRaises(KeyError):
+            self.store.secrets.delete("nope")
+
+
+def errs(kind, obj):
+    return validate(kind, obj)
+
+
+class TestValidateSource(unittest.TestCase):
+    def test_valid_kinds(self):
+        ok = [
+            {"id": "a", "kind": "http", "request": {"url": "http://x"}},
+            {"id": "a", "kind": "command", "cmd": "ls"},
+            {"id": "a", "kind": "command", "cmd": ["ls", "-l"]},
+            {"id": "a", "kind": "file", "path": "todo.md"},
+            {"id": "a", "kind": "static", "value": None},
+            {"id": "a", "kind": "album", "albums": ["x"]},
+            {"id": "a", "kind": "plugin", "plugin": "weather"},
+        ]
+        for o in ok:
+            self.assertEqual(errs("sources", o), [], o)
+
+    def test_missing_kind_specific_keys(self):
+        bad = [
+            {"id": "a", "kind": "http"},
+            {"id": "a", "kind": "http", "request": {}},
+            {"id": "a", "kind": "command"},
+            {"id": "a", "kind": "file"},
+            {"id": "a", "kind": "static"},
+            {"id": "a", "kind": "album", "albums": "x"},
+            {"id": "a", "kind": "plugin"},
+            {"id": "a", "kind": "nope"},
+            {"id": "a"},
+            {"kind": "static", "value": 1},
+        ]
+        for o in bad:
+            self.assertNotEqual(errs("sources", o), [], o)
+
+    def test_optionals(self):
+        base = {"id": "a", "kind": "static", "value": 1}
+        good = [
+            {"every": "10s"},
+            {"every": 30},
+            {"every": [{"when": "screen.on", "value": "5s"}, {"value": "1m"}]},
+            {"timeout": "5s"},
+            {"pick": "$.a[*].b"},
+            {"node": "work"},
+            {"actions": {"go": {"url": "http://x"}}},
+        ]
+        for extra in good:
+            self.assertEqual(errs("sources", dict(base, **extra)), [], extra)
+        bad = [
+            {"every": "soon"},
+            {"timeout": "x"},
+            {"pick": "$.[[["},
+            {"node": 3},
+            {"actions": []},
+        ]
+        for extra in bad:
+            self.assertNotEqual(errs("sources", dict(base, **extra)), [], extra)
+
+    def test_not_an_object(self):
+        self.assertNotEqual(errs("sources", []), [])
+
+
+class TestValidateCard(TmpStoreCase):
+    def test_valid(self):
+        self.assertEqual(
+            errs(
+                "cards",
+                {
+                    "id": "c",
+                    "view": "list",
+                    "source": "s",
+                    "title": "T",
+                    "options": {},
+                    "chips": [],
+                    "on": [],
+                    "size": "w",
+                },
+            ),
+            [],
+        )
+
+    def test_invalid(self):
+        for o in [
+            {"id": "c"},
+            {"id": "c", "view": 3},
+            {"id": "c", "view": "x", "size": "xl"},
+            {"id": "c", "view": "x", "options": []},
+            {"id": "c", "view": "x", "chips": {}},
+            {"id": "c", "view": "x", "on": {}},
+        ]:
+            self.assertNotEqual(errs("cards", o), [], o)
+
+    def test_unknown_source_is_warning(self):
+        out = self.store.put("cards", "c", {"view": "bignum", "source": "ghost"})
+        self.assertEqual(out["obj"]["id"], "c")
+        self.assertEqual(len(out["warnings"]), 1)
+        self.assertIn("ghost", out["warnings"][0])
+        self.store.put("sources", "real", {"kind": "static", "value": 1})
+        out = self.store.put("cards", "d", {"view": "bignum", "source": "real"})
+        self.assertEqual(out["warnings"], [])
+
+
+class TestValidateDashboard(unittest.TestCase):
+    def test_valid(self):
+        o = {
+            "id": "main",
+            "cards": ["a", "b"],
+            "theme": "midnight",
+            "bare": False,
+            "layouts": {
+                "landscape": {"grid": [4, 3], "place": {"a": [0, 0, 2, 2]}},
+                "portrait": {"grid": [2, 5], "place": {"b": [0, 4, 2, 1]}},
+            },
+        }
+        self.assertEqual(errs("dashboards", o), [])
+
+    def test_invalid(self):
+        def dash(**kw):
+            return dict({"id": "d", "cards": ["a"]}, **kw)
+
+        for o in [
+            {"id": "d"},
+            dash(cards="a"),
+            dash(cards=[1]),
+            dash(bare="yes"),
+            dash(theme=1),
+            dash(layouts={"sideways": {"grid": [1, 1], "place": {}}}),
+            dash(layouts={"landscape": {"grid": [0, 3], "place": {}}}),
+            dash(layouts={"landscape": {"grid": [4], "place": {}}}),
+            dash(layouts={"landscape": {"grid": [4, 3], "place": {"a": [3, 0, 2, 1]}}}),
+            dash(layouts={"landscape": {"grid": [4, 3], "place": {"a": [0, 2, 1, 2]}}}),
+            dash(
+                layouts={"landscape": {"grid": [4, 3], "place": {"a": [-1, 0, 1, 1]}}}
+            ),
+            dash(layouts={"landscape": {"grid": [4, 3], "place": {"a": [0, 0, 0, 1]}}}),
+            dash(layouts={"landscape": {"grid": [4, 3], "place": {"a": [0, 0]}}}),
+        ]:
+            self.assertNotEqual(errs("dashboards", o), [], o)
+
+
+class TestValidateThemeWebhook(unittest.TestCase):
+    def test_theme(self):
+        self.assertEqual(
+            errs("themes", {"id": "t", "vars": {"--bg": "#000"}, "css": "a{}"}), []
+        )
+        for o in [
+            {"id": "t"},
+            {"id": "t", "vars": {"bg": "#000"}},
+            {"id": "t", "vars": {"--bg": 0}},
+            {"id": "t", "vars": {}, "css": 1},
+        ]:
+            self.assertNotEqual(errs("themes", o), [], o)
+
+    def test_webhook(self):
+        self.assertEqual(
+            errs(
+                "webhooks",
+                {
+                    "id": "w",
+                    "url": "http://x",
+                    "when": "type == 'x'",
+                    "method": "PUT",
+                    "headers": {},
+                    "body": {"a": "{{x}}"},
+                    "enabled": False,
+                },
+            ),
+            [],
+        )
+        for o in [
+            {"id": "w"},
+            {"id": "w", "url": 1},
+            {"id": "w", "url": "u", "enabled": "no"},
+            {"id": "w", "url": "u", "headers": []},
+        ]:
+            self.assertNotEqual(errs("webhooks", o), [], o)
+
+
+class TestValidationError(unittest.TestCase):
+    def test_carries_errors(self):
+        e = ValidationError(["a", "b"])
+        self.assertEqual(e.errors, ["a", "b"])
+        self.assertIn("a", str(e))
+
+    def test_exported_kinds(self):
+        self.assertEqual(
+            config.KINDS, ("sources", "cards", "dashboards", "themes", "webhooks")
+        )
+
+
+class TestReviewFixes(TmpStoreCase):
+    # 1. empty pick is identity
+    def test_empty_pick_skips_validation(self):
+        base = {"id": "a", "kind": "static", "value": 1}
+        self.assertEqual(errs("sources", dict(base, pick="")), [])
+        self.assertEqual(errs("sources", dict(base, pick=None)), [])
+
+    # 2. a failing listener neither raises nor stops later listeners
+    def test_listener_exception_is_contained(self):
+        calls = []
+
+        def boom(*a):
+            raise RuntimeError("listener bug")
+
+        self.store.on_change(boom)
+        self.store.on_change(lambda *a: calls.append(a))
+        with self.assertLogs("app.config", "ERROR"):
+            out = self.store.put("themes", "t", {"vars": {}})
+        self.assertEqual(out["obj"]["id"], "t")
+        self.assertEqual(calls, [("themes", "t", "put")])
+
+    # 3. bad files are ignored, logged and listed in problems()
+    def write_raw(self, rel, text):
+        p = self.path(rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+
+    def test_bad_settings_json_falls_back(self):
+        for text in ["{nope", "[1, 2]", '"str"']:
+            self.write_raw("settings.json", text)
+            with self.assertLogs("app.config", "ERROR"):
+                self.store = Store(self.root)  # fresh log-once state
+                self.assertEqual(self.store.settings(), DEFAULT_SETTINGS)
+            self.assertEqual(self.store.raw_settings(), {})
+            self.assertEqual(self.store.all()["settings"], DEFAULT_SETTINGS)
+            probs = self.store.problems()
+            self.assertEqual([p["file"] for p in probs], ["settings.json"])
+            self.assertTrue(probs[0]["error"])
+
+    def test_bad_object_files_listed_in_problems(self):
+        self.store.put("themes", "good", {"vars": {}})
+        self.write_raw(os.path.join("themes", "broken.json"), "{")
+        self.write_raw(os.path.join("cards", "list.json"), "[]")
+        with self.assertLogs("app.config", "ERROR"):
+            a = self.store.all()
+        self.assertEqual(list(a["themes"]), ["good"])
+        self.assertEqual(a["cards"], {})
+        files = sorted(p["file"] for p in self.store.problems())
+        self.assertEqual(
+            files,
+            [os.path.join("cards", "list.json"), os.path.join("themes", "broken.json")],
+        )
+
+    def test_no_problems_when_clean(self):
+        self.store.put("themes", "good", {"vars": {}})
+        self.assertEqual(self.store.problems(), [])
+
+    # 4. raw_settings / patch_settings
+    def test_raw_settings_and_patch(self):
+        self.assertEqual(self.store.raw_settings(), {})
+        self.store.put_settings({"theme": "paper", "albums": {"screenMax": 1024}})
+        out = self.store.patch_settings({"albums": {"thumbMax": 200}, "swipeMinPx": 9})
+        self.assertEqual(out["warnings"], [])
+        raw = {
+            "theme": "paper",
+            "albums": {"screenMax": 1024, "thumbMax": 200},
+            "swipeMinPx": 9,
+        }
+        self.assertEqual(out["obj"], raw)
+        self.assertEqual(self.store.raw_settings(), raw)
+        # null deletes, reverting to the default
+        self.store.patch_settings({"theme": None, "albums": {"screenMax": None}})
+        self.assertEqual(
+            self.store.raw_settings(), {"albums": {"thumbMax": 200}, "swipeMinPx": 9}
+        )
+        s = self.store.settings()
+        self.assertEqual(s["theme"], "midnight")
+        self.assertEqual(s["albums"]["screenMax"], 1280)
+        self.assertEqual(s["albums"]["thumbMax"], 200)
+
+    def test_patch_is_undoable_and_notifies(self):
+        calls = []
+        self.store.on_change(lambda *a: calls.append(a))
+        self.store.put_settings({"theme": "a"})
+        self.store.patch_settings({"theme": "b"})
+        self.assertEqual(calls[-1], ("settings", "settings", "put"))
+        self.store.undo()
+        self.assertEqual(self.store.raw_settings(), {"theme": "a"})
+
+    def test_put_settings_is_full_replace(self):
+        self.store.put_settings({"theme": "a", "swipeMinPx": 1})
+        self.store.put_settings({"theme": "b"})
+        self.assertEqual(self.store.raw_settings(), {"theme": "b"})
+
+    def test_patch_rejects_non_object(self):
+        with self.assertRaises(ValidationError):
+            self.store.patch_settings("x")
+
+    # 5. secrets: reserved names
+    def test_reserved_secret_names(self):
+        sec = self.store.secrets
+        self.assertEqual(config.SECRET_PIN, "_auth.pin")
+        self.assertEqual(config.SECRET_TOKENS, "_auth.tokens")
+        self.assertEqual(config.SECRET_NODE_TOKEN, "_node.token")
+        self.assertEqual(config.node_token_secret("work"), "_nodes.work.token")
+        with self.assertRaises(ValueError):
+            sec.set("_auth.pin", "h")
+        sec.set("_auth.pin", "hash", reserved=True)
+        sec.set("jira", "t")
+        self.assertEqual(sec.names(), ["jira"])
+        self.assertEqual(sec.names(include_reserved=True), ["_auth.pin", "jira"])
+        self.assertEqual(sec.get("_auth.pin"), "hash")
+        with self.assertRaises(ValueError):
+            sec.delete("_auth.pin")
+        sec.delete("_auth.pin", reserved=True)
+        self.assertEqual(sec.names(include_reserved=True), ["jira"])
+
+    def test_secretish_settings_warn(self):
+        out = self.store.put_settings(
+            {
+                "auth": {"pin": "1234", "sessionDays": 7},
+                "node": {"token": "x"},
+                "nodes": {"work": {"url": "http://w", "token": "t"}},
+            }
+        )
+        w = " ".join(out["warnings"])
+        self.assertIn("auth.pin", w)
+        self.assertIn("node.token", w)
+        self.assertIn("_nodes.work.token", w)
+        self.assertEqual(len(out["warnings"]), 3)
+
+    # 6. "settings" is not a kind for get/delete
+    def test_get_delete_settings_kind_rejected(self):
+        self.store.put_settings({"theme": "a"})
+        with self.assertRaises(KeyError):
+            self.store.get("settings", "settings")
+        with self.assertRaises(KeyError):
+            self.store.delete("settings", "settings")
+        with self.assertRaises(KeyError):
+            self.store.get("widgets", "a")
+        self.assertEqual(self.store.raw_settings(), {"theme": "a"})
+
+    # 7. directory fsync after replace / unlink
+    def test_directory_is_fsynced(self):
+        synced = []
+        real_fsync = os.fsync
+        real_open = os.open
+
+        dirfds = {}
+
+        def fake_open(path, flags, *a):
+            fd = real_open(path, flags, *a)
+            if os.path.isdir(path):
+                dirfds[fd] = path
+            return fd
+
+        def fake_fsync(fd):
+            if fd in dirfds:
+                synced.append(dirfds[fd])
+            return real_fsync(fd)
+
+        with mock.patch("os.open", fake_open), mock.patch("os.fsync", fake_fsync):
+            self.store.put("themes", "t", {"vars": {}})
+            self.store.delete("themes", "t")
+        self.assertIn(self.path("themes"), synced)
+        self.assertGreaterEqual(synced.count(self.path("themes")), 2)
+
+    # 8. backup seq never reused
+    def test_seq_never_reused_after_undo(self):
+        self.store.put("themes", "a", {"vars": {}})
+        self.store.put("themes", "b", {"vars": {}})
+        first = self.store.backups()[0]["seq"]
+        self.store.undo()
+        self.store.put("themes", "c", {"vars": {}})
+        self.assertGreater(self.store.backups()[0]["seq"], first)
+        # and across restarts
+        again = Store(self.root)
+        again.undo()
+        again.undo()
+        again.put("themes", "d", {"vars": {}})
+        self.assertGreater(again.backups()[0]["seq"], first + 1)
+
+    # 9. missing backup file: drop the entry and continue
+    def test_undo_skips_missing_backup_file(self):
+        self.store.put("sources", "s", {"kind": "static", "value": 1})
+        self.store.put("sources", "s", {"kind": "static", "value": 2})
+        self.store.put("sources", "s", {"kind": "static", "value": 3})
+        newest = self.store.backups()[0]["file"]
+        os.unlink(self.path(".backups", newest))
+        with self.assertLogs("app.config", "ERROR"):
+            r = self.store.undo()
+        self.assertEqual(r["id"], "s")
+        # the 2->3 backup was lost; the 1->2 one was applied
+        self.assertEqual(self.store.get("sources", "s")["value"], 1)
+        self.assertEqual(len(self.store.backups()), 1)
+
+    def test_undo_all_backups_missing_returns_none(self):
+        self.store.put("themes", "a", {"vars": {}})
+        os.unlink(self.path(".backups", self.store.backups()[0]["file"]))
+        with self.assertLogs("app.config", "ERROR"):
+            self.assertIsNone(self.store.undo())
+        self.assertEqual(self.store.backups(), [])
+
+    # 12. every > 0, dict every invalid, nulls over dict defaults
+    def test_every_rules(self):
+        base = {"id": "a", "kind": "static", "value": 1}
+        for bad in [0, "0s", {"value": "5s"}, float("nan")]:
+            self.assertNotEqual(errs("sources", dict(base, every=bad)), [], bad)
+        self.assertEqual(errs("sources", dict(base, every=[{"value": "5s"}])), [])
+
+    def test_null_over_dict_default(self):
+        out = self.store.put_settings({"albums": None, "focus": None, "theme": None})
+        self.assertEqual(len(out["warnings"]), 2)
+        self.assertIn("albums", " ".join(out["warnings"]))
+        s = self.store.settings()
+        self.assertEqual(s["albums"], DEFAULT_SETTINGS["albums"])
+        self.assertEqual(s["focus"], {"mode": "zoom"})
+        self.assertIsNone(s["theme"])  # scalar default: null replaces
+
+    # 13. put returns a copy
+    def test_put_returns_copy(self):
+        obj = {"vars": {"--a": "1"}}
+        out = self.store.put("themes", "t", obj)
+        obj["vars"]["--a"] = "caller mutated"
+        self.assertEqual(out["obj"]["vars"]["--a"], "1")
+        self.assertEqual(self.store.get("themes", "t")["vars"]["--a"], "1")
+        raw = {"albums": {"screenMax": 1}}
+        s = self.store.put_settings(raw)
+        raw["albums"]["screenMax"] = 2
+        self.assertEqual(s["obj"]["albums"]["screenMax"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
