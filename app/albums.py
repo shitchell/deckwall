@@ -341,8 +341,10 @@ class Albums:
                     break
                 except FileExistsError:
                     pass
-                except OSError:
-                    # No hard links (e.g. a FAT-formatted SD card): rename instead.
+                except (OSError, AttributeError):
+                    # No hard links: a FAT-formatted SD card raises OSError, and
+                    # Android's Python (Termux) has no os.link at all
+                    # (AttributeError). Rename instead.
                     if not os.path.lexists(dst):
                         os.rename(tmp, dst)
                         break

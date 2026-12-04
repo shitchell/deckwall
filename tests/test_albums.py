@@ -232,6 +232,20 @@ class TestPhotos(Base):
             self.assertEqual(f.read(), fake("a.jpg", b"0"))
         self.assertEqual(len(os.listdir(os.path.join(self.root, "photos"))), 3)
 
+    def test_add_photo_when_os_has_no_link(self):
+        # Android's Python (Termux) has no os.link at all; found on the K88.
+        real = os.link
+        del os.link
+        try:
+            self.assertEqual(
+                self.a.add_photo("photos", "a.jpg", fake("a.jpg")), "a.jpg"
+            )
+            self.assertEqual(
+                self.a.add_photo("photos", "a.jpg", fake("a.jpg")), "a (2).jpg"
+            )
+        finally:
+            os.link = real
+
     def test_add_photo_without_hard_links(self):
         # e.g. a FAT-formatted SD card: os.link fails, rename is used instead.
         with mock.patch("app.albums.os.link", side_effect=PermissionError("no")):
