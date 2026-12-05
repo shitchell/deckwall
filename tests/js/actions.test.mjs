@@ -42,6 +42,8 @@ function setup({ fail = null, status = 400 } = {}) {
   const menus = [];
   const menu = { open: false };
   const opened = [];
+  const pages = [];
+  const page = { open: false };
   const hist = [];
   const win = {
     open: (u) => opened.push(u),
@@ -60,10 +62,12 @@ function setup({ fail = null, status = 400 } = {}) {
       toast: (t) => toasts.push(t),
       openMenu: (k, ctx) => menus.push([k, ctx]),
       closeMenu: () => { const was = menu.open; menu.open = false; return was; },
+      openPage: (u) => { pages.push(u); page.open = true; },
+      closePage: () => { const was = page.open; page.open = false; return was; },
     },
     win,
   });
-  return { store, actions, api, calls, toasts, menus, menu, opened, hist, win, timers, release };
+  return { store, actions, api, calls, toasts, menus, menu, opened, pages, page, hist, win, timers, release };
 }
 
 const TODO = [
@@ -209,7 +213,7 @@ test('arrays run in order; toast, menu, open, refresh, dismiss-show', async () =
   ], ctx);
   assert.deepEqual(s.toasts.slice(0, 1), ['hello todo']);
   assert.equal(s.menus[0][0], 'card');
-  assert.deepEqual(s.opened, ['https://x.test/a']);
+  assert.deepEqual(s.pages, ['https://x.test/a']);
   assert.ok(s.toasts.some((t) => /not allowed/.test(t)));
   assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), [
     'POST /api/sources/todo/refresh',
@@ -228,19 +232,67 @@ test('reportTap posts a card.tap client event', async () => {
   }]);
 });
 
-test('open: http(s) only; same origin in this window, others in a new one', async () => {
+test('open: http(s) only; same origin in this window, others in the page overlay', async () => {
   const s = setup();
   for (const u of ['/settings', 'http://dw.test/albums']) await s.actions.run({ open: u }, {});
   assert.equal(s.win.location.href, 'http://dw.test/albums');
   await s.actions.run({ open: '//evil.test/x' }, {});
   await s.actions.run({ open: 'https://x.test/' }, {});
-  assert.deepEqual(s.opened, ['http://evil.test/x', 'https://x.test/']);
+  assert.deepEqual(s.pages, ['http://evil.test/x', 'https://x.test/']);
   for (const u of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', ' javascript:x']) {
     await s.actions.run({ open: u }, {});
   }
-  assert.equal(s.opened.length, 2);
+  assert.equal(s.pages.length, 2);
+  assert.equal(s.opened.length, 0, 'never window.open (Fully drops it)');
   assert.equal(s.toasts.filter((t) => /not allowed/.test(t)).length, 4);
   assert.equal(s.win.location.href, 'http://dw.test/albums');
+  assert.deepEqual(s.calls, []);
+});
+
+test('open on a node: {in} or settings.links.openIn POSTs /api/open and toasts', async () => {
+  const s = setup();
+  await s.actions.run({ open: 'https://x.test/a', in: 'libre' }, {});
+  s.store.set('config', { settings: { links: { openIn: 'libre' } } });
+  await s.actions.open('https://x.test/b'); // the gestures' <a href> path
+  assert.deepEqual(s.calls, [
+    { method: 'POST', path: '/api/open', body: { url: 'https://x.test/a', node: 'libre' } },
+    { method: 'POST', path: '/api/open', body: { url: 'https://x.test/b', node: 'libre' } },
+  ]);
+  assert.deepEqual(s.toasts, ['Sent to libre', 'Sent to libre']);
+  assert.deepEqual(s.pages, []);
+  // same-origin pages still open here; {in: "local"} overrides the setting
+  await s.actions.run({ open: '/settings' }, {});
+  assert.equal(s.win.location.href, 'http://dw.test/settings');
+  await s.actions.run({ open: 'https://x.test/c', in: 'local' }, {});
+  assert.deepEqual(s.pages, ['https://x.test/c']);
+  assert.equal(s.calls.length, 2);
+});
+
+test('open on a node: a failure toasts the server message', async () => {
+  const s = setup({ fail: 'node libre unreachable: refused', status: 502 });
+  const p = s.actions.run({ open: 'https://x.test/', in: 'libre' }, {});
+  s.release();
+  await p;
+  assert.deepEqual(s.toasts, ['open on libre failed: node libre unreachable: refused']);
+});
+
+test('open: a non-http(s) URL is refused before any node is asked', async () => {
+  const s = setup();
+  await s.actions.run({ open: 'javascript:alert(1)', in: 'libre' }, {});
+  assert.deepEqual(s.calls, []);
+  assert.ok(/URL not allowed/.test(s.toasts[0]));
+});
+
+test('back(): an open page overlay closes first', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  s.page.open = true;
+  s.menu.open = true;
+  s.actions.back();
+  assert.equal(s.page.open, false);
+  assert.equal(s.menu.open, true, 'the page went first');
+  assert.equal(s.store.get('ui.focus'), 'todo');
 });
 
 test('switching dashboards while focused pops the focus history entry', async () => {

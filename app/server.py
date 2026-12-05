@@ -18,9 +18,11 @@ import logging.handlers
 import os
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
+import webbrowser
 
 from app import VERSION, api
 from app.albums import Albums
@@ -38,6 +40,43 @@ from app.webhooks import Webhooks
 log = logging.getLogger(__name__)
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
+
+
+def open_command_argv(cmd, url):
+    """The argv for ``settings.open.command`` and ``url``, or None when no command is
+    set. Each ``"{url}"`` is replaced by the URL; with none, the URL is appended.
+    Raises OSError when the setting is not a list of strings."""
+    if not cmd:
+        return None
+    if not isinstance(cmd, list) or not all(isinstance(a, str) for a in cmd):
+        raise OSError("settings.open.command must be a list of strings")
+    argv = [a.replace("{url}", url) for a in cmd]
+    if not any("{url}" in a for a in cmd):
+        argv.append(url)
+    return argv
+
+
+def open_url(url, settings):
+    """Open ``url`` in this machine's desktop browser (``POST /api/open``): through
+    ``settings.open.command`` when set (never a shell), else ``webbrowser.open``.
+    Blocking (webbrowser can wait on the browser); run it in the executor.
+    Raises OSError when nothing could be launched."""
+    argv = open_command_argv((settings.get("open") or {}).get("command"), url)
+    if argv is not None:
+        subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return
+    try:
+        opened = webbrowser.open(url)
+    except webbrowser.Error as e:
+        raise OSError(str(e))
+    if not opened:
+        raise OSError("no usable browser (see settings.open.command)")
 
 
 def ui_revision(root=UI_DIR):
@@ -197,6 +236,7 @@ class App:
         self.started = time.time()
         self.loop = None
         self.sse_ping = 15.0  # seconds between named `ping` events on SSE streams
+        self.open_url = open_url  # POST /api/open; tests replace it
         for sub in ("config", "plugins", "logs"):
             os.makedirs(os.path.join(self.data_dir, sub), exist_ok=True)
         self.log_path = os.path.join(self.data_dir, "logs", "server.log")

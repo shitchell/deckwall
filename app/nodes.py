@@ -402,3 +402,7 @@ class Nodes:
         path = self._source_path(src_id, "actions", name)
         result = await self._post(node, path, {"args": args or {}, "item": item})
         return result.get("result")
+
+    async def open_remote(self, node, url):
+        """Ask paired node ``node`` to open ``url`` in its desktop browser."""
+        await self._post(node, "/api/open", {"url": url})

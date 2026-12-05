@@ -194,6 +194,26 @@ never contains a token:
 
 `GET /api/nodes` on the home node shows whether the satellite is `online`.
 
+## Opening links on a satellite
+
+The tablet's kiosk browser can't open other sites in a new window, so a link on the
+screen opens either in a viewer on the screen (`settings.links.openIn: "local"`, the
+default) or on a satellite: set `links.openIn` to the satellite's name (or give an
+`open` action `"in": "libre"`), and the home node forwards it to the satellite's
+`POST /api/open`, which opens it in the laptop's desktop browser. The viewer's bar also
+has a "Send to <name>" button for each online satellite.
+
+The satellite opens links with Python's `webbrowser` (the desktop's default browser).
+That needs the satellite to see the desktop session: a systemd **user** service usually
+lacks `DISPLAY` / `WAYLAND_DISPLAY` (and a lingering one started before login never has
+them), so `webbrowser` finds no browser and the home gets a 502 `could not open: …`, or
+it silently picks a text browser. Either import the session's environment
+(`systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY` from the
+desktop session, e.g. in its autostart) or set the satellite's `open.command` to an
+explicit argv, e.g. `["firefox", "{url}"]`, or one that sets the display, e.g.
+`["env", "DISPLAY=:0", "xdg-open", "{url}"]`. The command runs directly (never through a
+shell), detached, with its output discarded.
+
 ## Notes from the first real run (2026-12-03/04)
 
 The work satellite has run on the laptop since the first night; the K88 paired with it

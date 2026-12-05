@@ -961,6 +961,31 @@ def build_router(app):
         )
         return Response.file(path)
 
+    # --- links ----------------------------------------------------------
+
+    @route("POST", "/api/open")
+    async def open_link(req):
+        data = body_obj(req, required=True)
+        url = data.get("url")
+        parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
+            raise HTTPError(400, "url must be an http(s) URL")
+        node = data.get("node")
+        if node is not None and not isinstance(node, str):
+            raise HTTPError(400, "node must be a string")
+        settings = await run(app.settings)
+        if node not in (None, "", "local") and not is_local_node(node, settings):
+            try:
+                await app.nodes.open_remote(node, url)
+            except SourceError as e:
+                raise HTTPError(502, str(e))
+            return ok(node=node)
+        try:
+            await run(app.open_url, url, settings)
+        except OSError as e:
+            raise HTTPError(502, "could not open: %s" % e)
+        return ok()
+
     # --- nodes / plugins / logs -----------------------------------------
 
     @route("GET", "/api/nodes")

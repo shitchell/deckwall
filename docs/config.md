@@ -487,13 +487,15 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
 | `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
 | `{"action": NAME, "args": {...}}` | invoke the card source's action; `args` are templates |
-| `{"open": URL}` | open an http(s) URL (template): same-origin in this window, others in a new one |
+| `{"open": URL, "in": TARGET}` | open an http(s) URL (template). Same-origin pages open in this window. Others go to `in` (template; default `settings.links.openIn`): `"local"` shows them in a full-screen viewer on this screen (✕ to close, Back closes it too; its bar has "Send to <node>" for each online paired node and "Open in browser"); a paired node's name sends them to that node's desktop browser (`POST /api/open`) and toasts `Sent to <node>` |
 | `{"set": {"key": value}, "for": "5s"}` | set `ui.key` (optionally reverting after `for`) |
 | `{"toggle": "key"}` | flip `ui.key` |
 | `{"toast": TEXT}` | show a toast (template) |
 | `{"js": CODE}` | run JS with `app` (`get`, `set`, `run`, `api`) and `ctx`; **only from `settings.gestures`**, never from cards |
 
-Links inside cards only open (through `open`) when the card is focused.
+Links inside cards only open (through `open`, so they follow `settings.links.openIn`)
+when the card is focused. Sites that refuse to be framed show blank in the viewer; use
+its "Open in browser" or "Send to" buttons.
 
 **Row details.** A list or table card with `items.detail` (a markdown template rendered
 with `{item, data, card}`) shows it under each expanded row: in a list inside the row,
@@ -548,6 +550,8 @@ where the default is an object means "use the default".
 | `node.role`, `node.name` | `"home"`, hostname | `home` or `satellite` |
 | `nodes.<name>.url` | | paired satellites (tokens live in secrets) |
 | `discovery.enabled`, `discovery.port`, `discovery.every` | `true`, `8089`, `"10s"` | UDP LAN discovery |
+| `links.openIn` | `"local"` | where external links (`open` actions, links in focused cards) open: `"local"` (`"home"` and this node's own name mean the same) = the viewer on this screen; a paired node's name = that node's desktop browser. An action's `in` overrides it |
+| `open.command` | `[]` | how this node opens a link sent to it (`POST /api/open`): an argv list, each `"{url}"` replaced by the link (appended when none has it), e.g. `["firefox", "{url}"]`; run directly, never through a shell. `[]` = Python's `webbrowser` (the desktop default). For satellites whose service can't reach the desktop browser; see [satellites](satellites.md#opening-links-on-a-satellite) |
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
 | `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 

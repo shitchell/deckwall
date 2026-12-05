@@ -392,6 +392,8 @@ const actions = createActions({
     toast: (t) => chrome.toast(t),
     openMenu: (kind, ctx) => chrome.openMenu(kind, ctx),
     closeMenu: () => chrome.closeMenu(),
+    openPage: (url) => chrome.openPage(url),
+    closePage: () => chrome.closePage(),
   },
   edit: {
     enter: (id) => editMode.enter(id),
@@ -486,5 +488,5 @@ bindGestures({
     active: () => pager.active(),
   },
 });
-// Android Back arrives as popstate (focus pushes a history entry): close a menu, else unfocus.
+// Android Back arrives as popstate (focus pushes a history entry): close the page overlay or a menu, else unfocus.
 window.addEventListener('popstate', () => actions.back());

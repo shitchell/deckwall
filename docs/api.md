@@ -335,6 +335,19 @@ broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "nam
 "role", "port"}` every `settings.discovery.every`. The discovery socket binds to
 `serve --host` when that isn't `0.0.0.0`. At most 64 discovered nodes are listed.
 
+## Links
+
+`POST /api/open` `{"url": "https://…", "node": "libre"?}` → `{"ok": true}`, or
+`{"ok": true, "node": "libre"}` when forwarded. `url` must be an absolute http(s) URL
+(else **400**). Auth as any other write (a satellite needs its node token).
+- With `node` naming a paired node (not `"local"`, `"home"` or this node's own name),
+  the request is forwarded to that node's `POST /api/open` with its node token; its
+  error, or an unreachable node, is a **502** with the message.
+- Otherwise this node opens the URL in its own desktop browser: through
+  `settings.open.command` (an argv, `"{url}"` substituted, never a shell) or, when that
+  is `[]`, Python's `webbrowser.open`. Nothing to launch (or the launcher failing) is a
+  **502** `could not open: …`.
+
 ## Plugins and logs
 
 `GET /api/plugins` → `[{"kind", "options", "actions", "file", "error"}]`.

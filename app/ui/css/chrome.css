@@ -407,6 +407,67 @@ body.chrome-focused .chrome-edge {
   line-height: 40px;
 }
 
+/* ---- page overlay (chrome.openPage): above cards, the menu icon and edge strips,
+   below the show overlay (80), menus (84/85) and toasts (90) ---- */
+
+.chrome-page {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 78;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.chrome-page[hidden] {
+  display: none;
+}
+
+.chrome-page-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  color: var(--fg);
+}
+
+.chrome-page-close {
+  flex: 0 0 auto;
+  min-width: 40px;
+  padding: 0;
+  color: var(--fg);
+  font-size: 20px;
+}
+
+.chrome-page-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chrome-page-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.chrome-page-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}
+
 .chrome-toasts {
   position: fixed;
   left: 50%;

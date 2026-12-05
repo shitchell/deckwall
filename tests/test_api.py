@@ -8,9 +8,11 @@ import threading
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 from app.albums import find_tool
 from app.config import SECRET_PIN
+from app import server as server_mod
 from tests.server_helper import TestServer
 
 TODO = "# todo\n- [ ] milk\n- [x] eggs\nnot an item\n- [ ] bread\n"
@@ -850,6 +852,36 @@ class SatelliteTest(unittest.TestCase):
             home.request("POST", "/api/sources/j/actions/nope", {})[0], 404
         )
 
+    def test_open_with_a_node_is_forwarded_to_the_satellite(self):
+        sat = TestServer(role="satellite", settings={"node": {"name": "libre"}})
+        self.addCleanup(sat.close)
+        got = []
+        sat.app.open_url = lambda url, settings: got.append(url)
+        token = sat.app.generated_node_token
+        home = TestServer()
+        self.addCleanup(home.close)
+        home.app.open_url = lambda url, settings: self.fail("opened on the home")
+        status, _, body = home.request(
+            "POST", "/api/nodes/pair", {"name": "libre", "url": sat.url, "token": token}
+        )
+        self.assertEqual(status, 201, body)
+        status, _, body = home.request(
+            "POST", "/api/open", {"url": "https://x.test/p?q=1", "node": "libre"}
+        )
+        self.assertEqual((status, body), (200, {"ok": True, "node": "libre"}))
+        self.assertEqual(got, ["https://x.test/p?q=1"])
+
+        # The satellite's own failure comes back as a 502 with its message.
+        def boom(url, settings):
+            raise OSError("no display")
+
+        sat.app.open_url = boom
+        status, _, body = home.request(
+            "POST", "/api/open", {"url": "https://x.test/", "node": "libre"}
+        )
+        self.assertEqual(status, 502, body)
+        self.assertIn("could not open: no display", body["error"])
+
     def test_existing_node_token_is_kept(self):
         sat = TestServer(role="satellite")
         self.addCleanup(sat.close)
@@ -1050,6 +1082,122 @@ class MiscHardeningTest(ApiTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenTest(ApiTestBase):
+    def setUp(self):
+        super().setUp()
+        self.opened = []
+        self.srv.app.open_url = lambda url, settings: self.opened.append(url)
+
+    def test_rejects_non_http_urls(self):
+        for bad in ("javascript:alert(1)", "file:///etc/passwd", "ftp://x/", "", 5):
+            status, _, body = self.req("POST", "/api/open", {"url": bad})
+            self.assertEqual(status, 400, (bad, body))
+        self.assertEqual(self.req("POST", "/api/open", {})[0], 400)
+        self.assertEqual(self.opened, [])
+
+    def test_calls_the_opener(self):
+        status, _, body = self.req("POST", "/api/open", {"url": "https://x.test/a"})
+        self.assertEqual((status, body), (200, {"ok": True}))
+        # "home", "local" and our own name are this node
+        for node in ("home", "local"):
+            self.req("POST", "/api/open", {"url": "http://y.test/", "node": node})
+        self.assertEqual(
+            self.opened, ["https://x.test/a", "http://y.test/", "http://y.test/"]
+        )
+
+    def test_opener_failure_is_502(self):
+        def boom(url, settings):
+            raise OSError("no browser")
+
+        self.srv.app.open_url = boom
+        status, _, body = self.req("POST", "/api/open", {"url": "https://x.test/"})
+        self.assertEqual(status, 502)
+        self.assertEqual(body["error"], "could not open: no browser")
+
+    def test_unknown_node_is_502(self):
+        status, _, body = self.req(
+            "POST", "/api/open", {"url": "https://x.test/", "node": "ghost"}
+        )
+        self.assertEqual(status, 502, body)
+        self.assertIn("not paired", body["error"])
+
+    def test_pin_protects_open(self):
+        self.srv.app.auth.iterations = 1000
+        self.req("POST", "/api/auth/pin", {"pin": "9999"})
+        self.srv.cookies.clear()
+        status = self.req("POST", "/api/open", {"url": "https://x.test/"})[0]
+        self.assertEqual(status, 401)
+
+
+class OpenUrlTest(unittest.TestCase):
+    """The real opener, with process spawning and webbrowser patched out."""
+
+    def test_command_argv(self):
+        argv = server_mod.open_command_argv
+        self.assertEqual(
+            argv(["firefox", "--new-tab", "{url}"], "https://x.test/?a=1&b"),
+            ["firefox", "--new-tab", "https://x.test/?a=1&b"],
+        )
+        self.assertEqual(
+            argv(["xdg-open"], "https://x.test/"), ["xdg-open", "https://x.test/"]
+        )
+        self.assertIsNone(argv([], "https://x.test/"))
+        self.assertIsNone(argv(None, "https://x.test/"))
+        for bad in ("firefox {url}", [1, "{url}"], {"a": 1}):
+            with self.assertRaises(OSError):
+                argv(bad, "https://x.test/")
+
+    def test_command_is_spawned_without_a_shell(self):
+        settings = {"open": {"command": ["firefox", "{url}"]}}
+        with mock.patch.object(
+            server_mod.subprocess, "Popen"
+        ) as popen, mock.patch.object(server_mod.webbrowser, "open") as wb:
+            server_mod.open_url("https://x.test/", settings)
+        wb.assert_not_called()
+        popen.assert_called_once()
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0], ["firefox", "https://x.test/"])
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertNotIn("shell", kwargs)
+        for k in ("stdin", "stdout", "stderr"):
+            self.assertEqual(kwargs[k], server_mod.subprocess.DEVNULL)
+
+    def test_spawn_failure_raises_oserror(self):
+        settings = {"open": {"command": ["nope-browser", "{url}"]}}
+        with mock.patch.object(
+            server_mod.subprocess,
+            "Popen",
+            side_effect=FileNotFoundError("nope-browser"),
+        ):
+            with self.assertRaises(OSError):
+                server_mod.open_url("https://x.test/", settings)
+
+    def test_webbrowser_when_no_command(self):
+        for settings in ({}, {"open": {"command": []}}):
+            with mock.patch.object(
+                server_mod.subprocess, "Popen"
+            ) as popen, mock.patch.object(
+                server_mod.webbrowser, "open", return_value=True
+            ) as wb:
+                server_mod.open_url("https://x.test/", settings)
+            popen.assert_not_called()
+            wb.assert_called_once_with("https://x.test/")
+        with mock.patch.object(server_mod.webbrowser, "open", return_value=False):
+            with self.assertRaisesRegex(OSError, "browser"):
+                server_mod.open_url("https://x.test/", {})
+
+    def test_app_uses_the_real_opener_by_default(self):
+        srv = TestServer()
+        self.addCleanup(srv.close)
+        self.assertIs(srv.app.open_url, server_mod.open_url)
+        with mock.patch.object(server_mod.webbrowser, "open", return_value=True) as wb:
+            status, _, body = srv.request(
+                "POST", "/api/open", {"url": "https://x.test/"}
+            )
+        self.assertEqual(status, 200, body)
+        wb.assert_called_once_with("https://x.test/")
 
 
 class UiRevisionTest(unittest.TestCase):

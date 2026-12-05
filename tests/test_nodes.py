@@ -206,6 +206,20 @@ class NodesTest(unittest.TestCase):
             asyncio.run(self.nodes.action_remote("libre", "x", "go", {}, None))
         self.assertEqual(self.events()[-1], ("node.offline", "libre"))
 
+    def test_open_remote(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "secret-token")
+        stub.reply = (200, {"ok": True})
+        asyncio.run(self.nodes.open_remote("libre", "https://example.test/a?b=1"))
+        self.assertEqual(stub.calls, [("/api/open", "Bearer secret-token")])
+        self.assertEqual(stub.bodies, [{"url": "https://example.test/a?b=1"}])
+        stub.reply = (502, {"error": "could not open: no browser"})
+        with self.assertRaisesRegex(
+            SourceError, r"^node libre: HTTP 502: could not open: no browser$"
+        ):
+            asyncio.run(self.nodes.open_remote("libre", "https://example.test/"))
+
     def test_action_remote_unknown_node(self):
         with self.assertRaisesRegex(SourceError, "not paired"):
             asyncio.run(self.nodes.action_remote("ghost", "x", "go", {}, None))

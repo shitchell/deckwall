@@ -157,14 +157,14 @@ const cssString = (s) => String(s).replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g
 
 /**
  * The open/close/Back state machine shared by the drawer and the sheet.
- * Opening pushes a history entry ({menu: kind}), so Android Back closes the menu
+ * Opening pushes a history entry ({[key]: kind}, key "menu" by default), so Android Back closes the menu
  * instead of leaving the page; switching menus replaces it. Closing from the UI pops
  * that entry (history.back()) and runs `then` once the popstate arrives, so a
  * follow-up action (focus pushes its own entry) never races the pop. back() is the
  * popstate handler: true when chrome consumed the pop.
  */
 export function createMenuState({
-  history = null, show = () => {}, hide = () => {},
+  history = null, show = () => {}, hide = () => {}, key = 'menu',
   setTimeout: setT = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: clearT = (id) => globalThis.clearTimeout(id),
 } = {}) {
@@ -196,8 +196,8 @@ export function createMenuState({
     if (open) hide(open);
     open = kind;
     if (history) {
-      if (history.state && history.state.menu) history.replaceState({ menu: kind }, '');
-      else history.pushState({ menu: kind }, '');
+      if (history.state && history.state[key]) history.replaceState({ [key]: kind }, '');
+      else history.pushState({ [key]: kind }, '');
     }
     show(kind, ctx);
   }
@@ -209,7 +209,7 @@ export function createMenuState({
     }
     hide(open);
     open = null;
-    if (history && history.state && history.state.menu) {
+    if (history && history.state && history.state[key]) {
       expect += 1;
       after = then || null;
       history.back();
@@ -315,7 +315,8 @@ function dragToClose(sources, panel, axis, sign, onClose) {
 const SHOW_CARD = { id: 'show', view: 'text', options: {} };
 
 /**
- * createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), closeMenu() -> consumed Back}.
+ * createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), closeMenu() -> consumed Back,
+ *   openPage(url), closePage() -> consumed Back}.
  * openMenu kind: 'global' = the drawer; anything else is a menu id (config.menus) shown
  * in the bottom sheet ('card' = the card sheet, built in when there is no menus/card).
  */
@@ -376,6 +377,21 @@ export function createChrome({ store, run, win = window }) {
   show.append(showCard, countdown, close);
   show.addEventListener('click', () => run('dismiss-show', store.context()));
 
+  // ---- page overlay (chrome.openPage: an external link viewed on this screen) ----
+  const page = el('div', 'chrome-page', 'page');
+  page.hidden = true;
+  page.setAttribute('role', 'dialog');
+  page.setAttribute('aria-modal', 'true');
+  page.setAttribute('aria-label', 'Web page');
+  const pageBar = el('div', 'chrome-page-bar surface-2 elevation-2');
+  const pageClose = el('button', 'chrome-page-close btn', null, '✕');
+  pageClose.type = 'button';
+  pageClose.setAttribute('aria-label', 'Close');
+  const pageUrl = el('span', 'chrome-page-url type-label');
+  const pageActions = el('div', 'chrome-page-actions');
+  pageBar.append(pageClose, pageUrl, pageActions);
+  page.append(pageBar);
+
   const toasts = el('div', 'chrome-toasts', 'toasts');
   const banner = el('div', 'chrome-banner', 'banner', 'Disconnected from the server. Retrying…');
   banner.hidden = true;
@@ -383,7 +399,7 @@ export function createChrome({ store, run, win = window }) {
   css.id = 'chrome-css';
 
   document.head.append(css);
-  document.body.append(backdrop, ...edges, icon, scrim, drawer, sheet, show, toasts, banner);
+  document.body.append(backdrop, ...edges, icon, page, scrim, drawer, sheet, show, toasts, banner);
 
   // The menu icon lights up (ui.menu-icon.hot) for a moment after any touch.
   // Only when not already hot: re-setting it on every touch would re-render each time.
@@ -696,6 +712,54 @@ export function createChrome({ store, run, win = window }) {
   dragToClose([drawer, scrim], drawer, 'x', -1, () => menus.close());
   dragToClose([sheet], sheet, 'y', 1, () => menus.close());
 
+  // ---- page overlay ----
+
+  // Its own history entry ({page: url}), like the menus: Android Back closes it.
+  // Framing refusals (X-Frame-Options/CSP) are not detected: the bar's buttons cover them.
+  let pageFrame = null;
+  const pageState = createMenuState({
+    history: win.history || null,
+    key: 'page',
+    show(url) {
+      pageUrl.textContent = url;
+      pageActions.replaceChildren();
+      const paired = store.get('nodes')?.paired;
+      for (const n of Array.isArray(paired) ? paired : []) {
+        if (!n || !n.online || n.name == null) continue;
+        const name = String(n.name);
+        const b = button('btn btn-tonal', `Send to ${name}`);
+        b.addEventListener('click', async () => {
+          await run({ open: url, in: name }, store.context());
+          pageState.close();
+        });
+        pageActions.append(b);
+      }
+      const ext = button('btn btn-tonal', 'Open in browser');
+      ext.addEventListener('click', () => { win.location.href = url; });
+      pageActions.append(ext);
+      pageFrame = el('iframe', 'chrome-page-frame');
+      pageFrame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin allow-popups');
+      pageFrame.setAttribute('referrerpolicy', 'no-referrer');
+      pageFrame.src = url;
+      page.append(pageFrame);
+      page.hidden = false;
+      pageClose.focus({ preventScroll: true });
+    },
+    hide() {
+      page.hidden = true;
+      if (pageFrame) pageFrame.remove(); // stops the page (media, timers)
+      pageFrame = null;
+      pageActions.replaceChildren();
+    },
+  });
+  pageClose.addEventListener('click', () => pageState.close());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !page.hidden && !menus.current()) {
+      e.preventDefault();
+      pageState.close();
+    }
+  });
+
   // ---- show overlay ----
 
   let shown = null; // the screen.show object currently displayed
@@ -809,5 +873,9 @@ export function createChrome({ store, run, win = window }) {
     openMenu,
     /** Back (popstate): true when chrome consumed it (closed a menu, or our own pop). */
     closeMenu: () => menus.back(),
+    /** Show `url` (http(s), already checked by actions.open) in the page overlay. */
+    openPage: (url) => pageState.open(String(url)),
+    /** Back (popstate): true when the page overlay consumed it. */
+    closePage: () => pageState.back(),
   };
 }

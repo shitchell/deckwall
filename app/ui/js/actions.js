@@ -1,5 +1,5 @@
 // Actions: what gestures, menus and chrome do (contract: v0 plan §1.10).
-// createActions({store, api, chrome, win}) -> {run(action, ctx, {trusted, fromHistory}), open, back, reportTap}.
+// createActions({store, api, chrome, win}) -> {run(action, ctx, {trusted, fromHistory}), open(url, target?), back, reportTap}.
 // `run` never throws: failures become toasts (and it returns undefined). Otherwise it
 // returns what the action returned: a source action resolves to the response's `result`
 // (a menu's `from` list). `js` actions run only when `trusted`
@@ -122,8 +122,32 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
 
   // ---- misc ----
 
-  /** http(s) only. Same-origin pages (settings, albums) open in this window, others in a new one. */
-  function open(url) {
+  /** "local", "home", "" and this node's own name mean this screen; anything else is a paired node. */
+  function isLocalTarget(t) {
+    if (t == null || t === '' || t === 'local' || t === 'home') return true;
+    const own = store.get('config.settings')?.node?.name;
+    return own != null && t === own;
+  }
+
+  /** POST /api/open on `node` (its desktop browser opens it). Never throws. */
+  async function sendTo(href, node) {
+    try {
+      await api.send('POST', '/api/open', { url: href, node });
+      toast(`Sent to ${node}`);
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e);
+      console.warn(`open on ${node}: ${msg}`);
+      toast(e && e.status === 401 ? 'login required — open /settings' : `open on ${node} failed: ${msg}`);
+    }
+  }
+
+  /**
+   * http(s) only. Same-origin pages (settings, albums) open in this window. Others go
+   * where `target` says (the action's `in`, else settings.links.openIn, else "local"):
+   * a paired node's browser (POST /api/open), or locally the page overlay
+   * (chrome.openPage), since the kiosk browser drops window.open.
+   */
+  async function open(url, target) {
     const u = String(url || '');
     let parsed = null;
     try {
@@ -135,16 +159,24 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       toast(`open: URL not allowed: ${u.slice(0, 60)}`);
       return;
     }
-    if (parsed.origin === new URL(win.location.href).origin) win.location.href = parsed.href;
+    if (parsed.origin === new URL(win.location.href).origin) {
+      win.location.href = parsed.href;
+      return;
+    }
+    const t = target != null ? String(target) : store.get('config.settings')?.links?.openIn;
+    if (!isLocalTarget(t)) return sendTo(parsed.href, String(t));
+    if (chrome.openPage) chrome.openPage(parsed.href);
     else win.open(parsed.href, '_blank', 'noopener');
   }
 
   /**
-   * Android Back (popstate). Chrome goes first: an open drawer or sheet owns its own
-   * history entry, so the pop just closes it (chrome.closeMenu() -> true; it also
-   * swallows the pops it causes itself). Otherwise Back unfocuses.
+   * Android Back (popstate). Chrome goes first: the page overlay, then an open drawer
+   * or sheet; each owns its own history entry, so the pop just closes it (closePage() /
+   * closeMenu() -> true; they also swallow the pops they cause themselves). Otherwise
+   * Back unfocuses.
    */
   function back() {
+    if (chrome.closePage && chrome.closePage()) return;
     if (chrome.closeMenu && chrome.closeMenu()) return;
     if (edit && edit.active()) return edit.exit();
     unfocus({ fromHistory: true });
@@ -251,7 +283,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
       if (has(action, 'theme')) return await theme(String(action.theme ?? ''));
       if (has(action, 'action')) return await sourceAction(action, ctx);
-      if (has(action, 'open')) return open(render(action.open, ctx));
+      if (has(action, 'open')) return await open(render(action.open, ctx), has(action, 'in') ? render(action.in, ctx) : undefined);
       if (has(action, 'set')) return isObj(action.set) && setUi(action.set, action.for);
       if (has(action, 'toggle')) {
         const p = uiPath(action.toggle);

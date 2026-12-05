@@ -137,6 +137,12 @@ DEFAULT_SETTINGS = {
     # 64 MB, not 200: uploads are held in memory at ~2x size on a 2 GB tablet.
     # allowedHosts: extra Host names to accept (IPs, localhost and the node name always are)
     "server": {"port": 8088, "maxBodyMB": 64, "allowedHosts": []},
+    # Where external links open: "local" (an in-page viewer on this screen) or a
+    # paired node's name (its desktop browser, via POST /api/open).
+    "links": {"openIn": "local"},
+    # How this node opens a link for POST /api/open: an argv with "{url}" ([] = Python's
+    # webbrowser). For satellites whose service can't reach the desktop browser.
+    "open": {"command": []},
     "debug": {"fpsOverlay": False},  # corner fps readout (also ?fps=1 in the URL)
 }
 
