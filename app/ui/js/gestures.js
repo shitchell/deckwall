@@ -290,8 +290,12 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     let itemRules = [];
     if (cardId) {
       const base = cardContext(cardId);
-      const item = itemFromElement(target.closest('[data-item]'), base.data);
-      ctx = cardContext(cardId, { item });
+      const row = target.closest('[data-item]');
+      const item = itemFromElement(row, base.data);
+      // The row's identity as the view rendered it (views/util.js itemKey): `expand` keys
+      // on it, since an object row's data element doesn't carry its own index.
+      const itemKey = item && row ? row.getAttribute('data-key') : null;
+      ctx = cardContext(cardId, { item, itemKey });
       const card = store.get(`config.cards.${cardId}`);
       cardRules = card?.on || [];
       if (item) itemRules = card?.items?.on || []; // the touched row's tier

@@ -456,6 +456,51 @@ body[data-focus-mode="fullscreen"] .card.focused {
   font-weight: normal;
 }
 
+/* Expanded row details (the card's items.detail, toggled by the `expand` action). In a
+   table the div sits in a full-width td, which takes no padding of its own so the
+   open animation (on the div's height) starts from nothing. */
+.item-detail {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 0.9em;
+  color: var(--card-fg);
+  background: rgba(127, 127, 127, 0.08);
+  border-top: 1px solid rgba(127, 127, 127, 0.15);
+}
+
+.item-detail > :first-child {
+  margin-top: 0;
+}
+
+.item-detail > :last-child {
+  margin-bottom: 0;
+}
+
+/* A list row is a flex row (check + body): an expanded one wraps its detail below. */
+.view-list .item.expanded {
+  flex-wrap: wrap;
+}
+
+.view-list .item.expanded .body {
+  flex: 1 1 0;
+}
+
+.view-list .item-detail {
+  flex-basis: 100%;
+  margin-top: 0.3em;
+  padding: 0.35em 0.5em;
+}
+
+.view-table .row-detail > td {
+  padding: 0;
+}
+
+.view-table .row-detail .item-detail {
+  padding: 0.35em 0.6em;
+  border-top: 0;
+}
+
 /* kv with options.big: a few headline numbers, label left, value right. */
 .view-kv.big th,
 .view-kv.big td {

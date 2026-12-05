@@ -1,10 +1,11 @@
 // table view: an array of objects; options.columns = ["key" | {key, label, type}].
-// Keys may be dotted paths. Rows carry data-item.
+// Keys may be dotted paths. Rows carry data-item (index) and data-key (itemKey); the card's
+// `items.detail` shows in a tr.row-detail (one td spanning every column) after an expanded row.
 // Column types (default: plain text):
 //   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
-import { h, toStr, opts, isObj, getPath, itemsOf } from './util.js';
+import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 
 export function columnsFor(rows, options) {
   if (Array.isArray(options && options.columns)) {
@@ -131,8 +132,10 @@ function cell(c, r) {
   return h('td', null, isObj(r) ? v : '');
 }
 
-function render(el, data, card) {
+function render(el, data, card, ctx) {
   const rows = itemsOf(data);
+  const expanded = expandedKeys(card, ctx);
+  const details = [];
   const cols = columnsFor(rows, opts(card));
   const table = h('table', 'view-table');
   const thead = h('thead');
@@ -142,15 +145,32 @@ function render(el, data, card) {
   const tbody = h('tbody');
   rows.forEach((r, i) => {
     const tr = h('tr');
+    const key = itemKey(r, i);
     tr.setAttribute('data-item', String(i));
+    tr.setAttribute('data-key', key);
     for (const c of cols) tr.appendChild(cell(c, r));
     tbody.appendChild(tr);
+    if (expanded && expanded.includes(key)) {
+      // Same data-item/data-key as its row, so a tap on the detail acts on that row
+      // (as in a list, where the detail sits inside the li). The div animates; a tr can't.
+      const dtr = h('tr', 'row-detail');
+      dtr.setAttribute('data-item', String(i));
+      dtr.setAttribute('data-key', key);
+      const td = h('td');
+      td.setAttribute('colspan', String(Math.max(1, cols.length)));
+      const box = detailElement(card, r, data);
+      td.appendChild(box);
+      dtr.appendChild(td);
+      tbody.appendChild(dtr);
+      details.push([key, box]);
+    }
   });
   table.appendChild(thead);
   table.appendChild(tbody);
   const top = el.scrollTop;
   el.replaceChildren(table);
   el.scrollTop = top;
+  animateOpened(el, details, expanded);
 }
 
 // Relative times go stale, so a table with an `ago` column re-renders each minute.

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeDOM } from './fakedom.mjs';
 import { readFileSync } from 'node:fs';
-import { parseDuration, durationSeconds, fitFontSize } from '../../app/ui/js/views/util.js';
+import { parseDuration, durationSeconds, fitFontSize, itemKey, toggleExpanded } from '../../app/ui/js/views/util.js';
 import { sparkPoints, sparkPath } from '../../app/ui/js/views/sparkline.js';
 import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js';
 import { tailLines } from '../../app/ui/js/views/logtail.js';
@@ -342,6 +342,131 @@ test('list and table also take {items: [...]} (e.g. with a total beside them)', 
   assert.deepEqual(el.querySelectorAll('.text').map((e) => e.textContent), ['A-1 one', 'A-2 two']);
   views.table.render(el, data, card('table', { columns: ['key'] }), {});
   assert.equal(el.querySelector('tbody').querySelectorAll('tr').length, 2);
+});
+
+// ------------------------------------------------- expandable row details (items.detail)
+
+test('itemKey: id, else key, else the index; always a string', () => {
+  assert.equal(itemKey({ id: 7, key: 'K' }, 0), '7');
+  assert.equal(itemKey({ key: 'OPS-1' }, 3), 'OPS-1');
+  assert.equal(itemKey({ title: 'x' }, 3), '3');
+  assert.equal(itemKey('plain', 2), '2');
+  assert.equal(itemKey(null, 1), '1');
+  assert.equal(itemKey({ id: 0 }, 5), '0', 'a falsy id still counts');
+});
+
+test('toggleExpanded: open, close, one at a time unless many', () => {
+  assert.deepEqual(toggleExpanded(null, 'a', false), ['a']);
+  assert.deepEqual(toggleExpanded(['a'], 'a', false), []);
+  assert.deepEqual(toggleExpanded(['a'], 'b', false), ['b'], 'single: opening b closes a');
+  assert.deepEqual(toggleExpanded(['a'], 'b', true), ['a', 'b']);
+  assert.deepEqual(toggleExpanded(['a', 'b'], 'a', true), ['b']);
+  assert.deepEqual(toggleExpanded(['a', 'b'], 'c', false), ['c'], 'single: an over-full list collapses to one');
+  assert.deepEqual(toggleExpanded('junk', 'a', true), ['a']);
+  const prev = ['a'];
+  toggleExpanded(prev, 'b', true);
+  assert.deepEqual(prev, ['a'], 'pure: the input is not mutated');
+});
+
+const ROWS = [
+  { id: 'b1', title: 'one', failure: { stage: 'Build', text: 'boom' } },
+  { key: 'K-2', title: 'two' },
+  { title: 'three' },
+];
+const detailCard = (view, extra = {}) => ({
+  id: 'c1',
+  view,
+  options: view === 'table' ? { columns: ['title', 'id'] } : {},
+  items: { detail: '**{{item.title}}** {{item.failure.text}}', ...extra },
+});
+const expandedCtx = (keys) => ({ ui: { expanded: { c1: keys } } });
+
+test('list and table rows carry data-key: id, key or index', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.list.render(el, ROWS, card('list'), {});
+  assert.deepEqual(el.querySelectorAll('li').map((li) => li.getAttribute('data-key')), ['b1', 'K-2', '2']);
+  views.table.render(el, ROWS, card('table', { columns: ['title'] }), {});
+  const trs = el.querySelector('tbody').querySelectorAll('tr');
+  assert.deepEqual(trs.map((tr) => tr.getAttribute('data-key')), ['b1', 'K-2', '2']);
+});
+
+test('list detail: only for expanded keys, inside the li after .body, rendered markdown', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.list.render(el, ROWS, detailCard('list'), expandedCtx(['b1', '2']));
+  const lis = el.querySelectorAll('li');
+  assert.equal(el.querySelectorAll('.item-detail').length, 2);
+  const kids = lis[0].children;
+  assert.ok(kids[kids.length - 1].classList.contains('item-detail'), 'last child of the li');
+  assert.ok(kids[kids.length - 2].classList.contains('body'), 'right after .body');
+  assert.equal(lis[0].querySelector('.item-detail').querySelector('strong').textContent, 'one');
+  assert.equal(lis[0].querySelector('.item-detail').textContent.trim(), 'one boom');
+  assert.equal(lis[1].querySelector('.item-detail'), null, 'not expanded');
+  assert.equal(lis[2].querySelector('.item-detail').textContent.trim(), 'three');
+});
+
+test('no detail without items.detail, or when nothing is expanded', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.list.render(el, ROWS, card('list'), expandedCtx(['b1']));
+  assert.equal(el.querySelector('.item-detail'), null);
+  views.table.render(el, ROWS, card('table', { columns: ['title'] }), expandedCtx(['b1']));
+  assert.equal(el.querySelector('.row-detail'), null);
+  views.list.render(el, ROWS, detailCard('list'), {});
+  assert.equal(el.querySelector('.item-detail'), null);
+  views.list.render(el, ROWS, detailCard('list'), { ui: { expanded: { other: ['b1'] } } });
+  assert.equal(el.querySelector('.item-detail'), null, "another card's keys");
+});
+
+test('table detail: a row-detail tr right after its row, one td spanning every column', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.table.render(el, ROWS, detailCard('table'), expandedCtx(['K-2']));
+  const trs = el.querySelector('tbody').children;
+  assert.equal(trs.length, 4);
+  assert.equal(trs[1].getAttribute('data-key'), 'K-2');
+  assert.ok(trs[2].classList.contains('row-detail'));
+  const tds = trs[2].children;
+  assert.equal(tds.length, 1);
+  assert.equal(tds[0].getAttribute('colspan'), '2');
+  assert.equal(tds[0].textContent.trim(), 'two');
+  assert.equal(trs[3].getAttribute('data-key'), '2');
+});
+
+test('details work with {items: [...]} data too', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const data = { total: 3, items: ROWS };
+  views.list.render(el, data, detailCard('list'), expandedCtx(['K-2']));
+  assert.equal(el.querySelectorAll('li')[1].querySelector('.item-detail').textContent.trim(), 'two');
+  views.table.render(el, data, detailCard('table'), expandedCtx(['b1']));
+  assert.ok(el.querySelector('tbody').children[1].classList.contains('row-detail'));
+});
+
+test('a newly expanded detail animates open (when animate exists); a kept one does not', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const animated = [];
+  const origCreate = doc.createElement;
+  doc.createElement = (t) => {
+    const e = origCreate(t);
+    e.getBoundingClientRect = () => ({ height: 40 });
+    e.animate = (frames, o) => {
+      animated.push([e, frames, o]);
+      return { finished: Promise.resolve(), onfinish: null, cancel() {} };
+    };
+    return e;
+  };
+  views.list.render(el, ROWS, detailCard('list'), expandedCtx(['b1']));
+  assert.equal(animated.length, 1);
+  assert.ok(animated[0][0].classList.contains('item-detail'));
+  assert.deepEqual(animated[0][1], [{ height: '0px' }, { height: '40px' }]);
+  assert.equal(animated[0][2].duration, 180);
+  views.list.update(el, ROWS, detailCard('list'), expandedCtx(['b1']));
+  assert.equal(animated.length, 1, 'already open: no animation on re-render');
+  views.table.render(el, ROWS, detailCard('table'), expandedCtx(['b1', 'K-2']));
+  assert.equal(animated.length, 2, 'only the new key animates');
 });
 
 test('html view uses a sandboxed iframe without allow-same-origin', () => {

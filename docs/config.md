@@ -240,7 +240,7 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `style` | merge rule spec of CSS properties and `--vars` (camelCase is converted to kebab-case) |
 | `visible` | value rule spec; a falsy result hides the card and stops its view |
 | `on` | gesture rules, tried before `settings.gestures` |
-| `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (used by the `expand` action); `expandMany` (bool) allows several expanded rows at once |
+| `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (see [row details](#gestures-and-actions)); `expandMany` (bool) allows several expanded rows at once |
 
 ### Views
 
@@ -481,6 +481,7 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `"refresh"` | re-run the card's source now |
 | `"reload"` | reload the page |
 | `"dismiss-show"` | dismiss the active show overlay |
+| `"expand"` | from a row (`items.on`): show / hide the card's `items.detail` under that row (below) |
 | `{"menu": "global" \| "card"}` | open the drawer / the context card's sheet |
 | `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`), ⋯ opens its sheet, a tap outside ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen) |
 | `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
@@ -493,6 +494,21 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `{"js": CODE}` | run JS with `app` (`get`, `set`, `run`, `api`) and `ctx`; **only from `settings.gestures`**, never from cards |
 
 Links inside cards only open (through `open`) when the card is focused.
+
+**Row details.** A list or table card with `items.detail` (a markdown template rendered
+with `{item, data, card}`) shows it under each expanded row: in a list inside the row,
+in a table as a full-width row after it. `expand` toggles the touched row; rows are told
+apart by their `id`, else `key`, else position (`data-key`). One row is open at a time
+(opening another closes it) unless `items.expandMany` is `true`. The open rows live in
+`ui.expanded.<card>` and collapse when the card is unfocused. For example, the failure
+behind a red ADO build, once the card is focused:
+
+```json
+"items": {
+  "detail": "**{{item.failure.stage}}**\n\n{{item.failure.text}}",
+  "on": [{"gesture": "tap", "when": "card.focused && item.failure", "do": "expand"}]
+}
+```
 
 ## Settings
 

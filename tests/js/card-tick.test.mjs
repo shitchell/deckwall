@@ -85,3 +85,26 @@ test('renderCard re-renders a body whose options read ui when ui changes; others
   renderCard(other, plain, { data: 'x', ui: { focused: 'w' } });
   assert.equal(other.querySelector('.card-body').firstChild, body);
 });
+
+test('renderCard re-renders a card with items.detail when its own expanded rows change', () => {
+  const el = doc.createElement('div');
+  const card = { id: 'b', view: 'list', options: {}, items: { detail: 'more about {{item.title}}' } };
+  const data = [{ id: 'x', title: 'one' }];
+  const details = () => el.querySelectorAll('.item-detail').length;
+  renderCard(el, card, { data, ui: {} });
+  assert.equal(details(), 0);
+  renderCard(el, card, { data, ui: { expanded: { b: ['x'] } } });
+  assert.equal(details(), 1);
+  const state = el.__dwBody;
+  renderCard(el, card, { data, ui: { expanded: { b: ['x'], other: ['y'] } } });
+  assert.equal(el.__dwBody, state, "another card's rows: body untouched");
+  renderCard(el, card, { data, ui: { expanded: { b: [] } } });
+  assert.equal(details(), 0);
+
+  // without items.detail, expanded keys don't re-render the body
+  const plain = { id: 'b', view: 'list', options: {} };
+  renderCard(el, plain, { data, ui: {} });
+  const s2 = el.__dwBody;
+  renderCard(el, plain, { data, ui: { expanded: { b: ['x'] } } });
+  assert.equal(el.__dwBody, s2);
+});

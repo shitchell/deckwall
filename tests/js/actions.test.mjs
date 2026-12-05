@@ -351,3 +351,56 @@ test('run returns a source action\'s result (the response body\'s `result`)', as
   assert.equal(await p, undefined);
   assert.deepEqual(f.toasts, ['nope']);
 });
+
+test('expand toggles the row key in ui.expanded.<card>: one open row unless items.expandMany', async () => {
+  const s = setup();
+  withTodo(s);
+  const ctx = (item, extra = {}) => s.store.cardContext({ id: 'todo', source: 'todo' }, { item, ...extra });
+  await s.actions.run('expand', ctx(TODO[0]));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['0'], 'keyed by item.id');
+  await s.actions.run('expand', ctx(TODO[1]));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['2'], 'single: the other one closed');
+  await s.actions.run('expand', ctx(TODO[1]));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), [], 'tapping again collapses');
+
+  // The row's data-key (ctx.itemKey, from gestures) wins: object rows without id/key
+  // are keyed by their index, which the data element itself doesn't carry.
+  await s.actions.run('expand', ctx({ title: 'no id' }, { itemKey: '5' }));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['5']);
+  // Without itemKey: id, key, else item.index (string rows from itemFromElement).
+  await s.actions.run('expand', ctx({ key: 'OPS-1' }));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['OPS-1']);
+  await s.actions.run('expand', ctx({ text: 'plain', index: 3 }));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['3']);
+
+  s.store.set('config.cards.todo.items', { expandMany: true });
+  await s.actions.run('expand', ctx(TODO[0]));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['3', '0'], 'expandMany keeps both');
+  assert.deepEqual(s.toasts, []);
+});
+
+test('expand is a no-op without an item, a usable key or a card', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('expand', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  await s.actions.run('expand', s.store.cardContext({ id: 'todo', source: 'todo' }, { item: { title: 'x' } }));
+  await s.actions.run('expand', s.store.context({ item: TODO[0] }));
+  assert.equal(s.store.get('ui.expanded'), undefined);
+  assert.deepEqual(s.toasts, []);
+});
+
+test('unfocus collapses the focused card\'s expanded rows (only that card\'s)', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  await s.actions.run('expand', s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[0] }));
+  s.store.set('ui.expanded.other', ['x']);
+  await s.actions.run('unfocus', s.store.context());
+  assert.equal(s.store.get('ui.expanded.todo') ?? null, null);
+  assert.deepEqual(s.store.get('ui.expanded.other'), ['x']);
+  // A server-side focus counts too.
+  s.store.set('ui.expanded.todo', ['2']);
+  s.store.set('screen.focus', 'todo');
+  await s.actions.run('unfocus', s.store.context());
+  assert.equal(s.store.get('ui.expanded.todo') ?? null, null);
+});

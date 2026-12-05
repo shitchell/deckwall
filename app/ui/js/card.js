@@ -250,7 +250,9 @@ export function renderCard(el, card, ctx) {
   const slot = tick ? Math.floor(((ctx.now ?? Date.now() / 1000) * 1000) / tick) : '';
   const photos = ctx.photos ? `${ctx.photos.fit}/${ctx.photos.letterbox}` : '';
   const ui = readsUi(card) ? JSON.stringify(ctx.ui ?? null) : '';
-  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}`;
+  // A card with row details re-renders when its own expanded rows change (and only then).
+  const expanded = typeof card.items?.detail === 'string' ? JSON.stringify(ctx.ui?.expanded?.[card.id] ?? null) : '';
+  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}|${expanded}`;
   renderBody(frame.body, card, ctx.data ?? null, ctx, key);
   el.__dwBody = frame.body.__dwState;
   return true;

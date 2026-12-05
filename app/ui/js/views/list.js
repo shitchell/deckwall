@@ -1,9 +1,10 @@
 // list view: strings or {text|title, sub, id, done, url} (or {items: [...]}, see itemsOf). A checklist when
-// options.checklist is set or any item has a boolean `done`.
+// options.checklist is set or any item has a boolean `done`. Rows carry data-item (index) and
+// data-key (itemKey); the card's `items.detail` shows as div.item-detail in an expanded row.
 //   options.lead: a template rendered per item with {item, data, card} and shown bold
 //   before the text, e.g. "{{item.key}}" for Jira. Plain text (no markdown); an empty
 //   result is left out.
-import { h, toStr, opts, isObj, itemsOf } from './util.js';
+import { h, toStr, opts, isObj, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 import { render as renderTemplate } from '../template.js';
 
 export function normalizeItems(data) {
@@ -15,15 +16,19 @@ export function normalizeItems(data) {
   );
 }
 
-function render(el, data, card) {
+function render(el, data, card, ctx) {
   const o = opts(card);
+  const expanded = expandedKeys(card, ctx);
+  const details = [];
   const rows = itemsOf(data);
   const items = normalizeItems(rows);
   const checklist = !!o.checklist || items.some((it) => typeof it.done === 'boolean');
   const ul = h('ul', checklist ? 'view-list checklist' : 'view-list');
   items.forEach((it, i) => {
     const li = h('li', it.done ? 'item done' : 'item');
+    const key = itemKey(rows[i], i);
     li.setAttribute('data-item', String(i));
+    li.setAttribute('data-key', key);
     if (it.id !== null) li.setAttribute('data-id', toStr(it.id));
     if (it.url) li.setAttribute('data-url', toStr(it.url));
     if (checklist) li.appendChild(h('span', 'check', it.done ? '☑' : '☐'));
@@ -38,12 +43,19 @@ function render(el, data, card) {
     body.appendChild(line);
     if (it.sub) body.appendChild(h('span', 'sub', it.sub));
     li.appendChild(body);
+    if (expanded && expanded.includes(key)) {
+      const box = detailElement(card, rows[i], data);
+      li.classList.add('expanded');
+      li.appendChild(box);
+      details.push([key, box]);
+    }
     ul.appendChild(li);
   });
   if (!items.length && o.empty) ul.appendChild(h('li', 'empty', o.empty));
   const top = el.scrollTop;
   el.replaceChildren(ul);
   el.scrollTop = top;
+  animateOpened(el, details, expanded);
 }
 
 export default { render, update: render };

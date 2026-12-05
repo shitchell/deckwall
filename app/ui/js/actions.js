@@ -7,6 +7,7 @@
 import { render_obj, render } from './template.js';
 import { neighbourDashboard } from './pager.js';
 import { msUntilMidnight } from './chrome.js';
+import { itemKey, toggleExpanded } from './views/util.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -51,8 +52,12 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
 
   // ui.focus = null means "no card focused" and wins over screen.focus (a new
   // server screen.focus clears the local key again; T13 store contract).
+  // Unfocusing also collapses that card's expanded rows (ui.expanded.<id>, see expand).
   function unfocus(opts) {
-    if (store.get('ui.focus') !== null) store.set('ui.focus', null);
+    const own = store.get('ui.focus');
+    const was = own !== undefined ? own : store.get('screen.focus'); // as store.focusedId()
+    if (was != null && store.get(uiPath(`expanded.${was}`)) != null) store.set(uiPath(`expanded.${was}`), null);
+    if (own !== null) store.set('ui.focus', null);
     const h = win.history;
     if (!opts.fromHistory && h && h.state && h.state.focus) h.back();
   }
@@ -180,6 +185,23 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     for (const [k, v] of Object.entries(map)) store.set(uiPath(k), v, forSpec != null ? { for: forSpec } : {});
   }
 
+  /**
+   * Toggle the context row's detail (the card's `items.detail`) in ui.expanded.<card>.
+   * The key is the row's data-key when the gesture came from one (ctx.itemKey, set by
+   * gestures.js), so it always matches what the view rendered; else the item's id/key,
+   * else item.index (string rows). No item, key or card: a no-op.
+   */
+  function expand(ctx) {
+    const id = ctx.card?.id;
+    const item = ctx.item;
+    if (!id || item === null || item === undefined) return;
+    const key = ctx.itemKey != null && ctx.itemKey !== '' ? String(ctx.itemKey) : itemKey(item, item?.index);
+    if (!key) return;
+    const many = !!store.get(`config.cards.${id}`)?.items?.expandMany;
+    const path = uiPath(`expanded.${id}`);
+    store.set(path, toggleExpanded(store.get(path), key, many));
+  }
+
   /** Hide the context card until the next local midnight (unfocusing it first). */
   function hideUntilTomorrow(ctx) {
     const id = ctx.card?.id;
@@ -214,6 +236,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
           case 'reload': return win.location.reload();
           case 'dismiss-show': return await dismissShow();
           case 'hide-until-tomorrow': return hideUntilTomorrow(ctx);
+          case 'expand': return expand(ctx);
           default: return toast(`unknown action: ${action}`);
         }
       }
