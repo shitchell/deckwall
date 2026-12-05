@@ -219,6 +219,15 @@ body.chrome-focused .chrome-edge {
   font-style: italic;
 }
 
+.chrome-item.loading {
+  opacity: 0.6;
+}
+
+.chrome-item.error {
+  color: var(--bad);
+  font-style: normal;
+}
+
 /* A confirm entry after its first tap ("Tap again to confirm"). */
 .chrome-item.confirming {
   color: var(--warn);

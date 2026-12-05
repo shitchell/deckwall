@@ -268,14 +268,6 @@ test('open on a node: {in} or settings.links.openIn POSTs /api/open and toasts',
   assert.equal(s.calls.length, 2);
 });
 
-test('open on a node: a failure toasts the server message', async () => {
-  const s = setup({ fail: 'node libre unreachable: refused', status: 502 });
-  const p = s.actions.run({ open: 'https://x.test/', in: 'libre' }, {});
-  s.release();
-  await p;
-  assert.deepEqual(s.toasts, ['open on libre failed: node libre unreachable: refused']);
-});
-
 test('open: a non-http(s) URL is refused before any node is asked', async () => {
   const s = setup();
   await s.actions.run({ open: 'javascript:alert(1)', in: 'libre' }, {});
@@ -455,4 +447,68 @@ test('unfocus collapses the focused card\'s expanded rows (only that card\'s)', 
   s.store.set('screen.focus', 'todo');
   await s.actions.run('unfocus', s.store.context());
   assert.equal(s.store.get('ui.expanded.todo') ?? null, null);
+});
+
+test('run(..., {throwErrors: true}) rethrows a source action failure instead of toasting', async () => {
+  const s = setup({ fail: 'jira: HTTP 403', status: 502 });
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' });
+  const p = s.actions.run({ action: 'list' }, ctx, { throwErrors: true });
+  s.release();
+  await assert.rejects(p, /jira: HTTP 403/);
+  assert.deepEqual(s.toasts, []);
+  // No source: also thrown, not toasted.
+  await assert.rejects(s.actions.run({ action: 'list' }, {}, { throwErrors: true }), /card has no source/);
+  assert.deepEqual(s.toasts, []);
+  // Success still resolves to the result.
+  const ok = setup();
+  withTodo(ok);
+  ok.api.result = [1];
+  assert.deepEqual(await ok.actions.run({ action: 'list' }, ctx, { throwErrors: true }), [1]);
+});
+
+test('a source action\'s toast is shown (rendered) only when it succeeds', async () => {
+  const s = setup();
+  withTodo(s);
+  const ctx = { ...s.store.cardContext({ id: 'todo', source: 'todo' }, { item: { key: 'OPS-1' } }), entry: { name: 'Done' } };
+  const a = { action: 'transition', args: { key: '{{item.key}}' }, toast: '{{item.key}} → {{entry.name}}' };
+  await s.actions.run(a, ctx);
+  assert.deepEqual(s.toasts, ['OPS-1 → Done']);
+  assert.deepEqual(s.calls[0].body.args, { key: 'OPS-1' });
+  const f = setup({ fail: 'nope' });
+  withTodo(f);
+  const p = f.actions.run(a, ctx);
+  f.release();
+  await p;
+  assert.deepEqual(f.toasts, ['nope'], 'no success toast on failure');
+});
+
+test('open on a node: a failed send toasts and falls back to the local viewer', async () => {
+  const s = setup({ fail: 'node libre unreachable: refused', status: 502 });
+  const p = s.actions.run({ open: 'https://x.test/', in: 'libre' }, {});
+  s.release();
+  assert.equal(await p, false);
+  assert.deepEqual(s.toasts, ['open on libre failed: node libre unreachable: refused']);
+  assert.deepEqual(s.pages, ['https://x.test/']);
+});
+
+test('open on a node with {fallback: false} (the viewer\'s Send to) only toasts', async () => {
+  const s = setup({ fail: 'refused', status: 502 });
+  const p = s.actions.run({ open: 'https://x.test/', in: 'libre' }, {}, { fallback: false });
+  s.release();
+  assert.equal(await p, false);
+  assert.deepEqual(s.toasts, ['open on libre failed: refused']);
+  assert.deepEqual(s.pages, []);
+  const ok = setup();
+  assert.equal(await ok.actions.run({ open: 'https://x.test/', in: 'libre' }, {}, { fallback: false }), true);
+});
+
+test('open: a non-string links.openIn means local', async () => {
+  for (const openIn of [5, true, { node: 'libre' }, ['libre']]) {
+    const s = setup();
+    s.store.set('config', { settings: { links: { openIn } } });
+    await s.actions.open('https://x.test/a');
+    assert.deepEqual(s.calls, [], JSON.stringify(openIn));
+    assert.deepEqual(s.pages, ['https://x.test/a']);
+  }
 });

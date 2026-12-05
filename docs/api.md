@@ -161,13 +161,18 @@ sources take overrides (else 400); the kind, plugin and any URL or command never
 `POST /api/sources/{id}/actions/{name}` `{"args": {...}, "item"?: any}` →
 `{"ok": true, "result": ...}`. 404 for an unknown source or action, **502**
 `{"error": "..."}` when the action fails. Emits `action.done` / `action.failed`, then
-refreshes the source (waiting up to 5 s) so `/api/values` and `/api/live` show the effect.
+refreshes the source (waiting up to 5 s) so `/api/values` and `/api/live` show the effect,
+unless the action's spec has `"refresh": false` (on a satellite, its own copy decides).
 For a source whose `node` names a paired satellite, the home node checks the action is
 declared in **its own** copy's `actions` (else 404), then forwards the request to the
 satellite's same endpoint with the node token and returns the satellite's `result`. The
 satellite's copy of the source must declare the same action; it runs there (with its
 credentials and saved options) and emits the events there. Satellite errors and an
 unreachable satellite are 502 (`"node X: HTTP <status>: ..."`, `"node X unreachable: ..."`).
+Forwarding to a satellite needs the request to come from a loopback address (the kiosk on
+this device) or carry a real credential (PIN session or API token), else **403**
+`remote actions need the kiosk or a login`; without a PIN this is stricter than the
+general auth rule, which leaves writes open. Actions on local sources are unaffected.
 ```sh
 curl -X POST $S/api/sources/todo/actions/toggle -H 'Content-Type: application/json' \
      -d '{"args": {"id": "2", "text": "milk"}, "item": 0}'
@@ -339,7 +344,11 @@ broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "nam
 
 `POST /api/open` `{"url": "https://…", "node": "libre"?}` → `{"ok": true}`, or
 `{"ok": true, "node": "libre"}` when forwarded. `url` must be an absolute http(s) URL
-(else **400**). Auth as any other write (a satellite needs its node token).
+(else **400**) with no whitespace, control characters, quotes or backticks (else **400**
+`URL has characters that can't be passed safely`). Auth as any other write (a satellite
+needs its node token). On a home node, both forwarding and opening locally also need a
+loopback client (the kiosk on this device) or a real credential (PIN session or API
+token), else **403** `remote actions need the kiosk or a login`.
 - With `node` naming a paired node (not `"local"`, `"home"` or this node's own name),
   the request is forwarded to that node's `POST /api/open` with its node token; its
   error, or an unreachable node, is a **502** with the message.

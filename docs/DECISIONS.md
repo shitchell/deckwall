@@ -556,6 +556,19 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (finger-following with a snap; `display: none` for off-screen dashboards); orchestrator (Claude) for the peek container, thresholds and blur-off.
 * **Rationale**: "how hard would it be to have the two finger swipe slide the present dash out of view and the next dash into view? like they're multiple side-by-side views that I'm scrolling between" / "can we have display set to none for all dashboards except once they come into view? to reduce performance issues?" / "I kinda prefer B with a snap into place once your finger is removed. I'd be curious to see what the performance looks like". Orchestrator: `display: none` skips layout and paint; `visibility: hidden` still lays out, and `opacity: 0` still rasterises.
 
+### Element actions: row gestures, menus, row details, where links open
+* **Status**: Accepted
+* **Context**: Designed with Shaun on 2026-12-05; full design and his quotes in `docs/plans/2026-12-05-element-actions-design.md`, plan in `docs/plans/2026-12-05-element-actions.md`.
+* **Decision**:
+  - Gestures bubble row (`card.items.on`) → card (`on`) → `settings.gestures`.
+  - `menus` config kind; the card sheet is `menus/card`; `from` entries list a source action's results.
+  - `expand` + `card.items.detail` (row details); ADO builds carry `failure` from the build timeline.
+  - Source actions forward to satellites; Jira `transitions` / `transition`.
+  - `links.openIn`: a local viewer or a satellite's browser (`POST /api/open`, `webbrowser.open` or `open.command`).
+  - After the final review: per-action `refresh: false`; inline `from` errors; success `toast` on source actions; a failed send falls back to the local viewer; the ADO cache keys on build id + finish time; URLs with shell-unsafe characters are refused.
+* **Decided by**: Shaun (the features and their shape, see the design doc); orchestrator (Claude) for the review fixes. User rationale for those: TBD.
+* **Rationale**: see the design doc's quotes.
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables
@@ -803,6 +816,14 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: orchestrator (Claude), proposed in the final review.
 * **Rationale**: Orchestrator: stderr ends up in transcripts and logs. User rationale: TBD.
 * **Source**: STATUS
+
+### Satellite writes and browser launches need the kiosk or a credential
+* **Status**: Accepted (pending user confirmation)
+* **Context**: element actions (2026-12-05) let a home node forward source actions (e.g. Jira transitions) to a satellite and open URLs on a satellite's or its own desktop (`POST /api/open`). Without a PIN the home node's writes are open to the LAN.
+* **Decision**: on a home node, the forwarding branch of `POST /api/sources/{id}/actions/{name}` and all of `POST /api/open` (forwarded or local) need a loopback client (the kiosk on the same device, `api.is_loopback`) or `auth.credentialed()` (PIN session or API token), else 403 `remote actions need the kiosk or a login`. Local source actions and satellite routes (node token) are unchanged.
+* **Decided by**: orchestrator (Claude), from the element-actions code review.
+* **Rationale**: Orchestrator: the brief's goal, "without a PIN, only loopback may trigger satellite writes and browser launches; with a PIN, a logged-in client may too". An API token also counts, since it is a deliberate credential. User rationale: TBD.
+* **Source**: element-actions review fixes
 
 ---
 

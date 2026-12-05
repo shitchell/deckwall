@@ -382,8 +382,8 @@ class Nodes:
 
     @staticmethod
     def _source_path(src_id, *rest):
-        q = lambda s: urllib.parse.quote(s, safe="")
-        return "/api/sources/" + "/".join([q(src_id)] + [q(r) for r in rest])
+        parts = (src_id,) + rest
+        return "/api/sources/" + "/".join(urllib.parse.quote(p, safe="") for p in parts)
 
     async def run_remote(self, node, src_id, options=None):
         """Run source ``src_id`` on paired node ``node``; returns its value.

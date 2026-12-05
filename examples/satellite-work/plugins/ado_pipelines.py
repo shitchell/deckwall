@@ -19,10 +19,13 @@ Failed and partially succeeded builds also get ``failure`` = ``{stage, tasks, te
 the build's timeline (``_links.timeline.href``): ``tasks`` = up to 5 failed tasks
 ``{name, messages}`` (error messages, each cut to 300 characters), ``stage`` = the failed
 stage (else job) name, ``text`` = a markdown list of the tasks and their first error, for
-a card's ``items.detail``. Timelines are cached per build id; a timeline error gives
-``text`` = ``(details unavailable: ...)`` and is retried on the next fetch.
+a card's ``items.detail``. Timelines are fetched concurrently and cached per
+``(build id, finishTime)`` (a retried build keeps its id but finishes again); a timeline
+error gives ``text`` = ``(details unavailable: ...)`` and is retried on the next fetch.
+The PAT is sent only to a timeline on the org URL's own scheme and host.
 """
 
+import asyncio
 import base64
 from collections import OrderedDict
 import urllib.parse
@@ -70,7 +73,7 @@ FAILED_RESULTS = ("failed", "partiallySucceeded")
 MAX_TASKS = 5
 MAX_MESSAGE = 300
 CACHE_SIZE = 200
-_cache = OrderedDict()  # build id -> failure
+_cache = OrderedDict()  # (build id, finishTime) -> failure
 
 
 def _cut(text):
@@ -112,29 +115,29 @@ def _failure(timeline):
     return {"stage": stage, "tasks": tasks, "text": text}
 
 
+def _unavailable(why):
+    return {"stage": None, "tasks": [], "text": "(details unavailable: %s)" % why}
+
+
+def _origin(url):
+    parts = urllib.parse.urlsplit(str(url))
+    return parts.scheme.lower(), parts.netloc.lower()
+
+
 async def _failure_of(build, headers, ctx, org):
-    bid = build.get("id")
-    if bid in _cache:
-        return _cache[bid]
+    key = (build.get("id"), build.get("finishTime"))
+    if key in _cache:
+        return _cache[key]
     href = ((build.get("_links") or {}).get("timeline") or {}).get("href")
-    # The URL comes from ADO's response; send the PAT only to the org's own host.
-    if urllib.parse.urlsplit(str(href)).netloc != urllib.parse.urlsplit(org).netloc:
-        return {
-            "stage": None,
-            "tasks": [],
-            "text": "(details unavailable: the timeline is not on the ADO host)",
-        }
+    # The URL comes from ADO's response; send the PAT only to the org's scheme+host.
+    if _origin(href) != _origin(org):
+        return _unavailable("the timeline is not on the ADO host")
     try:
         timeline = await ctx.http_json(href, headers=headers)
     except SourceError as e:
-        msg = BAD_PAT_HINT if str(e) == "invalid JSON response" else str(e)
-        return {
-            "stage": None,
-            "tasks": [],
-            "text": "(details unavailable: %s)" % msg,
-        }
+        return _unavailable(BAD_PAT_HINT if str(e) == "invalid JSON response" else e)
     failure = _failure(timeline)
-    _cache[bid] = failure
+    _cache[key] = failure
     while len(_cache) > CACHE_SIZE:
         _cache.popitem(last=False)
     return failure
@@ -169,7 +172,7 @@ async def fetch(options, ctx):
     value = data.get("value") if isinstance(data, dict) else None
     if not isinstance(value, list):
         raise SourceError("ado builds: response has no 'value' list")
-    out = []
+    out, failed = [], []
     for b in value:
         branch = b.get("sourceBranch") or ""
         if branch.startswith("refs/heads/"):
@@ -189,6 +192,11 @@ async def fetch(options, ctx):
         }
         timeline = ((b.get("_links") or {}).get("timeline") or {}).get("href")
         if b.get("result") in FAILED_RESULTS and timeline:
-            row["failure"] = await _failure_of(b, headers, ctx, org)
+            failed.append((row, b))
         out.append(row)
+    failures = await asyncio.gather(
+        *(_failure_of(b, headers, ctx, org) for _, b in failed)
+    )
+    for (row, _), failure in zip(failed, failures):
+        row["failure"] = failure
     return out

@@ -64,14 +64,15 @@ test('expandMenu: a from item with an error shows the message', () => {
   assert.deepEqual(entries[1], { label: 'boom', error: true });
 });
 
-test('expandMenu: a from item expands to one entry per result, with entry in label and rendered do', () => {
+test('expandMenu: a from item expands to one entry per result: label rendered, do unrendered, own ctx with entry', () => {
   const res = [{ id: 'a1', name: 'Alpha' }, { id: 'b2', name: 'Beta' }];
   const { entries } = expandMenu(fromMenu, ctx, { 1: res });
   assert.deepEqual(entries.map((e) => e.label), ['Top', 'Play Alpha', 'Play Beta', 'Bottom']);
-  assert.deepEqual(entries[1], {
-    label: 'Play Alpha', do: { action: 'play', args: { id: 'a1', card: 'todo' } }, confirm: true,
-  });
-  assert.deepEqual(entries[2].do, { action: 'play', args: { id: 'b2', card: 'todo' } });
+  const doTpl = { action: 'play', args: { id: '{{entry.id}}', card: '{{card.id}}' } };
+  assert.deepEqual(entries[1], { label: 'Play Alpha', do: doTpl, confirm: true, ctx: { ...ctx, entry: res[0] } });
+  assert.deepEqual(entries[2].do, doTpl);
+  assert.deepEqual(entries[2].ctx.entry, res[1]);
+  assert.equal(entries[0].ctx, undefined, 'plain entries use the sheet ctx');
   assert.deepEqual(expandMenu(fromMenu, ctx, { 1: [] }).entries.map((e) => e.label), ['Top', 'Bottom'], 'empty list');
 });
 
@@ -84,4 +85,14 @@ test('fromItems: index (into menu.items), action, args unrendered', () => {
   assert.deepEqual(fromItems(fromMenu), [{ index: 1, action: 'list', args: { q: '{{card.id}}' } }]);
   assert.deepEqual(fromItems({ items: [{ from: { action: 'x' }, label: 'l', do: 'd' }] }), [{ index: 0, action: 'x', args: undefined }]);
   assert.deepEqual(fromItems({}), []);
+});
+
+test('expandMenu: data containing {{...}} in a from entry is not expanded twice', () => {
+  const res = [{ id: '{{card.id}}', name: '{{card.title}}' }];
+  const { entries } = expandMenu(fromMenu, ctx, { 1: res });
+  // The label renders entry.name once (to its literal text); do stays a template,
+  // rendered once at run time against entries[1].ctx, where entry.id is the literal.
+  assert.equal(entries[1].label, 'Play {{card.title}}');
+  assert.equal(entries[1].do.args.id, '{{entry.id}}');
+  assert.equal(entries[1].ctx.entry.id, '{{card.id}}');
 });

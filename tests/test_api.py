@@ -12,6 +12,7 @@ from unittest import mock
 
 from app.albums import find_tool
 from app.config import SECRET_PIN
+from app import api as api_mod
 from app import server as server_mod
 from tests.server_helper import TestServer
 
@@ -216,7 +217,7 @@ class MenusTest(ApiTestBase):
         self.assertEqual(body["title"], "{{card.title}}")
         self.assertEqual([i["label"] for i in body["items"]], self.LABELS)
         self.assertEqual(
-            body["items"][4]["do"], {"open": "/settings#cards/{{card.id}}"}
+            body["items"][4]["do"], {"open": "/settings#cards/{{card.id|urlencode}}"}
         )
         self.assertIn("card", self.req("GET", "/api/config")[2]["menus"])
         status, _, body = self.req("POST", "/api/config/undo")
@@ -909,6 +910,147 @@ class SatelliteTest(unittest.TestCase):
         self.assertGreater(checked, 40)
 
 
+class RemoteWriteGuardTest(unittest.TestCase):
+    """Satellite writes and browser launches need the kiosk (loopback) or a login."""
+
+    def setUp(self):
+        self.sat = TestServer(
+            role="satellite",
+            settings={"node": {"name": "libre"}},
+            files={"plugins/act.py": ACTION_PLUGIN},
+        )
+        self.addCleanup(self.sat.close)
+        self.sat_opened = []
+        self.sat.app.open_url = lambda url, settings: self.sat_opened.append(url)
+        token = self.sat.app.generated_node_token
+        self.bearer = {"Authorization": "Bearer " + token}
+        actions = {"go": {"plugin": "go"}}
+        src = {"id": "j", "kind": "plugin", "plugin": "act", "actions": actions}
+        src["options"] = {"jql": "saved"}
+        self.assertEqual(
+            self.sat.request("PUT", "/api/config/sources/j", src, headers=self.bearer)[
+                0
+            ],
+            200,
+        )
+        self.home = TestServer(files={"todo.md": TODO})
+        self.addCleanup(self.home.close)
+        self.home_opened = []
+        self.home.app.open_url = lambda url, settings: self.home_opened.append(url)
+        pair = {"name": "libre", "url": self.sat.url, "token": token}
+        self.assertEqual(self.home.request("POST", "/api/nodes/pair", pair)[0], 201)
+        remote = {"id": "j", "kind": "static", "value": None, "node": "libre"}
+        remote["actions"] = actions
+        self.home.request("PUT", "/api/config/sources/j", remote)
+        todo = {
+            "id": "todo",
+            "kind": "file",
+            "path": "todo.md",
+            "format": "md-checklist",
+            "actions": {"add": {"builtin": "checklist.add"}},
+        }
+        self.home.request("PUT", "/api/config/sources/todo", todo)
+
+    def remote_calls(self, headers=None):
+        h = self.home.request
+        return [
+            h("POST", "/api/sources/j/actions/go", {}, headers=headers),
+            h(
+                "POST",
+                "/api/open",
+                {"url": "https://x.test/", "node": "libre"},
+                headers=headers,
+            ),
+            h("POST", "/api/open", {"url": "https://y.test/"}, headers=headers),
+        ]
+
+    def test_loopback_is_allowed_without_a_pin(self):
+        for status, _, body in self.remote_calls():
+            self.assertEqual(status, 200, body)
+        self.assertEqual(self.sat_opened, ["https://x.test/"])
+        self.assertEqual(self.home_opened, ["https://y.test/"])
+
+    def test_non_loopback_without_a_credential_is_refused(self):
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            for status, _, body in self.remote_calls():
+                self.assertEqual(status, 403, body)
+                self.assertEqual(
+                    body["error"], "remote actions need the kiosk or a login"
+                )
+            # A local action is not a remote write: still allowed.
+            status, _, body = self.home.request(
+                "POST", "/api/sources/todo/actions/add", {"args": {"text": "tea"}}
+            )
+            self.assertEqual(status, 200, body)
+        self.assertEqual((self.sat_opened, self.home_opened), ([], []))
+
+    def test_non_loopback_with_an_api_token_is_allowed(self):
+        token = self.home.request("POST", "/api/auth/tokens", {"name": "cli"})[2]
+        headers = {"Authorization": "Bearer " + token["token"]}
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            for status, _, body in self.remote_calls(headers):
+                self.assertEqual(status, 200, body)
+
+    def test_non_loopback_with_a_pin_login_is_allowed(self):
+        self.home.app.auth.iterations = 1000
+        self.home.request("POST", "/api/auth/pin", {"pin": "9999"})
+        self.home.cookies.clear()
+        self.assertEqual(
+            self.home.request("POST", "/api/login", {"pin": "9999"})[0], 200
+        )
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            for status, _, body in self.remote_calls():
+                self.assertEqual(status, 200, body)
+
+    def test_satellite_routes_are_unaffected(self):
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            status, _, body = self.sat.request(
+                "POST", "/api/open", {"url": "https://z.test/"}, headers=self.bearer
+            )
+            self.assertEqual(status, 200, body)
+            status, _, body = self.sat.request(
+                "POST", "/api/sources/j/actions/go", {}, headers=self.bearer
+            )
+            self.assertEqual(status, 200, body)
+
+    def test_is_loopback(self):
+        def req(host):
+            r = _FakeReq({})
+            r.client = (host, 1234) if host is not None else None
+            return r
+
+        for host in ("127.0.0.1", "127.8.0.1", "::1", "::ffff:127.0.0.1"):
+            self.assertTrue(api_mod.is_loopback(req(host)), host)
+        for host in ("10.0.0.5", "192.168.1.2", "::ffff:10.0.0.1", "", "x", None):
+            self.assertFalse(api_mod.is_loopback(req(host)), host)
+
+
+class ActionRefreshTest(ApiTestBase):
+    files = {"todo.md": TODO}
+
+    def test_refresh_false_skips_the_refresh(self):
+        calls = []
+
+        async def refresh(id):
+            calls.append(id)
+
+        self.srv.app.scheduler.refresh = refresh
+        actions = {
+            "add": {"builtin": "checklist.add"},
+            "quiet": {"builtin": "checklist.add", "refresh": False},
+        }
+        src = {"id": "todo", "kind": "file", "path": "todo.md"}
+        src.update(format="md-checklist", actions=actions)
+        self.put("sources", "todo", src)
+        args = {"args": {"text": "tea"}}
+        status, _, body = self.req("POST", "/api/sources/todo/actions/quiet", args)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(calls, [])
+        status, _, body = self.req("POST", "/api/sources/todo/actions/add", args)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(calls, ["todo"])
+
+
 class _FakeReq:
     def __init__(self, headers):
         self.headers = headers
@@ -1097,6 +1239,29 @@ class OpenTest(ApiTestBase):
         self.assertEqual(self.req("POST", "/api/open", {})[0], 400)
         self.assertEqual(self.opened, [])
 
+    def test_rejects_urls_that_cannot_be_passed_safely(self):
+        bad = [
+            "https://x.test/a b",
+            "https://x.test/a\tb",
+            "https://x.test/a\nb",
+            "https://x.test/\x00",
+            "https://x.test/\x7f",
+            "https://x.test/\u2028",
+            'https://x.test/"x"',
+            "https://x.test/'x'",
+            "https://x.test/`id`",
+        ]
+        for url in bad:
+            for node in (None, "ghost"):
+                status, _, body = self.req(
+                    "POST", "/api/open", {"url": url, "node": node}
+                )
+                self.assertEqual(status, 400, (url, body))
+                self.assertEqual(
+                    body["error"], "URL has characters that can't be passed safely"
+                )
+        self.assertEqual(self.opened, [])
+
     def test_calls_the_opener(self):
         status, _, body = self.req("POST", "/api/open", {"url": "https://x.test/a"})
         self.assertEqual((status, body), (200, {"ok": True}))
@@ -1163,6 +1328,19 @@ class OpenUrlTest(unittest.TestCase):
         self.assertNotIn("shell", kwargs)
         for k in ("stdin", "stdout", "stderr"):
             self.assertEqual(kwargs[k], server_mod.subprocess.DEVNULL)
+
+    def test_unsafe_url_is_refused_before_launching(self):
+        settings = {"open": {"command": ["firefox", "{url}"]}}
+        for url in ("https://x.test/ a", "https://x.test/`x`", "https://x.test/'"):
+            with mock.patch.object(
+                server_mod.subprocess, "Popen"
+            ) as popen, mock.patch.object(server_mod.webbrowser, "open") as wb:
+                with self.assertRaisesRegex(ValueError, "passed safely"):
+                    server_mod.open_url(url, settings)
+                with self.assertRaisesRegex(ValueError, "passed safely"):
+                    server_mod.open_url(url, {})
+            popen.assert_not_called()
+            wb.assert_not_called()
 
     def test_spawn_failure_raises_oserror(self):
         settings = {"open": {"command": ["nope-browser", "{url}"]}}

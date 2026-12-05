@@ -128,12 +128,13 @@ async def fetch(options, ctx):
     return {"items": out, "total": total if isinstance(total, int) else len(out)}
 
 
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*-\d+$")
+KEY_RE = re.compile(r"[A-Z][A-Z0-9_]*-[0-9]+")  # used with fullmatch: no "\n" tail
+ID_RE = re.compile(r"[0-9]+")  # ASCII digits only (str.isdigit takes "²", "١")
 
 
 def _key(args):
     key = (args or {}).get("key")
-    if not isinstance(key, str) or not KEY_RE.match(key):
+    if not isinstance(key, str) or not KEY_RE.fullmatch(key):
         raise SourceError("jira: bad issue key %r" % (key,))
     return key
 
@@ -161,7 +162,7 @@ async def transition(options, args, ctx):
     tid = (args or {}).get("id")
     if isinstance(tid, int) and not isinstance(tid, bool):
         tid = str(tid)
-    if not isinstance(tid, str) or not tid.isdigit():
+    if not isinstance(tid, str) or not ID_RE.fullmatch(tid):
         raise SourceError("jira: bad transition id %r" % (tid,))
     base, headers = _auth(ctx)
     try:

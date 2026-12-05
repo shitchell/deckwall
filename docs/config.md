@@ -141,6 +141,11 @@ to the element). Missing parts give `null`; `[*]` over a non-list gives `[]`. Ve
   secrets. The response is the result.
 - **plugin**: calls `ACTIONS[name](options, args, ctx)` of the source's plugin.
 
+After an action the server refreshes the source (waiting up to 5 s) so the screen shows
+the effect. Add `"refresh": false` (a boolean) to an action that changes nothing the
+source shows, e.g. one that only lists choices (`{"plugin": "transitions", "refresh":
+false}`); for a satellite-backed source, put it on both copies (each runs the same route).
+
 Cards invoke actions with `{"action": "toggle", "args": {...}}`
 ([actions](#gestures-and-actions)); the API with
 `POST /api/sources/ID/actions/NAME {"args", "item"}`. Each emits `action.done` or
@@ -488,8 +493,8 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`), ⋯ opens its sheet, a tap outside ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen) |
 | `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
 | `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
-| `{"action": NAME, "args": {...}}` | invoke the card source's action; `args` are templates |
-| `{"open": URL, "in": TARGET}` | open an http(s) URL (template). Same-origin pages open in this window. Others go to `in` (template; default `settings.links.openIn`): `"local"` shows them in a full-screen viewer on this screen (✕ to close, Back closes it too; its bar has "Send to <node>" for each online paired node and "Open in browser"); a paired node's name sends them to that node's desktop browser (`POST /api/open`) and toasts `Sent to <node>` |
+| `{"action": NAME, "args": {...}, "toast": TEXT}` | invoke the card source's action; `args` are templates; `toast` (optional template) is shown only when the action succeeded (a failure toasts its error) |
+| `{"open": URL, "in": TARGET}` | open an http(s) URL (template). Same-origin pages open in this window. Others go to `in` (template; default `settings.links.openIn`): `"local"` shows them in a full-screen viewer on this screen (✕ to close, Back closes it too; its bar has "Send to <node>" for each online paired node and "Open in browser"); a paired node's name sends them to that node's desktop browser (`POST /api/open`) and toasts `Sent to <node>`; if that fails it toasts the error and shows the page in the local viewer instead. A non-string `links.openIn` counts as `"local"`. On a home node, sending to a node (or opening on the home's own desktop) needs the kiosk on the same device or a login; see [satellites](satellites.md#opening-links-on-a-satellite) |
 | `{"set": {"key": value}, "for": "5s"}` | set `ui.key` (optionally reverting after `for`) |
 | `{"toggle": "key"}` | flip `ui.key` |
 | `{"toast": TEXT}` | show a toast (template) |
@@ -553,7 +558,7 @@ where the default is an object means "use the default".
 | `nodes.<name>.url` | | paired satellites (tokens live in secrets) |
 | `discovery.enabled`, `discovery.port`, `discovery.every` | `true`, `8089`, `"10s"` | UDP LAN discovery |
 | `links.openIn` | `"local"` | where external links (`open` actions, links in focused cards) open: `"local"` (`"home"` and this node's own name mean the same) = the viewer on this screen; a paired node's name = that node's desktop browser. An action's `in` overrides it |
-| `open.command` | `[]` | how this node opens a link sent to it (`POST /api/open`): an argv list, each `"{url}"` replaced by the link (appended when none has it), e.g. `["firefox", "{url}"]`; run directly, never through a shell. `[]` = Python's `webbrowser` (the desktop default). For satellites whose service can't reach the desktop browser; see [satellites](satellites.md#opening-links-on-a-satellite) |
+| `open.command` | `[]` | how this node opens a link sent to it (`POST /api/open`): an argv list, each `"{url}"` replaced by the link (appended when none has it), e.g. `["firefox", "{url}"]`; run directly, never through a shell. **Never put `{url}` inside a shell string** such as `["sh", "-c", "firefox {url}"]`: the URL would be parsed by the shell. URLs with whitespace, control characters, quotes or backticks are refused (400) before anything runs. `[]` = Python's `webbrowser` (the desktop default). For satellites whose service can't reach the desktop browser; see [satellites](satellites.md#opening-links-on-a-satellite) |
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
 | `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 
@@ -631,7 +636,7 @@ A menu is a panel of buttons (an action panel). Each item runs a normal
    {"label": "Unfocus", "when": "card.focused", "do": "unfocus"},
    {"label": "Focus", "when": "!card.focused", "do": "focus"},
    {"label": "Hide until tomorrow", "do": "hide-until-tomorrow"},
-   {"label": "Edit card", "do": {"open": "/settings#cards/{{card.id}}"}},
+   {"label": "Edit card", "do": {"open": "/settings#cards/{{card.id|urlencode}}"}},
    {"label": "Menu…", "do": {"menu": "global"}}
  ]}
 ```
@@ -647,7 +652,10 @@ A menu is a panel of buttons (an action panel). Each item runs a normal
 | `items[].from` | optional `{"action": STRING, "args": {...}}` | see below |
 
 A `from` entry runs the named source action when the panel opens and adds one entry per
-result, with `entry` in its templates. `from.action` must be a string and `from.args`,
+result, with `entry` in its templates. The label is rendered when the entry is drawn;
+`do` runs against the panel's context plus `entry` and is rendered once, by the action
+itself (so `{{...}}` inside the data is never expanded). While the list loads the entry
+is dimmed; if the action fails, the entry shows the error. `from.action` must be a string and `from.args`,
 when present, an object; the entry still needs `label` and `do`.
 
 Errors name the item, e.g. `items must be a list`, `items[2].label must be a string`,
@@ -656,7 +664,8 @@ Errors name the item, e.g. `items must be a list`, `items[2].label must be a str
 **The `card` menu** is the built-in card sheet. The server writes `menus/card.json`
 (the example above) on a home node's start whenever the file is missing, as a plain file,
 so there is no undo entry. It is not reserved: edit it or delete it like any other
-object. An existing file is never overwritten; a deleted one comes back on the next start.
+object. An existing file is never overwritten; **a deleted one comes back on the next
+start**, so to change the card sheet, edit `menus/card` rather than deleting it.
 
 ## Plugins
 

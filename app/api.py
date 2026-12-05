@@ -21,6 +21,9 @@ Request guards (one ``before`` hook, in order):
      kiosk's ``POST /api/client/state`` / ``/api/client/event`` (strictly validated), plus
      ``GET /api/secrets``, ``/api/logs`` and ``/api/auth/tokens``, needs the session
      cookie or an API token.
+   - Home, in the routes themselves: forwarding a source action to a satellite and
+     ``POST /api/open`` need a loopback client (the kiosk) or a session/API token,
+     PIN or not (-> 403).
 
 Blocking work (config files, secrets, PBKDF2, album files) runs in the executor.
 """
@@ -29,6 +32,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import re
 import time
 import urllib.parse
 
@@ -233,6 +237,28 @@ def same_origin(origin, host):
 _PROTECTED_GETS = ("/api/secrets", "/api/logs", "/api/auth/tokens")
 
 
+UNSAFE_URL = "URL has characters that can't be passed safely"
+# Whitespace, C0/C1 controls, quotes and backticks: never part of a well-formed URL,
+# and what would let a URL break out of an argument if an opener ever hit a shell.
+_UNSAFE_URL_RE = re.compile("[\\s\x00-\x1f\x7f-\x9f\"'`]")
+
+
+def url_passable(url):
+    """True when ``url`` has no character that could break out of an argv slot."""
+    return isinstance(url, str) and not _UNSAFE_URL_RE.search(url)
+
+
+def is_loopback(req):
+    """True when the request's peer is a loopback address (the kiosk on this device)."""
+    host = req.client[0] if getattr(req, "client", None) else ""
+    try:
+        ip = ipaddress.ip_address(str(host).split("%", 1)[0])
+    except ValueError:
+        return False
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return (mapped or ip).is_loopback
+
+
 # ---------------------------------------------------------------------- router
 
 
@@ -294,6 +320,17 @@ def build_router(app):
         return None
 
     r.before(guard)
+
+    def require_kiosk_or_login(req):
+        """Satellite writes and browser launches from a home node: the kiosk on this
+        device (loopback) or a real credential (PIN session or API token). Without a
+        PIN, ``authenticated()`` is true for everyone, so it isn't enough here.
+        A satellite's own routes already need the node token."""
+        if app.role == "satellite":
+            return
+        if is_loopback(req) or app.auth.credentialed(req):
+            return
+        raise HTTPError(403, "remote actions need the kiosk or a login")
 
     def route(method, pattern):
         def deco(fn):
@@ -642,8 +679,11 @@ def build_router(app):
         if name not in (src.get("actions") or {}):
             raise HTTPError(404, "source %r has no action %r" % (id, name))
         node = src.get("node")
+        local = is_local_node(node, await run(app.settings))
+        if not local:
+            require_kiosk_or_login(req)
         try:
-            if is_local_node(node, await run(app.settings)):
+            if local:
                 result = await invoke(
                     src, name, args, app.source_ctx, item=data.get("item")
                 )
@@ -654,6 +694,9 @@ def build_router(app):
                 )
         except SourceError as e:
             raise HTTPError(502, str(e))
+        spec = src["actions"][name]
+        if isinstance(spec, dict) and spec.get("refresh") is False:
+            return ok(result=json_safe(result))
         # Let the UI see the effect: refresh the source, but don't hang on it.
         task = asyncio.ensure_future(app.scheduler.refresh(id))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
@@ -970,10 +1013,13 @@ def build_router(app):
         parts = urllib.parse.urlsplit(url) if isinstance(url, str) else None
         if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
             raise HTTPError(400, "url must be an http(s) URL")
+        if not url_passable(url):
+            raise HTTPError(400, UNSAFE_URL)
         node = data.get("node")
         if node is not None and not isinstance(node, str):
             raise HTTPError(400, "node must be a string")
         settings = await run(app.settings)
+        require_kiosk_or_login(req)
         if node not in (None, "", "local") and not is_local_node(node, settings):
             try:
                 await app.nodes.open_remote(node, url)
@@ -982,6 +1028,8 @@ def build_router(app):
             return ok(node=node)
         try:
             await run(app.open_url, url, settings)
+        except ValueError as e:
+            raise HTTPError(400, str(e))
         except OSError as e:
             raise HTTPError(502, "could not open: %s" % e)
         return ok()

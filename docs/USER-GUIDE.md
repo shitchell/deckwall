@@ -189,7 +189,8 @@ The panel, `menus/jira-ticket.json`:
    {"label": "Open", "do": {"open": "{{item.url}}"}},
    {"from": {"action": "transitions", "args": {"key": "{{item.key}}"}},
     "label": "→ {{entry.name}}",
-    "do": {"action": "transition", "args": {"key": "{{item.key}}", "id": "{{entry.id}}"}}}
+    "do": {"action": "transition", "args": {"key": "{{item.key}}", "id": "{{entry.id}}"},
+           "toast": "{{item.key}} → {{entry.name}}"}}
  ]}
 ```
 
@@ -204,11 +205,15 @@ The card (Jira rows have `key`, `title`, `status` and `url`):
  ]}}
 ```
 
-The `transitions` and `transition` actions run on the satellite, which holds the Jira credentials. **Both** copies of the source, the satellite's and the home node's (`"node": "libre"`), must declare them:
+The `toast` shows only when the move succeeded; a failure toasts Jira's error. If listing the transitions fails, the panel shows the error in place of the buttons.
+
+The `transitions` and `transition` actions run on the satellite, which holds the Jira credentials. **Both** copies of the source, the satellite's and the home node's (`"node": "libre"`), must declare them. `"refresh": false` on `transitions` skips the source refresh that normally follows an action (listing changes nothing), so the panel fills sooner:
 
 ```json
-"actions": {"transitions": {"plugin": "transitions"}, "transition": {"plugin": "transition"}}
+"actions": {"transitions": {"plugin": "transitions", "refresh": false}, "transition": {"plugin": "transition"}}
 ```
+
+Moving tickets (and sending links to the laptop) works from the kiosk itself; from another device it needs a login (set a PIN) or an API token.
 
 ### Example: ADO builds
 

@@ -60,7 +60,10 @@ def open_url(url, settings):
     """Open ``url`` in this machine's desktop browser (``POST /api/open``): through
     ``settings.open.command`` when set (never a shell), else ``webbrowser.open``.
     Blocking (webbrowser can wait on the browser); run it in the executor.
-    Raises OSError when nothing could be launched."""
+    Raises ValueError for a URL that can't be passed safely (whitespace, controls,
+    quotes, backticks) and OSError when nothing could be launched."""
+    if not api.url_passable(url):
+        raise ValueError(api.UNSAFE_URL)
     argv = open_command_argv((settings.get("open") or {}).get("command"), url)
     if argv is not None:
         subprocess.Popen(
@@ -144,7 +147,7 @@ CARD_MENU = {
         {"label": "Unfocus", "when": "card.focused", "do": "unfocus"},
         {"label": "Focus", "when": "!card.focused", "do": "focus"},
         {"label": "Hide until tomorrow", "do": "hide-until-tomorrow"},
-        {"label": "Edit card", "do": {"open": "/settings#cards/{{card.id}}"}},
+        {"label": "Edit card", "do": {"open": "/settings#cards/{{card.id|urlencode}}"}},
         {"label": "Menu\u2026", "do": {"menu": "global"}},
     ],
 }

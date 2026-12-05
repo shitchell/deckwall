@@ -295,6 +295,10 @@ def _validate_source(obj, errors):
                 errors.append("pick: %s" % e)
     _opt_type(obj, "node", str, "a string", errors)
     _opt_type(obj, "actions", dict, "an object", errors)
+    for name, spec in (obj.get("actions") or {}).items():
+        if isinstance(obj["actions"], dict) and isinstance(spec, dict):
+            if "refresh" in spec and not isinstance(spec["refresh"], bool):
+                errors.append("actions.%s.refresh must be a boolean" % name)
 
 
 def _validate_card(obj, errors):

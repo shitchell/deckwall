@@ -471,14 +471,26 @@ class JiraTransitionsTest(_Base):
         self.assertEqual(self.server.requests[0]["body"], {"transition": {"id": "31"}})
 
     def test_bad_key(self):
-        for args in ({}, {"key": "ops-12"}, {"key": "OPS-12/../x"}, {"key": 12}):
+        bad = ({}, {"key": "ops-12"}, {"key": "OPS-12/../x"}, {"key": 12})
+        bad += ({"key": "OPS-12\n"}, {"key": "OPS-\u0661\u0662"})
+        for args in bad:
             for name in ("transitions", "transition"):
                 msg = self.action_error("jira-search", name, dict(args, id="21"))
                 self.assertIn("bad issue key", msg)
         self.assertEqual(self.server.requests, [])
 
     def test_bad_id(self):
-        for tid in (None, "", "21; drop", "abc", True, 2.5):
+        for tid in (
+            None,
+            "",
+            "21; drop",
+            "abc",
+            True,
+            2.5,
+            "21\n",
+            "\u0662\u0661",
+            "\u00b2",
+        ):
             msg = self.action_error(
                 "jira-search", "transition", {"key": "OPS-12", "id": tid}
             )
@@ -753,14 +765,61 @@ class AdoFailureTest(_Base):
         self.assertEqual(self.fetch("ado-pipelines")[2]["failure"]["stage"], "Build")
         self.assertEqual(len(self.timeline_requests()), 2)
 
+    def test_retried_build_with_a_new_finish_time_is_refetched(self):
+        # A retried build keeps its id; the cache is keyed on (id, finishTime).
+        self.fetch("ado-pipelines")
+        self.fetch("ado-pipelines")
+        self.assertEqual(len(self.timeline_requests()), 1)
+        ADO_BUILDS["value"][-1]["finishTime"] = "2026-12-04T09:00:00Z"
+        self.fetch("ado-pipelines")
+        self.assertEqual(len(self.timeline_requests()), 2)
+
+    def test_timeline_with_another_scheme_on_the_same_host_gets_no_pat(self):
+        mod = self.pm.get("ado-pipelines")
+        host = self.root.split("://", 1)[1]
+        build = {
+            "id": 9,
+            "finishTime": "t",
+            "_links": {"timeline": {"href": "http://%s/org/timeline" % host}},
+        }
+        out = run(mod._failure_of(build, {}, self.ctx, "https://%s/org" % host))
+        self.assertIn("not on the ADO host", out["text"])
+        self.assertEqual(self.timeline_requests(), [])
+
+    def test_failures_are_fetched_concurrently(self):
+        from copy import deepcopy
+
+        b = deepcopy(ADO_BUILDS["value"][-1])
+        b["id"] = 304
+        ADO_BUILDS["value"].append(b)
+        self.addCleanup(ADO_BUILDS["value"].pop)
+        mod = self.pm.get("ado-pipelines")
+        active = {"now": 0, "peak": 0}
+        real = mod._failure_of
+
+        async def tracked(*a):
+            active["now"] += 1
+            active["peak"] = max(active["peak"], active["now"])
+            await asyncio.sleep(0.05)
+            try:
+                return await real(*a)
+            finally:
+                active["now"] -= 1
+
+        mod._failure_of = tracked
+        out = self.fetch("ado-pipelines")
+        self.assertEqual(active["peak"], 2)
+        self.assertEqual(out[2]["failure"], out[3]["failure"])
+
     def test_cache_is_capped(self):
         mod = self.pm.get("ado-pipelines")
         for i in range(mod.CACHE_SIZE):
-            mod._cache[-i - 1] = {"stage": "old"}
+            mod._cache[(-i - 1, None)] = {"stage": "old"}
         self.fetch("ado-pipelines")
         self.assertEqual(len(mod._cache), mod.CACHE_SIZE)
-        self.assertNotIn(-1, mod._cache)  # the oldest went
-        self.assertIn(303, mod._cache)
+        self.assertNotIn((-1, None), mod._cache)  # the oldest went
+        finished = ADO_BUILDS["value"][-1]["finishTime"]
+        self.assertIn((303, finished), mod._cache)
 
     def test_failed_build_without_timeline_link_has_no_failure(self):
         del ADO_BUILDS["value"][-1]["_links"]["timeline"]

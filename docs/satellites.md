@@ -53,13 +53,17 @@ The plugins are read-only, except for the Jira transition actions (see [Plugin a
 | `jira-search` | `transitions` | `{key}` (e.g. `OPS-12`) | `[{id, name, to}]`: the transitions the issue can take now; `to` is the target status name (`GET /rest/api/3/issue/{key}/transitions`) |
 | | `transition` | `{key, id}` (`id` from `transitions`, digits; an int is fine) | `{key, id}`, after `POST /rest/api/3/issue/{key}/transitions` (Jira answers 204) |
 
-`key` must look like `PROJ-123`, else the action fails without calling Jira. A plugin
+`key` must match `PROJ-123` exactly (no trailing newline) and `id` must be ASCII digits,
+else the action fails without calling Jira. A plugin
 action has to be declared in the source's `actions`, on the satellite's source **and** on
 the home copy (see step 3 of [Pairing](#pairing-from-the-home-node)):
 
 ```json
-"actions": {"transitions": {"plugin": "transitions"}, "transition": {"plugin": "transition"}}
+"actions": {"transitions": {"plugin": "transitions", "refresh": false}, "transition": {"plugin": "transition"}}
 ```
+
+`"refresh": false` skips the source refresh that normally follows an action (listing the
+transitions changes nothing), so the panel fills sooner; set it on both copies.
 
 ### ADO build failures
 
@@ -73,8 +77,11 @@ the home copy (see step 3 of [Pairing](#pairing-from-the-home-node)):
   `(no failed tasks reported)`.
 
 It is meant for a card's `items.detail` template, e.g.
-`"**{{item.failure.stage}}**\n\n{{item.failure.text}}"`. Timelines are cached per build
-id (200 builds), so each failed build costs one extra request. If the timeline can't be
+`"**{{item.failure.stage}}**\n\n{{item.failure.text}}"`. Timelines are fetched in parallel
+and cached per build id and finish time (200 builds; a retried build keeps its id but
+finishes again, so it is read afresh), so each failed build costs one extra request. The
+PAT goes only to a timeline URL on the org URL's own scheme and host; any other gives
+`(details unavailable: the timeline is not on the ADO host)`. If the timeline can't be
 read, `text` is `(details unavailable: <error>)`, and the next fetch tries again. Other
 builds, and builds without a timeline link, get no `failure`.
 
@@ -184,7 +191,9 @@ never contains a token:
    asking the satellite), and the satellite's own copy decides what the action does.
    The satellite's saved `options` apply (the home copy's options travel with runs, not
    actions), and `action.done` / `action.failed` are emitted on the satellite. A
-   satellite error, or an unreachable satellite, is a 502 on the home node.
+   satellite error, or an unreachable satellite, is a 502 on the home node. The home node
+   forwards only for the kiosk on its own device or a logged-in / API-token request (else
+   403; see [who may send](#opening-links-on-a-satellite)).
 4. Point cards at those sources as usual. For example: `jira-mine` as a list with a count
    chip, `ado-items` as a list, `ado-builds` as a table. `ado-pipelines` rows carry `state`,
    `when` and `who` for the table's typed columns:
@@ -212,7 +221,21 @@ it silently picks a text browser. Either import the session's environment
 desktop session, e.g. in its autostart) or set the satellite's `open.command` to an
 explicit argv, e.g. `["firefox", "{url}"]`, or one that sets the display, e.g.
 `["env", "DISPLAY=:0", "xdg-open", "{url}"]`. The command runs directly (never through a
-shell), detached, with its output discarded.
+shell), detached, with its output discarded. **Never put `{url}` inside a shell string**,
+e.g. `["sh", "-c", "firefox {url}"]`: the shell would parse the URL. URLs with whitespace,
+control characters, quotes or backticks are refused before anything runs.
+
+If sending fails (satellite offline, no browser), the screen toasts the error and shows
+the page in its local viewer instead. A failing "Send to <name>" in the viewer only
+toasts; the viewer stays open.
+
+**Who may send.** The home node forwards a link (or a source action) to a satellite, and
+opens a link on its own desktop, only for the kiosk on the same device (a loopback
+client) or a request with a real credential. Without a PIN, only the kiosk may; with a
+PIN, a logged-in browser may too; an API token always counts. Anything else gets **403**
+`remote actions need the kiosk or a login`, so another device on the LAN can't make the
+laptop open URLs or move Jira tickets just because the home node has no PIN. The
+satellite itself still requires the node token for everything.
 
 ## Notes from the first real run (2026-12-03/04)
 

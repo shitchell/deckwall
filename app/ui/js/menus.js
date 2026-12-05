@@ -5,7 +5,7 @@
 // {from: {action, args?}, label, do, when?, confirm?}: the named source action of the
 // context card's source returns an array, and the panel gets one entry per element,
 // with `entry` (the element) available in that entry's label and do templates.
-import { render, render_obj } from './template.js';
+import { render } from './template.js';
 import { matches } from './expr.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -22,10 +22,11 @@ function holds(when, ctx) {
 const isFrom = (item) => isObj(item) && isObj(item.from) && typeof item.from.action === 'string';
 
 /**
- * {title, entries: [{label, do, confirm?, loading?, error?}]}.
+ * {title, entries: [{label, do, ctx?, confirm?, loading?, error?}]}.
  * fromResults[i] (i = index in menu.items) is undefined (loading), {error} or an array.
- * Plain entries keep `do` unrendered (actions render at run time against the same ctx);
- * `from` entries render `do` here, since `entry` does not exist at run time.
+ * `do` is never rendered here: actions render their own templates at run time, so data
+ * containing `{{...}}` is expanded once. Plain entries run against the sheet's ctx;
+ * `from` entries carry their own `ctx` (the sheet's plus `entry`) to run `do` with.
  */
 export function expandMenu(menu, ctx, fromResults = {}) {
   const title = render(isObj(menu) ? menu.title ?? '' : '', ctx);
@@ -39,8 +40,9 @@ export function expandMenu(menu, ctx, fromResults = {}) {
       } else if (Array.isArray(res)) {
         for (const e of res) {
           const ctx2 = { ...ctx, entry: e };
-          const out = { label: render(item.label ?? '', ctx2), do: render_obj(item.do, ctx2) };
+          const out = { label: render(item.label ?? '', ctx2), do: item.do };
           if (item.confirm) out.confirm = true;
+          out.ctx = ctx2;
           entries.push(out);
         }
       } else {

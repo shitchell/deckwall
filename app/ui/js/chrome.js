@@ -632,8 +632,9 @@ export function createChrome({ store, run, win = window }) {
         }
         if (armed !== null) clearTimeout(armed);
         armed = null;
-        // The global menu gets a fresh context; card items keep the card's.
-        choose(item.do, () => (item.do?.menu === 'global' ? store.context() : ctx));
+        // The global menu gets a fresh context; card items keep the card's, and a
+        // `from` entry its own (the card's plus `entry`).
+        choose(item.do, () => (item.do?.menu === 'global' ? store.context() : item.ctx || ctx));
       });
       return b;
     });
@@ -659,12 +660,11 @@ export function createChrome({ store, run, win = window }) {
     };
     draw();
     for (const f of fromItems(def, ctx)) {
-      // run() toasts failures and resolves to undefined; it returns the action's result.
+      // throwErrors: a failure rejects (shown inline as the entry) instead of toasting.
       Promise.resolve()
-        .then(() => run({ action: f.action, args: f.args }, ctx))
+        .then(() => run({ action: f.action, args: f.args }, ctx, { throwErrors: true }))
         .then((res) => {
-          if (Array.isArray(res)) results[f.index] = res;
-          else results[f.index] = { error: res === undefined ? 'action failed' : 'no list returned' };
+          results[f.index] = Array.isArray(res) ? res : { error: 'no list returned' };
         }, (e) => {
           results[f.index] = { error: (e && e.message) || String(e) };
         })
@@ -729,8 +729,9 @@ export function createChrome({ store, run, win = window }) {
         const name = String(n.name);
         const b = button('btn btn-tonal', `Send to ${name}`);
         b.addEventListener('click', async () => {
-          await run({ open: url, in: name }, store.context());
-          pageState.close();
+          // A failed send only toasts: the viewer stays open (no local fallback).
+          const sent = await run({ open: url, in: name }, store.context(), { fallback: false });
+          if (sent === true) pageState.close();
         });
         pageActions.append(b);
       }

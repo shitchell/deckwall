@@ -474,6 +474,7 @@ class TestValidateSource(unittest.TestCase):
             {"pick": "$.a[*].b"},
             {"node": "work"},
             {"actions": {"go": {"url": "http://x"}}},
+            {"actions": {"go": {"url": "http://x", "refresh": False}}},
         ]
         for extra in good:
             self.assertEqual(errs("sources", dict(base, **extra)), [], extra)
@@ -483,6 +484,7 @@ class TestValidateSource(unittest.TestCase):
             {"pick": "$.[[["},
             {"node": 3},
             {"actions": []},
+            {"actions": {"go": {"url": "http://x", "refresh": "no"}}},
         ]
         for extra in bad:
             self.assertNotEqual(errs("sources", dict(base, **extra)), [], extra)

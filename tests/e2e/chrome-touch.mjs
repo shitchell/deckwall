@@ -122,10 +122,14 @@ function prepareData(dir) {
     '    return [{"name": "One"}, {"name": "Two"}]',
     '',
     '',
-    'ACTIONS = {"more": more}',
+    'def boom(options, args, ctx):',
+    '    raise RuntimeError("kaput")',
+    '',
+    '',
+    'ACTIONS = {"more": more, "boom": boom}',
     '',
   ].join('\n'));
-  writeJSON(path.join(cfg, 'sources', 'rows.json'), { id: 'rows', kind: 'plugin', plugin: 'rowsplug', actions: { more: { plugin: 'more' } } });
+  writeJSON(path.join(cfg, 'sources', 'rows.json'), { id: 'rows', kind: 'plugin', plugin: 'rowsplug', actions: { more: { plugin: 'more' }, boom: { plugin: 'boom', refresh: false } } });
 }
 
 async function main() {
@@ -609,6 +613,7 @@ async function main() {
       items: [
         { label: 'Open {{item.title}}', do: { toast: 'opened {{item.title}}' } },
         { from: { action: 'more' }, label: '→ {{entry.name}}', do: { toast: 'picked {{entry.name}}' } },
+        { from: { action: 'boom' }, label: 'never', do: 'refresh' },
         { label: 'Visit', do: { open: 'https://example.invalid/x' } },
       ],
     });
@@ -657,6 +662,11 @@ async function main() {
     check((await sheetLabels()).includes('Open Alpha'), `rows: plain entries render with the row (${(await sheetLabels()).join(', ')})`);
     const fromOk = await waitFor(async () => { const l = await sheetLabels(); return l.includes('→ One') && l.includes('→ Two'); });
     check(!!fromOk, `rows: the from entry lists the action's results (${(await sheetLabels()).join(', ')})`);
+    const fromErr = await waitFor(() => page.evaluate(() => {
+      const b = [...document.querySelectorAll('.chrome-sheet .chrome-item.error')][0];
+      return b ? b.textContent : null;
+    }));
+    check(/kaput/.test(fromErr || ''), `rows: a failing from action shows its error inline (${fromErr})`);
     await settled();
     await shot('touch-row-menu');
     await tap(...(await sheetBtn('→ Two')));
@@ -700,7 +710,10 @@ async function main() {
     await visit();
     const sent = await waitFor(async () => (await toasts()).find((t) => t.includes('open on nosuchnode failed')));
     check(!!sent, `links: openIn a node that is not paired toasts the failure (${JSON.stringify(await toasts())})`);
-    check(await page.evaluate(() => document.querySelector('[data-chrome="page"]').hidden), 'links: and opens no viewer');
+    const fellBack = await waitFor(() => page.evaluate(() => !document.querySelector('[data-chrome="page"]').hidden));
+    check(!!fellBack, 'links: and falls back to the local page viewer');
+    await page.goBack();
+    check(await waitFor(() => page.evaluate(() => document.querySelector('[data-chrome="page"]').hidden)), 'links: Back closes the fallback viewer');
     await settled();
     await api('PATCH', '/api/config/settings', { links: { openIn: 'local' } });
     await sleep(400);

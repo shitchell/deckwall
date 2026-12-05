@@ -1,9 +1,13 @@
 // Actions: what gestures, menus and chrome do (contract: v0 plan §1.10).
-// createActions({store, api, chrome, win}) -> {run(action, ctx, {trusted, fromHistory}), open(url, target?), back, reportTap}.
-// `run` never throws: failures become toasts (and it returns undefined). Otherwise it
-// returns what the action returned: a source action resolves to the response's `result`
-// (a menu's `from` list). `js` actions run only when `trusted`
-// (the rule came from settings), never from cards or show payloads.
+// createActions({store, api, chrome, win}) ->
+//   {run(action, ctx, {trusted, fromHistory, throwErrors, fallback}), open(url, target?, {fallback}), back, reportTap}.
+// `run` never throws: failures become toasts (and it returns undefined), unless
+// `throwErrors` is set (a menu's `from` fetch shows the error inline instead). Otherwise
+// it returns what the action returned: a source action resolves to the response's
+// `result` (a menu's `from` list); `open` to true when the URL was sent or shown, false
+// when not. `fallback: false` keeps a failed send to a node from opening the local
+// viewer. `js` actions run only when `trusted` (the rule came from settings), never from
+// cards or show payloads.
 import { render_obj, render } from './template.js';
 import { neighbourDashboard } from './pager.js';
 import { msUntilMidnight } from './chrome.js';
@@ -101,9 +105,17 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     return { path, prev: entry, next: store.get(path) };
   }
 
-  async function sourceAction(a, ctx) {
+  /**
+   * {action, args?, toast?}: POST the context source's action. `toast` (a template,
+   * rendered against ctx) is shown only when the action succeeded.
+   */
+  async function sourceAction(a, ctx, throwErrors) {
     const srcId = ctx.source?.id ?? store.get(`config.cards.${ctx.card?.id}`)?.source;
-    if (!srcId) return toast(`action ${a.action}: card has no source`);
+    if (!srcId) {
+      const msg = `action ${a.action}: card has no source`;
+      if (throwErrors) throw new Error(msg);
+      return toast(msg);
+    }
     const args = isObj(a.args) ? render_obj(a.args, ctx) : {};
     const spec = store.get(`config.sources.${srcId}.actions.${a.action}`);
     const undo = isObj(spec) && spec.builtin === 'checklist.toggle' ? optimisticToggle(srcId, args) : null;
@@ -112,10 +124,12 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
         args,
         item: ctx.item ?? null,
       });
+      if (typeof a.toast === 'string' && a.toast !== '') toast(render(a.toast, ctx));
       return isObj(res) ? res.result : undefined;
     } catch (e) {
       // Roll back unless a newer server value already replaced ours.
       if (undo && store.get(undo.path) === undo.next) store.set(undo.path, undo.prev);
+      if (throwErrors) throw e;
       fail(e, `action ${a.action}`);
     }
   }
@@ -129,25 +143,34 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     return own != null && t === own;
   }
 
-  /** POST /api/open on `node` (its desktop browser opens it). Never throws. */
+  /** POST /api/open on `node` (its desktop browser opens it). Never throws; true when sent. */
   async function sendTo(href, node) {
     try {
       await api.send('POST', '/api/open', { url: href, node });
       toast(`Sent to ${node}`);
+      return true;
     } catch (e) {
       const msg = e && e.message ? e.message : String(e);
       console.warn(`open on ${node}: ${msg}`);
       toast(e && e.status === 401 ? 'login required — open /settings' : `open on ${node} failed: ${msg}`);
+      return false;
     }
+  }
+
+  function showHere(href) {
+    if (chrome.openPage) chrome.openPage(href);
+    else win.open(href, '_blank', 'noopener');
   }
 
   /**
    * http(s) only. Same-origin pages (settings, albums) open in this window. Others go
    * where `target` says (the action's `in`, else settings.links.openIn, else "local"):
    * a paired node's browser (POST /api/open), or locally the page overlay
-   * (chrome.openPage), since the kiosk browser drops window.open.
+   * (chrome.openPage), since the kiosk browser drops window.open. A failed send toasts
+   * and, unless `fallback` is false, shows the page here so the user isn't stuck.
+   * A non-string settings.links.openIn means local. Resolves to true when sent/shown.
    */
-  async function open(url, target) {
+  async function open(url, target, { fallback = true } = {}) {
     const u = String(url || '');
     let parsed = null;
     try {
@@ -157,16 +180,22 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     }
     if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
       toast(`open: URL not allowed: ${u.slice(0, 60)}`);
-      return;
+      return false;
     }
     if (parsed.origin === new URL(win.location.href).origin) {
       win.location.href = parsed.href;
-      return;
+      return true;
     }
-    const t = target != null ? String(target) : store.get('config.settings')?.links?.openIn;
-    if (!isLocalTarget(t)) return sendTo(parsed.href, String(t));
-    if (chrome.openPage) chrome.openPage(parsed.href);
-    else win.open(parsed.href, '_blank', 'noopener');
+    const setting = store.get('config.settings')?.links?.openIn;
+    const t = target != null ? String(target) : typeof setting === 'string' ? setting : undefined;
+    if (!isLocalTarget(t)) {
+      if (await sendTo(parsed.href, t)) return true;
+      if (!fallback) return false;
+      showHere(parsed.href);
+      return false;
+    }
+    showHere(parsed.href);
+    return true;
   }
 
   /**
@@ -255,6 +284,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
 
   async function run(action, ctx = store.context(), opts = {}) {
     const trusted = isObj(opts) && has(opts, 'trusted') && opts.trusted === true;
+    const throwErrors = isObj(opts) && opts.throwErrors === true;
     try {
       if (Array.isArray(action)) {
         for (const a of action) await run(a, ctx, opts);
@@ -282,8 +312,11 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       }
       if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
       if (has(action, 'theme')) return await theme(String(action.theme ?? ''));
-      if (has(action, 'action')) return await sourceAction(action, ctx);
-      if (has(action, 'open')) return await open(render(action.open, ctx), has(action, 'in') ? render(action.in, ctx) : undefined);
+      if (has(action, 'action')) return await sourceAction(action, ctx, throwErrors);
+      if (has(action, 'open')) {
+        const target = has(action, 'in') ? render(action.in, ctx) : undefined;
+        return await open(render(action.open, ctx), target, { fallback: !(isObj(opts) && opts.fallback === false) });
+      }
       if (has(action, 'set')) return isObj(action.set) && setUi(action.set, action.for);
       if (has(action, 'toggle')) {
         const p = uiPath(action.toggle);
@@ -296,6 +329,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       }
       toast(`unknown action: ${JSON.stringify(action).slice(0, 60)}`);
     } catch (e) {
+      if (throwErrors) throw e;
       fail(e, 'action');
     }
   }
