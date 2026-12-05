@@ -353,6 +353,35 @@ test('dispatch: a gesture starting in an edge zone tries the global edge rules b
   assert.deepEqual(dispatch(mid, { cardRules, globalRules, ctx }), { do: 'card-swipe', trusted: false });
 });
 
+test('dispatch: gestures bubble row (itemRules) -> card -> global; first tier with a match wins', () => {
+  const itemRules = [
+    { gesture: 'tap', do: 'row-first' },
+    { gesture: 'tap', when: 'item.id == "2"', do: 'row-two' },
+    { gesture: 'longpress', when: 'false', do: 'never' },
+  ];
+  const cardRules = [{ gesture: 'tap', do: 'card-tap' }, { gesture: 'longpress', do: 'card-hold' }];
+  const globalRules = [{ gesture: 'tap', do: 'global-tap' }, { gesture: 'circle', do: 'global-circle' }];
+  const ctx = { item: { id: '2' }, ui: {} };
+  // An item rule beats a matching card rule; last match within the tier; untrusted.
+  assert.deepEqual(dispatch(tap, { itemRules, cardRules, globalRules, ctx }), { do: 'row-two', trusted: false });
+  assert.deepEqual(dispatch(tap, { itemRules, cardRules, globalRules, ctx: { item: { id: '1' } } }), { do: 'row-first', trusted: false });
+  // No item rule matches: falls through to the card tier, then the global tier.
+  assert.deepEqual(dispatch({ type: 'longpress', zones: [] }, { itemRules, cardRules, globalRules, ctx }), { do: 'card-hold', trusted: false });
+  assert.deepEqual(dispatch({ type: 'circle', zones: [] }, { itemRules, cardRules, globalRules, ctx }), { do: 'global-circle', trusted: true });
+  // Without itemRules (or empty), the card rule wins as before.
+  assert.deepEqual(dispatch(tap, { cardRules, globalRules, ctx }), { do: 'card-tap', trusted: false });
+  assert.deepEqual(dispatch(tap, { itemRules: [], cardRules, globalRules, ctx }), { do: 'card-tap', trusted: false });
+});
+
+test('dispatch: global edge-zone rules still win over item rules', () => {
+  const itemRules = [{ gesture: { type: 'swipe', dir: 'right' }, do: 'row-swipe' }];
+  const globalRules = [{ gesture: { type: 'swipe', dir: 'right', zone: 'left-edge' }, do: 'unfocus' }];
+  const edge = { type: 'swipe', dir: 'right', zones: ['card', 'left-edge'] };
+  assert.deepEqual(dispatch(edge, { itemRules, cardRules: [], globalRules, ctx: {} }), { do: 'unfocus', trusted: true });
+  const mid = { type: 'swipe', dir: 'right', zones: ['card', 'center-third'] };
+  assert.deepEqual(dispatch(mid, { itemRules, cardRules: [], globalRules, ctx: {} }), { do: 'row-swipe', trusted: false });
+});
+
 test('cardZonesAt: 64 px corners of the card the finger landed on', () => {
   const r = { left: 400, top: 900, width: 380, height: 300 };
   assert.deepEqual(cardZonesAt(770, 910, r), ['card-tr']);

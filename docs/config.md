@@ -240,6 +240,7 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `style` | merge rule spec of CSS properties and `--vars` (camelCase is converted to kebab-case) |
 | `visible` | value rule spec; a falsy result hides the card and stops its view |
 | `on` | gesture rules, tried before `settings.gestures` |
+| `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (used by the `expand` action); `expandMany` (bool) allows several expanded rows at once |
 
 ### Views
 
@@ -438,7 +439,7 @@ the keys above plus
 
 A gesture rule: `{"gesture": G, "when": EXPR, "do": ACTION}`. `G` is `"tap"`,
 `"longpress"`, `"swipe"` (add `"fingers": 2` in the object form for a two-finger swipe; rules without `fingers` match one finger), `"circle"` (one finger draws a circle anywhere; a glitter trail follows once the stroke curves; `gesture.dir` is `cw`/`ccw`), or `{type, dir?, zone?}` (`dir`: `left|right|up|down`).
-The card's `on` rules are tried first (last match wins), then `settings.gestures`.
+Gestures bubble like DOM events, innermost first: the touched row's rules (the card's `items.on`; only when the finger landed on a row), then the card's `on` rules, then `settings.gestures`. The first tier with a matching rule wins; within a tier the last match wins. Exception: a gesture that starts in an edge zone tries the `settings.gestures` rules aimed at an edge zone first, so the edge Back gesture works over any card or row. Only `settings.gestures` rules may run `js` actions.
 
 `gesture.zones` (also matched by `zone`): `left-edge`, `right-edge`, `top-edge`,
 `bottom-edge` (24 px), `left-third`, `center-third`, `right-third`, the corners of the card under the finger `card-tl`, `card-tr`, `card-bl`, `card-br` (64 px; e.g. make a corner chip tappable), screen corners `tl`, `tr`,

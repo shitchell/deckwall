@@ -299,6 +299,18 @@ def _validate_card(obj, errors):
     _opt_type(obj, "options", dict, "an object", errors)
     _opt_type(obj, "chips", list, "a list", errors)
     _opt_type(obj, "on", list, "a list", errors)
+    items = obj.get("items")
+    if items is not None:
+        if not isinstance(items, dict):
+            errors.append("items must be an object")
+        else:
+            for key, typ, label in (
+                ("on", list, "a list"),
+                ("detail", str, "a string"),
+                ("expandMany", bool, "a boolean"),
+            ):
+                if key in items and not isinstance(items[key], typ):
+                    errors.append("items.%s must be %s" % (key, label))
     if "size" in obj and obj["size"] not in CARD_SIZES:
         errors.append("size must be one of %s" % ", ".join(CARD_SIZES))
 

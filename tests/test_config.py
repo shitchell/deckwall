@@ -519,6 +519,24 @@ class TestValidateCard(TmpStoreCase):
         ]:
             self.assertNotEqual(errs("cards", o), [], o)
 
+    def test_items(self):
+        ok = {
+            "id": "c",
+            "view": "list",
+            "items": {"on": [], "detail": "**{{item.text}}**", "expandMany": True},
+        }
+        self.assertEqual(errs("cards", ok), [])
+        self.assertEqual(errs("cards", {"id": "c", "view": "list", "items": {}}), [])
+        cases = [
+            ([], "items must be an object"),
+            ({"on": {}}, "items.on must be a list"),
+            ({"detail": 3}, "items.detail must be a string"),
+            ({"expandMany": "yes"}, "items.expandMany must be a boolean"),
+        ]
+        for items, msg in cases:
+            out = errs("cards", {"id": "c", "view": "list", "items": items})
+            self.assertEqual(out, [msg], items)
+
     def test_unknown_source_is_warning(self):
         out = self.store.put("cards", "c", {"view": "bignum", "source": "ghost"})
         self.assertEqual(out["obj"]["id"], "c")

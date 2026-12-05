@@ -1,8 +1,9 @@
 // Gestures: a pure recogniser (tap / longpress / swipe), screen zones, rule
 // matching and dispatch (contract: v0 plan §1.10), plus the DOM binding.
 //
-// Dispatch order: the target card's `on` rules (last match wins), then
-// settings.gestures (last match wins). Only settings rules are `trusted`
+// Dispatch order (bubbling, innermost first): the touched row's `items.on` rules, the
+// target card's `on` rules, then settings.gestures; the first tier with a match wins,
+// the last match within a tier. Only settings rules are `trusted`
 // (allowed to run `js` actions).
 import { matches } from './expr.js';
 import { bindCircle } from './circle.js';
@@ -209,16 +210,21 @@ function isObj(v) {
 }
 
 /**
- * -> {do, trusted} | null. Card `on` rules first, then settings.gestures (trusted).
+ * -> {do, trusted} | null. Gestures bubble like DOM events, innermost first: the touched
+ * row's rules (`itemRules`, the card's `items.on`), then the card's `on` rules, then
+ * settings.gestures (trusted). The first tier with a match wins; within a tier the last
+ * match wins.
  * Exception: a gesture that starts in an edge zone tries the global rules aimed at an
  * edge zone first, so the edge Back gesture works over any card (one whose own swipe
  * rules would otherwise win).
  */
-export function dispatch(g, { cardRules, globalRules, ctx }) {
+export function dispatch(g, { itemRules, cardRules, globalRules, ctx }) {
   if ((g.zones || []).some((z) => EDGE_ZONES.has(z))) {
     const e = pickAction((Array.isArray(globalRules) ? globalRules : []).filter(isEdgeRule), g, ctx);
     if (e !== undefined) return { do: e, trusted: true };
   }
+  const i = pickAction(itemRules, g, ctx);
+  if (i !== undefined) return { do: i, trusted: false };
   const a = pickAction(cardRules, g, ctx);
   if (a !== undefined) return { do: a, trusted: false };
   const b = pickAction(globalRules, g, ctx);
@@ -281,17 +287,20 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     if (cardEl) g.zones.push(...cardZonesAt(g.x, g.y, cardEl.getBoundingClientRect()));
     let ctx;
     let cardRules = [];
+    let itemRules = [];
     if (cardId) {
       const base = cardContext(cardId);
       const item = itemFromElement(target.closest('[data-item]'), base.data);
       ctx = cardContext(cardId, { item });
-      cardRules = store.get(`config.cards.${cardId}`)?.on || [];
+      const card = store.get(`config.cards.${cardId}`);
+      cardRules = card?.on || [];
+      if (item) itemRules = card?.items?.on || []; // the touched row's tier
       if (g.type === 'tap') onCardTap(cardId, item);
     } else {
       ctx = store.context({ item: null });
     }
     ctx.gesture = { type: g.type, dir: g.dir ?? null, zones: g.zones, fingers: g.fingers ?? 1 };
-    const hit = dispatch(g, { cardRules, globalRules: settings().gestures, ctx });
+    const hit = dispatch(g, { itemRules, cardRules, globalRules: settings().gestures, ctx });
     if (hit) run(hit.do, ctx, { trusted: hit.trusted });
   }
 
