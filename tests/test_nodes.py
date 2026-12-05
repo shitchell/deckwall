@@ -175,6 +175,41 @@ class NodesTest(unittest.TestCase):
         with self.assertRaisesRegex(SourceError, "not paired"):
             asyncio.run(self.nodes.run_remote("ghost", "x"))
 
+    def test_action_remote(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "secret-token")
+        stub.reply = (200, {"ok": True, "result": {"done": 1}})
+        result = asyncio.run(
+            self.nodes.action_remote("libre", "jira mine", "go/now", {"k": 1}, 3)
+        )
+        self.assertEqual(result, {"done": 1})
+        self.assertEqual(
+            stub.calls,
+            [("/api/sources/jira%20mine/actions/go%2Fnow", "Bearer secret-token")],
+        )
+        self.assertEqual(stub.bodies, [{"args": {"k": 1}, "item": 3}])
+        self.assertEqual(self.events(), [("node.online", "libre")])
+
+        stub.reply = (502, {"error": "plugin said no"})
+        with self.assertRaisesRegex(
+            SourceError, r"^node libre: HTTP 502: plugin said no$"
+        ):
+            asyncio.run(self.nodes.action_remote("libre", "x", "go", {}, None))
+        stub.reply = (200, ["not", "a", "dict"])
+        with self.assertRaisesRegex(SourceError, "node libre sent an invalid response"):
+            asyncio.run(self.nodes.action_remote("libre", "x", "go", {}, None))
+        self.assertEqual(len(self.events()), 1)  # still online: it answered
+
+        stub.close()
+        with self.assertRaisesRegex(SourceError, "^node libre unreachable: "):
+            asyncio.run(self.nodes.action_remote("libre", "x", "go", {}, None))
+        self.assertEqual(self.events()[-1], ("node.offline", "libre"))
+
+    def test_action_remote_unknown_node(self):
+        with self.assertRaisesRegex(SourceError, "not paired"):
+            asyncio.run(self.nodes.action_remote("ghost", "x", "go", {}, None))
+
     def test_packet_handling_and_silence_goes_offline(self):
         self.nodes.pair("libre", "http://10.0.0.5:8090", "t")
         pkt = {

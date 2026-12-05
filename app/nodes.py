@@ -13,9 +13,11 @@
 - ``run_remote(node, src_id)`` POSTs ``/api/sources/<id>/run`` with ``Authorization:
   Bearer <token>`` (urllib in the executor) and returns the remote value. Responses are
   capped at ``MAX_RESPONSE_BYTES`` (shared with ``app.sources.http``).
+- ``action_remote(node, src_id, name, args, item)`` POSTs
+  ``/api/sources/<id>/actions/<name>`` the same way and returns the action's result.
 
 Store and secrets reads/writes are blocking: ``pair``/``unpair``/``status`` belong in an
-executor when called from the loop. ``start``/``stop``/``run_remote`` are async.
+executor when called from the loop. ``start``/``stop``/``run_remote``/``action_remote`` are async.
 """
 
 import asyncio
@@ -330,19 +332,20 @@ class Nodes:
 
     # --- remote runs ----------------------------------------------------
 
-    def _run_blocking(self, node, src_id, options=None):
+    def _post_blocking(self, node, path, payload):
+        """POST JSON ``payload`` to ``path`` on paired ``node`` with its token.
+
+        Returns ``(kind, result)``: ``("ok", decoded body)``, ``("http", (status,
+        message))`` or ``("down", message)``. Blocking; run it in ``self._pool``."""
         info = self.paired().get(node)
         if info is None:
             raise SourceError("unknown node %r (not paired)" % node)
         token = self.store.secrets.get(node_token_secret(node))
-        url = "%s/api/sources/%s/run" % (
-            info["url"].rstrip("/"),
-            urllib.parse.quote(src_id, safe=""),
-        )
+        url = info["url"].rstrip("/") + path
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
-        body = json.dumps({"options": options} if options else {}).encode("utf-8")
+        body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=RUN_TIMEOUT) as resp:
@@ -359,14 +362,12 @@ class Nodes:
         except (ValueError, UnicodeDecodeError):
             return "http", (200, "node %s sent an invalid response" % node)
 
-    async def run_remote(self, node, src_id, options=None):
-        """Run source ``src_id`` on paired node ``node``; returns its value.
-
-        ``options`` (a plugin source's own options on this node) are merged over the
-        node's saved ones for this run, so e.g. a JQL can be edited here."""
+    async def _post(self, node, path, payload):
+        """``_post_blocking`` in the pool, with online tracking and error mapping;
+        returns the decoded body, which must be an object."""
         loop = asyncio.get_running_loop()
         kind, result = await loop.run_in_executor(
-            self._pool, self._run_blocking, node, src_id, options
+            self._pool, self._post_blocking, node, path, payload
         )
         if kind == "down":
             self.mark_failed(node)
@@ -377,6 +378,27 @@ class Nodes:
             raise SourceError("node %s: HTTP %d: %s" % (node, status, message))
         if not isinstance(result, dict):
             raise SourceError("node %s sent an invalid response" % node)
+        return result
+
+    @staticmethod
+    def _source_path(src_id, *rest):
+        q = lambda s: urllib.parse.quote(s, safe="")
+        return "/api/sources/" + "/".join([q(src_id)] + [q(r) for r in rest])
+
+    async def run_remote(self, node, src_id, options=None):
+        """Run source ``src_id`` on paired node ``node``; returns its value.
+
+        ``options`` (a plugin source's own options on this node) are merged over the
+        node's saved ones for this run, so e.g. a JQL can be edited here."""
+        path = self._source_path(src_id, "run")
+        result = await self._post(node, path, {"options": options} if options else {})
         if result.get("state") == "error":
             raise SourceError("node %s: %s" % (node, result.get("error")))
         return result.get("value")
+
+    async def action_remote(self, node, src_id, name, args=None, item=None):
+        """Run action ``name`` of source ``src_id`` on paired node ``node`` (where
+        the credentials and plugin live); returns the action's ``result``."""
+        path = self._source_path(src_id, "actions", name)
+        result = await self._post(node, path, {"args": args or {}, "item": item})
+        return result.get("result")

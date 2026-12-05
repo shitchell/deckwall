@@ -4,7 +4,8 @@ A **satellite** is a deckwall node that runs sources on another machine, usually
 because that machine holds credentials or network access the tablet shouldn't have
 (a work laptop on the VPN, for example). The home node (the tablet) pairs with the
 satellite and runs selected sources through it. Values come back over HTTP; the
-credentials stay on the satellite.
+credentials stay on the satellite. Source actions are forwarded the same way
+(`/api/sources/{id}/actions/{name}`).
 
 ```
 tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (satellite, :8090)
@@ -25,7 +26,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
-The plugins are read-only (no `ACTIONS`). The example holds **no secrets**.
+The plugins are read-only (no `ACTIONS`; see step 3 of [Pairing](#pairing-from-the-home-node) for how actions on satellite sources work). The example holds **no secrets**.
 
 ### Plugin options
 
@@ -143,7 +144,16 @@ never contains a token:
    The home copy's `options` travel with each run and are merged over the satellite's
    (for plugin sources), so options such as Jira's `jql` can be edited on the home node,
    e.g. in its `/settings` → Data sources. Credentials stay on the satellite.
-3. Point cards at those sources as usual. For example: `jira-mine` as a list with a count
+3. Source **actions** run on the satellite too. `POST /api/sources/{id}/actions/{name}`
+   on the home node, for a source whose `node` is a satellite, is forwarded to the same
+   endpoint on the satellite (with the node token) and returns its `result`, so the
+   credentials and the plugin stay there. Both copies must declare the action: the home
+   copy's `actions` decide which names the home node accepts (404 otherwise, without
+   asking the satellite), and the satellite's own copy decides what the action does.
+   The satellite's saved `options` apply (the home copy's options travel with runs, not
+   actions), and `action.done` / `action.failed` are emitted on the satellite. A
+   satellite error, or an unreachable satellite, is a 502 on the home node.
+4. Point cards at those sources as usual. For example: `jira-mine` as a list with a count
    chip, `ado-items` as a list, `ado-builds` as a table. `ado-pipelines` rows carry `state`,
    `when` and `who` for the table's typed columns:
    `[{"key": "state", "type": "status", "label": ""}, "pipeline", "branch", {"key": "who", "type": "avatar", "label": "Who"}, {"key": "when", "type": "ago", "label": "When"}]`.

@@ -52,6 +52,13 @@ def _reap(fut):
         log.info("abandoned source run finished with %s", _error_text(exc, 0))
 
 
+def is_local_node(node, settings):
+    """True when a source's ``node`` means this node: unset, ``"home"`` or our own
+    ``settings.node.name``. Anything else names a paired satellite."""
+    local = (settings.get("node") or {}).get("name")
+    return node in (None, "", "home") or (local is not None and node == local)
+
+
 class Scheduler:
     def __init__(
         self,
@@ -274,8 +281,7 @@ class Scheduler:
         return max(seconds, MIN_TIMEOUT)
 
     def _is_local(self, node, settings):
-        local = (settings.get("node") or {}).get("name")
-        return node in (None, "", "home") or (local is not None and node == local)
+        return is_local_node(node, settings)
 
     def _delay(self, id, interval):
         fails = min(self._fails.get(id, 0), _MAX_DOUBLINGS)

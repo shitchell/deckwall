@@ -685,6 +685,27 @@ async def fetch(options, ctx):
 """
 
 
+ACTION_PLUGIN = """
+KIND = "act"
+OPTIONS = {"jql": {"type": "string", "default": "saved"}}
+
+
+async def fetch(options, ctx):
+    return 1
+
+
+def go(options, args, ctx):
+    return {"args": args, "jql": options["jql"]}
+
+
+def boom(options, args, ctx):
+    raise RuntimeError("kaput")
+
+
+ACTIONS = {"go": go, "boom": boom}
+"""
+
+
 class SatelliteTest(unittest.TestCase):
     def test_run_merges_option_overrides_for_plugin_sources(self):
         sat = TestServer(
@@ -772,6 +793,62 @@ class SatelliteTest(unittest.TestCase):
         self.assertEqual(home.request("DELETE", "/api/nodes/libre")[0], 200)
         self.assertEqual(home.request("DELETE", "/api/nodes/libre")[0], 404)
         self.assertEqual(home.request("GET", "/api/nodes")[2]["paired"], [])
+
+    def test_actions_on_satellite_sources_are_forwarded(self):
+        sat = TestServer(
+            role="satellite",
+            settings={"node": {"name": "libre"}},
+            files={"plugins/act.py": ACTION_PLUGIN},
+        )
+        self.addCleanup(sat.close)
+        token = sat.app.generated_node_token
+        bearer = {"Authorization": "Bearer " + token}
+        actions = {"go": {"plugin": "go"}, "boom": {"plugin": "boom"}}
+        src = {
+            "id": "j",
+            "kind": "plugin",
+            "plugin": "act",
+            "options": {"jql": "saved"},
+            "actions": actions,
+        }
+        self.assertEqual(
+            sat.request("PUT", "/api/config/sources/j", src, headers=bearer)[0], 200
+        )
+
+        home = TestServer()
+        self.addCleanup(home.close)
+        status, _, body = home.request(
+            "POST", "/api/nodes/pair", {"name": "libre", "url": sat.url, "token": token}
+        )
+        self.assertEqual(status, 201, body)
+        # The home copy declares the actions; the home has no "act" plugin itself.
+        home.request(
+            "PUT",
+            "/api/config/sources/j",
+            {
+                "id": "j",
+                "kind": "static",
+                "value": None,
+                "node": "libre",
+                "actions": actions,
+            },
+        )
+        status, _, body = home.request(
+            "POST", "/api/sources/j/actions/go", {"args": {"n": 2}, "item": 1}
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            body, {"ok": True, "result": {"args": {"n": 2}, "jql": "saved"}}
+        )
+
+        status, _, body = home.request("POST", "/api/sources/j/actions/boom", {})
+        self.assertEqual(status, 502, body)
+        self.assertIn("node libre: HTTP 502", body["error"])
+        self.assertIn("kaput", body["error"])
+        # Undeclared on the home copy: 404 without asking the satellite.
+        self.assertEqual(
+            home.request("POST", "/api/sources/j/actions/nope", {})[0], 404
+        )
 
     def test_existing_node_token_is_kept(self):
         sat = TestServer(role="satellite")

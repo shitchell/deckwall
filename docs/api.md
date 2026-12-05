@@ -162,6 +162,12 @@ sources take overrides (else 400); the kind, plugin and any URL or command never
 `{"ok": true, "result": ...}`. 404 for an unknown source or action, **502**
 `{"error": "..."}` when the action fails. Emits `action.done` / `action.failed`, then
 refreshes the source (waiting up to 5 s) so `/api/values` and `/api/live` show the effect.
+For a source whose `node` names a paired satellite, the home node checks the action is
+declared in **its own** copy's `actions` (else 404), then forwards the request to the
+satellite's same endpoint with the node token and returns the satellite's `result`. The
+satellite's copy of the source must declare the same action; it runs there (with its
+credentials and saved options) and emits the events there. Satellite errors and an
+unreachable satellite are 502 (`"node X: HTTP <status>: ..."`, `"node X unreachable: ..."`).
 ```sh
 curl -X POST $S/api/sources/todo/actions/toggle -H 'Content-Type: application/json' \
      -d '{"args": {"id": "2", "text": "milk"}, "item": 0}'

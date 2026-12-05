@@ -38,6 +38,7 @@ from app.auth import COOKIE
 from app.config import KINDS, ReadOnlyError, ValidationError, validate
 from app.httpd import SSE, HTTPError, Response, Router, content_disposition
 from app.sources import SourceError, run_source as run_src, test_source, timeout_of
+from app.scheduler import is_local_node
 from app.sources.actions import invoke
 
 LIVE_TYPES = (
@@ -640,10 +641,17 @@ def build_router(app):
         src = await source_or_404(id)
         if name not in (src.get("actions") or {}):
             raise HTTPError(404, "source %r has no action %r" % (id, name))
+        node = src.get("node")
         try:
-            result = await invoke(
-                src, name, args, app.source_ctx, item=data.get("item")
-            )
+            if is_local_node(node, await run(app.settings)):
+                result = await invoke(
+                    src, name, args, app.source_ctx, item=data.get("item")
+                )
+            else:
+                # The satellite holds the credentials/plugin: run it there.
+                result = await app.nodes.action_remote(
+                    node, id, name, args, data.get("item")
+                )
         except SourceError as e:
             raise HTTPError(502, str(e))
         # Let the UI see the effect: refresh the source, but don't hang on it.
