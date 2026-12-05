@@ -96,6 +96,21 @@ CLIENT_FIELDS = {
 }
 
 
+# The built-in card sheet (long-press, then ⋯), seeded as menus/card.
+CARD_MENU = {
+    "id": "card",
+    "title": "{{card.title}}",
+    "items": [
+        {"label": "Refresh", "when": "source.id", "do": "refresh"},
+        {"label": "Unfocus", "when": "card.focused", "do": "unfocus"},
+        {"label": "Focus", "when": "!card.focused", "do": "focus"},
+        {"label": "Hide until tomorrow", "do": "hide-until-tomorrow"},
+        {"label": "Edit card", "do": {"open": "/settings#cards/{{card.id}}"}},
+        {"label": "Menu\u2026", "do": {"menu": "global"}},
+    ],
+}
+
+
 def clean_client_event(data):
     """Validate a POST /api/client/event body; returns the card.tap event data."""
     unknown = sorted(set(data) - {"type", "card", "dashboard", "item"})
@@ -336,9 +351,13 @@ class App:
                 },
             ),
         )
+        # Not reserved (may be edited or deleted), but seeded the same way: the
+        # built-in card sheet (long-press) is this menu. A missing one comes back
+        # on the next start; an existing one is never overwritten.
+        seeded = (("menus", CARD_MENU),)
         # Seeded as plain files, not via store.put: a first run should not leave
         # undo entries whose undo would delete the reserved objects.
-        for kind, obj in reserved:
+        for kind, obj in reserved + seeded:
             path = os.path.join(self.store.dir, kind, obj["id"] + ".json")
             if os.path.exists(path):
                 continue
@@ -356,7 +375,7 @@ class App:
                 finally:
                     os.close(dfd)
             except OSError:
-                log.exception("cannot create reserved %s/%s", kind, obj["id"])
+                log.exception("cannot seed %s/%s", kind, obj["id"])
 
     # --- config changes -------------------------------------------------
 

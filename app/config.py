@@ -24,7 +24,7 @@ import time
 from app import pick as _pick
 from app import registry as _registry
 
-KINDS = ("sources", "cards", "dashboards", "themes", "webhooks")
+KINDS = ("sources", "cards", "dashboards", "themes", "webhooks", "menus")
 SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin")
 CARD_SIZES = ("s", "w", "t", "l")
 ORIENTATIONS = ("landscape", "portrait")
@@ -373,12 +373,47 @@ def _validate_webhook(obj, errors):
     _opt_type(obj, "enabled", bool, "a boolean", errors)
 
 
+def _validate_menu_item(i, item, errors):
+    where = "items[%d]" % i
+    if not isinstance(item, dict):
+        errors.append("%s must be an object" % where)
+        return
+    if not isinstance(item.get("label"), str):
+        errors.append("%s.label must be a string" % where)
+    if "do" not in item:
+        errors.append("%s.do is required" % where)
+    if "from" in item:
+        src = item["from"]
+        if not isinstance(src, dict):
+            errors.append("%s.from must be an object" % where)
+        else:
+            if not isinstance(src.get("action"), str):
+                errors.append("%s.from.action must be a string" % where)
+            if "args" in src and not isinstance(src["args"], dict):
+                errors.append("%s.from.args must be an object" % where)
+    if "when" in item and not isinstance(item["when"], (str, bool)):
+        errors.append("%s.when must be a string or boolean" % where)
+    if "confirm" in item and not isinstance(item["confirm"], bool):
+        errors.append("%s.confirm must be a boolean" % where)
+
+
+def _validate_menu(obj, errors):
+    _opt_type(obj, "title", str, "a string", errors)
+    items = obj.get("items")
+    if not isinstance(items, list):
+        errors.append("items must be a list")
+        return
+    for i, item in enumerate(items):
+        _validate_menu_item(i, item, errors)
+
+
 _VALIDATORS = {
     "sources": _validate_source,
     "cards": _validate_card,
     "dashboards": _validate_dashboard,
     "themes": _validate_theme,
     "webhooks": _validate_webhook,
+    "menus": _validate_menu,
 }
 
 

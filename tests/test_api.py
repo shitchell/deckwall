@@ -197,6 +197,45 @@ class ConfigTest(ApiTestBase):
         self.assertEqual(raw, {"theme": "x"})
 
 
+class MenusTest(ApiTestBase):
+    LABELS = [
+        "Refresh",
+        "Unfocus",
+        "Focus",
+        "Hide until tomorrow",
+        "Edit card",
+        "Menu\u2026",
+    ]
+
+    def test_card_menu_seeded_without_undo_entry(self):
+        status, _, body = self.req("GET", "/api/config/menus/card")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["id"], "card")
+        self.assertEqual(body["title"], "{{card.title}}")
+        self.assertEqual([i["label"] for i in body["items"]], self.LABELS)
+        self.assertEqual(
+            body["items"][4]["do"], {"open": "/settings#cards/{{card.id}}"}
+        )
+        self.assertIn("card", self.req("GET", "/api/config")[2]["menus"])
+        status, _, body = self.req("POST", "/api/config/undo")
+        self.assertEqual((status, body["error"]), (409, "nothing to undo"))
+
+    def test_edited_card_menu_survives_restart(self):
+        edited = {"id": "card", "items": [{"label": "Only", "do": "refresh"}]}
+        self.put("menus", "card", edited)
+        again = TestServer(data_dir=self.srv.data_dir)
+        self.addCleanup(again.close)
+        self.assertEqual(again.request("GET", "/api/config/menus/card")[2], edited)
+
+    def test_card_menu_not_reserved(self):
+        self.assertEqual(self.req("DELETE", "/api/config/menus/card")[0], 200)
+        self.assertEqual(self.req("GET", "/api/config/menus/card")[0], 404)
+        status, _, body = self.req(
+            "PUT", "/api/config/menus/card", {"items": [{"label": 1}]}
+        )
+        self.assertEqual(status, 422)
+
+
 class SecretsAndAuthTest(ApiTestBase):
     def test_secrets_write_only(self):
         self.assertEqual(

@@ -8,7 +8,7 @@ import { createTicker } from './ticker.js';
 import { fpsWanted, createFpsOverlay } from './fps.js';
 
 const TICK_MS = 30000;
-const CONFIG_KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks'];
+const CONFIG_KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks', 'menus'];
 // Note: store.set keeps the identity of deep-equal parts (store.reuse), so freshly
 // parsed but unchanged deltas/snapshots don't re-render card bodies or iframes.
 

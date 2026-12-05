@@ -74,7 +74,7 @@ node's token (generated when not given), which a home node must present to `/run
 `GET /api/config` → `store.all()` plus the plugin list (no secrets):
 ```json
 {"settings": {...effective...}, "sources": {"btc": {...}}, "cards": {...},
- "dashboards": {...}, "themes": {...}, "webhooks": {...},
+ "dashboards": {...}, "themes": {...}, "webhooks": {...}, "menus": {...},
  "plugins": [{"kind": "hackernews", "options": {...}, "actions": [], "file": "...", "error": null}]}
 ```
 
@@ -97,7 +97,7 @@ built from it.
 ```
 
 `GET /api/config/{kind}/{id}` → the object (404 if absent; 404 for an unknown kind; 400
-for an invalid id). Kinds: `sources`, `cards`, `dashboards`, `themes`, `webhooks`.
+for an invalid id). Kinds: `sources`, `cards`, `dashboards`, `themes`, `webhooks`, `menus`.
 
 `PUT /api/config/{kind}/{id}` `{...object...}` → `{"obj": {...}, "warnings": []}`. A
 missing `id` is filled in from the path. Invalid → **422**

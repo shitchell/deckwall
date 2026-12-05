@@ -251,8 +251,8 @@ export function ruleView({ path, spec, context = () => store.context() }) {
 
 // ---------------------------------------------------------------- panels (Advanced folds)
 
-const KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks'];
-const KIND_TITLES = { sources: 'Sources (JSON)', cards: 'Cards (JSON)', dashboards: 'Dashboards (JSON)', themes: 'Themes (JSON)', webhooks: 'Webhooks (JSON)' };
+const KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks', 'menus'];
+const KIND_TITLES = { sources: 'Sources (JSON)', cards: 'Cards (JSON)', dashboards: 'Dashboards (JSON)', themes: 'Themes (JSON)', webhooks: 'Webhooks (JSON)', menus: 'Menus (JSON)' };
 
 async function settingsPanel(sec) {
   const { s } = await data();
@@ -735,7 +735,7 @@ export function route(hash, groups) {
   return { group: groups[0], panel: null, id: null };
 }
 
-const NOUNS = { sources: 'source', cards: 'card', dashboards: 'dashboard', themes: 'theme', webhooks: 'webhook' };
+const NOUNS = { sources: 'source', cards: 'card', dashboards: 'dashboard', themes: 'theme', webhooks: 'webhook', menus: 'menu' };
 const VERBS = { put: 'saving', delete: 'deleting', create: 'creating' };
 
 /** A backup entry (or undo result) in words: 'saving card "weather"', 'a settings change'. */

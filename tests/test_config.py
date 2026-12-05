@@ -238,7 +238,16 @@ class TestCrud(TmpStoreCase):
         self.store.secrets.set("tok", "hunter2")
         a = self.store.all()
         self.assertEqual(
-            set(a), {"settings", "sources", "cards", "dashboards", "themes", "webhooks"}
+            set(a),
+            {
+                "settings",
+                "sources",
+                "cards",
+                "dashboards",
+                "themes",
+                "webhooks",
+                "menus",
+            },
         )
         self.assertEqual(a["settings"]["theme"], "paper")
         self.assertEqual(a["settings"]["server"]["port"], 8088)
@@ -597,6 +606,74 @@ class TestValidateThemeWebhook(unittest.TestCase):
             self.assertNotEqual(errs("webhooks", o), [], o)
 
 
+class TestValidateMenu(unittest.TestCase):
+    def test_good_menu(self):
+        good = {
+            "id": "m",
+            "title": "{{card.title}}",
+            "items": [
+                {"label": "Refresh", "when": "source.id", "do": "refresh"},
+                {"label": "Open", "do": {"open": "/x"}, "confirm": True},
+                {"label": "Always", "when": True, "do": None},
+                {
+                    "from": {"action": "list", "args": {"n": 3}},
+                    "label": "{{entry.name}}",
+                    "do": {"menu": "global"},
+                },
+                {"from": {"action": "list"}, "label": "x", "do": "refresh"},
+            ],
+        }
+        self.assertEqual(errs("menus", good), [])
+        self.assertEqual(errs("menus", {"id": "m", "items": []}), [])
+
+    def test_errors(self):
+        item = {"label": "a", "do": "refresh"}
+        cases = [
+            ({"id": "m"}, "items must be a list"),
+            ({"id": "m", "items": {}}, "items must be a list"),
+            ({"id": "m", "items": [1]}, "items[0] must be an object"),
+            (
+                {"id": "m", "items": [item, {"do": 1}]},
+                "items[1].label must be a string",
+            ),
+            (
+                {"id": "m", "items": [{"label": 1, "do": 1}]},
+                "items[0].label must be a string",
+            ),
+            ({"id": "m", "items": [{"label": "a"}]}, "items[0].do is required"),
+            (
+                {"id": "m", "items": [dict(item, **{"from": {"action": 1}})]},
+                "items[0].from.action must be a string",
+            ),
+            (
+                {"id": "m", "items": [dict(item, **{"from": {}})]},
+                "items[0].from.action must be a string",
+            ),
+            (
+                {"id": "m", "items": [dict(item, **{"from": "list"})]},
+                "items[0].from must be an object",
+            ),
+            (
+                {
+                    "id": "m",
+                    "items": [dict(item, **{"from": {"action": "a", "args": []}})],
+                },
+                "items[0].from.args must be an object",
+            ),
+            (
+                {"id": "m", "items": [dict(item, when=1)]},
+                "items[0].when must be a string or boolean",
+            ),
+            (
+                {"id": "m", "items": [dict(item, confirm="yes")]},
+                "items[0].confirm must be a boolean",
+            ),
+            ({"id": "m", "title": 1, "items": []}, "title must be a string"),
+        ]
+        for obj, msg in cases:
+            self.assertIn(msg, errs("menus", obj), obj)
+
+
 class TestValidationError(unittest.TestCase):
     def test_carries_errors(self):
         e = ValidationError(["a", "b"])
@@ -605,7 +682,8 @@ class TestValidationError(unittest.TestCase):
 
     def test_exported_kinds(self):
         self.assertEqual(
-            config.KINDS, ("sources", "cards", "dashboards", "themes", "webhooks")
+            config.KINDS,
+            ("sources", "cards", "dashboards", "themes", "webhooks", "menus"),
         )
 
 

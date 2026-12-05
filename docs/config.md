@@ -12,7 +12,7 @@ Contents: [data dir](#data-dir) · [conventions](#conventions) · [sources](#sou
 [themes](#themes) · [rules and `when`](#rules-and-when) ·
 [gestures and actions](#gestures-and-actions) · [settings](#settings) ·
 [registry](#registry) ·
-[secrets](#secrets) · [webhooks](#webhooks) · [plugins](#plugins) ·
+[secrets](#secrets) · [webhooks](#webhooks) · [menus](#menus) · [plugins](#plugins) ·
 [limitations](#limitations)
 
 ## Data dir
@@ -26,6 +26,7 @@ DIR/
     dashboards/<id>.json
     themes/<id>.json
     webhooks/<id>.json
+    menus/<id>.json
     secrets.json               # mode 600, {name: value}; never backed up
     .backups/                  # the last 100 changes (manifest.jsonl, seq, <seq>-<kind>-<id>.json)
     .event-seq                 # event id counter (survives restarts)
@@ -594,6 +595,45 @@ failures pause the webhook (1 s doubling to 10 min). Event types: `source.change
 `source.error`, `action.done`, `action.failed`, `card.tap`, `screen.changed`,
 `show.dismissed`, `config.changed`, `album.added`, `album.removed`, `client.state`,
 `node.online`, `node.offline` (fields: `docs/api.md`).
+
+## Menus
+
+A menu is a panel of buttons (an action panel). Each item runs a normal
+[action](#gestures-and-actions) (`do`):
+
+```json
+{"id": "card", "title": "{{card.title}}",
+ "items": [
+   {"label": "Refresh", "when": "source.id", "do": "refresh"},
+   {"label": "Unfocus", "when": "card.focused", "do": "unfocus"},
+   {"label": "Focus", "when": "!card.focused", "do": "focus"},
+   {"label": "Hide until tomorrow", "do": "hide-until-tomorrow"},
+   {"label": "Edit card", "do": {"open": "/settings#cards/{{card.id}}"}},
+   {"label": "Menu…", "do": {"menu": "global"}}
+ ]}
+```
+
+| field | | |
+|---|---|---|
+| `title` | optional string | the panel heading (template) |
+| `items` | required list | the buttons, in order |
+| `items[].label` | required string | the button text (template) |
+| `items[].do` | required | any action (string, object or list) |
+| `items[].when` | optional string or boolean | show the item only when it holds (an [expression](#rules-and-when)) |
+| `items[].confirm` | optional boolean | ask before running `do` |
+| `items[].from` | optional `{"action": STRING, "args": {...}}` | see below |
+
+A `from` entry runs the named source action when the panel opens and adds one entry per
+result, with `entry` in its templates. `from.action` must be a string and `from.args`,
+when present, an object; the entry still needs `label` and `do`.
+
+Errors name the item, e.g. `items must be a list`, `items[2].label must be a string`,
+`items[0].do is required`, `items[0].from.action must be a string`.
+
+**The `card` menu** is the built-in card sheet. The server writes `menus/card.json`
+(the example above) on a home node's start whenever the file is missing, as a plain file,
+so there is no undo entry. It is not reserved: edit it or delete it like any other
+object. An existing file is never overwritten; a deleted one comes back on the next start.
 
 ## Plugins
 
