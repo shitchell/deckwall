@@ -380,6 +380,7 @@ import { createActions } from './actions.js';
 import { createChrome, dashboardSwitchToast } from './chrome.js';
 import { createEditMode } from './editmode.js';
 import { createPager } from './pager.js';
+import { parseDuration as durationMs } from './views/util.js';
 
 // Actions, chrome and edit mode reference each other; the closures resolve at call time.
 let chrome = null;
@@ -465,6 +466,14 @@ const pager = createPager({
   dashboards: () => store.get('config.dashboards') || {},
   go: (id) => actions.run({ dashboard: id }, store.context()),
   whenShown,
+  options: () => {
+    const sc = settings().screen || {};
+    return {
+      blur: sc.dashboardPagerBlur !== false,
+      background: sc.dashboardPagerBackground === 'solid' ? 'solid' : 'keep',
+      snapMs: durationMs(sc.dashboardPagerSnapMs, 220),
+    };
+  },
 });
 
 bindGestures({

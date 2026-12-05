@@ -124,6 +124,9 @@ class TestDefaults(unittest.TestCase):
                 "dashboardSwitchToast": "all",
                 "dashboardSwitchToastStack": False,
                 "dashboardPager": True,
+                "dashboardPagerBlur": True,
+                "dashboardPagerBackground": "keep",
+                "dashboardPagerSnapMs": "220ms",
             },
         )
 

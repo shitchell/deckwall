@@ -167,6 +167,11 @@ body::before {
   padding: var(--gap);
   gap: var(--gap);
   overflow: hidden;
+}
+
+/* settings.screen.dashboardPagerBackground = "solid": the incoming dashboard on the
+   theme's flat background instead of over the wallpaper. */
+#peek.solid {
   background: var(--bg);
 }
 
@@ -176,9 +181,9 @@ body::before {
   grid-auto-flow: row;
 }
 
-/* No backdrop blur while sliding: re-blurring every frame is what the K88's GPU can't
-   keep up with. */
-body.paging .card {
+/* settings.screen.dashboardPagerBlur = false: no backdrop blur while sliding (re-blurring
+   every frame is the costly part on weak GPUs). */
+body.paging-noblur .card {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }

@@ -322,10 +322,12 @@ async function main() {
         const pk = document.getElementById('peek');
         return { shown: getComputedStyle(pk).display !== 'none', cards: pk.querySelectorAll('.card').length,
           left: Math.round(pk.getBoundingClientRect().left), gridLeft: Math.round(document.getElementById('grid').getBoundingClientRect().left),
-          paging: document.body.classList.contains('paging') };
+          paging: document.body.classList.contains('paging'),
+          bg: getComputedStyle(pk).backgroundColor, noblur: document.body.classList.contains('paging-noblur') };
       });
       check(mid.shown && mid.cards > 0 && mid.paging, `mid-drag: the neighbour is rendered in #peek (${JSON.stringify(mid)})`);
       check(mid.gridLeft < -200 && mid.left < W && mid.left > 0, 'and both slide with the fingers');
+      check(mid.bg === 'rgba(0, 0, 0, 0)' && !mid.noblur, `by default the wallpaper shows through and the blur stays (${mid.bg}, noblur ${mid.noblur})`);
       await sleep(400); // slow: no flick
       await touch2('touchMove', p0.map(([x, y]) => [x - 60, y]));
       await sleep(200);

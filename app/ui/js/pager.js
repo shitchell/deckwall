@@ -1,7 +1,8 @@
 // Dashboard pager: a two-finger horizontal drag slides the shown dashboard aside and
 // pulls the neighbouring one in beside it, following the fingers; on release it snaps
 // to whichever is nearer (or was flicked toward). settings.screen.dashboardPager turns
-// it off (then two-finger swipes switch instantly through the gesture rules).
+// it off (then two-finger swipes switch instantly through the gesture rules); its
+// dashboardPagerBlur / Background / SnapMs siblings trade looks for speed.
 //
 // Only the shown dashboard and, during a drag, the one neighbour are rendered: the
 // neighbour lives in #peek with its own card elements, built when the drag starts and
@@ -11,7 +12,7 @@
 const SLOP_PX = 12; // horizontal travel before a two-finger move counts as a page drag
 const COMMIT_FRACTION = 1 / 3; // of the width
 const FLICK = 0.5; // px/ms
-const SNAP_MS = 220;
+const SNAP_MS = 220; // default; settings.screen.dashboardPagerSnapMs
 
 /** The next/previous dashboard after `current` (id order, wrapping, no `claude`), or null. */
 export function neighbourDashboard(dashboards, current, dir) {
@@ -38,12 +39,13 @@ export function pagerSettle({ dx, width, velocity = 0, dir = dx < 0 ? 'next' : '
 }
 
 /**
- * createPager({grid, peek, renderPeek(id), disposePeek(), current(), dashboards(), go(id), whenShown(id)})
+ * createPager({grid, peek, renderPeek(id), disposePeek(), current(), dashboards(), go(id), whenShown(id), options()})
+ *   options() -> {blur, background: 'keep'|'solid', snapMs} (settings.screen.dashboardPager*)
  *   renderPeek(id) fills #peek with dashboard `id`; disposePeek() empties it;
  *   go(id) switches dashboards; whenShown(id) resolves once #grid shows `id`.
  * -> {start(), move(dx, dy, t), end(), active()}
  */
-export function createPager({ grid, peek, renderPeek, disposePeek, current, dashboards, go, whenShown }) {
+export function createPager({ grid, peek, renderPeek, disposePeek, current, dashboards, go, whenShown, options = () => ({}) }) {
   let s = null; // {dir, target, dx, last: [{dx, t}], width}
 
   function place(dx) {
@@ -58,7 +60,8 @@ export function createPager({ grid, peek, renderPeek, disposePeek, current, dash
     grid.style.transform = peek.style.transform = '';
     grid.style.willChange = peek.style.willChange = '';
     peek.style.display = 'none';
-    document.body.classList.remove('paging');
+    peek.classList.remove('solid');
+    document.body.classList.remove('paging', 'paging-noblur');
     disposePeek();
     s = null;
   }
@@ -67,7 +70,11 @@ export function createPager({ grid, peek, renderPeek, disposePeek, current, dash
     const target = neighbourDashboard(dashboards(), current(), dir);
     if (!target || target === current()) return false;
     s = { dir, target, dx: 0, last: [], width: window.innerWidth, settling: false };
-    document.body.classList.add('paging'); // CSS: no backdrop blur while sliding
+    const o = options();
+    s.snapMs = Number.isFinite(o.snapMs) && o.snapMs >= 0 ? o.snapMs : SNAP_MS;
+    document.body.classList.add('paging');
+    document.body.classList.toggle('paging-noblur', o.blur === false);
+    peek.classList.toggle('solid', o.background === 'solid');
     renderPeek(target);
     peek.style.display = '';
     grid.style.willChange = peek.style.willChange = 'transform';
@@ -101,9 +108,9 @@ export function createPager({ grid, peek, renderPeek, disposePeek, current, dash
       const velocity = a && b && b.t > a.t ? (b.dx - a.dx) / (b.t - a.t) : 0;
       const verdict = pagerSettle({ dx: s.dx, width: s.width, velocity, dir: s.dir });
       const final = verdict === 'commit' ? (s.dir === 'next' ? -s.width : s.width) : 0;
-      grid.style.transition = peek.style.transition = `transform ${SNAP_MS}ms ease-out`;
+      grid.style.transition = peek.style.transition = `transform ${s.snapMs}ms ease-out`;
       place(final);
-      await new Promise((r) => setTimeout(r, SNAP_MS + 20));
+      await new Promise((r) => setTimeout(r, s.snapMs + 20));
       if (verdict === 'commit') {
         // The peek now covers the screen; switch, and drop it once #grid shows the target.
         const target = s.target;

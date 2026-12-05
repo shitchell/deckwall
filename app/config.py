@@ -112,6 +112,9 @@ DEFAULT_SETTINGS = {
         "dashboardSwitchToastStack": False,
         # A two-finger drag slides between dashboards, following the fingers (pager.js).
         "dashboardPager": True,
+        "dashboardPagerBlur": True,  # keep backdrop blur while sliding
+        "dashboardPagerBackground": "keep",  # or "solid": flat theme colour behind the incoming dashboard
+        "dashboardPagerSnapMs": "220ms",  # the snap/spring-back animation
     },
     # Long-press edit mode: on/off, and what a drop onto another card does ("swap" or "refuse").
     "layoutEdit": {"enabled": True, "collision": "swap"},
