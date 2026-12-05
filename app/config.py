@@ -106,7 +106,11 @@ DEFAULT_SETTINGS = {
         {"gesture": "tap", "when": "ui.focused && !card.focused", "do": "unfocus"},
     ],
     # dashboardSwitchToast: show the dashboard's title on a switch: "all", "manual" (by hand only), "off"
-    "screen": {"manualHold": "30m", "dashboardSwitchToast": "all"},
+    "screen": {
+        "manualHold": "30m",
+        "dashboardSwitchToast": "all",
+        "dashboardSwitchToastStack": False,
+    },
     # Long-press edit mode: on/off, and what a drop onto another card does ("swap" or "refuse").
     "layoutEdit": {"enabled": True, "collision": "swap"},
     "show": {"defaultTtl": "15m", "history": 20},

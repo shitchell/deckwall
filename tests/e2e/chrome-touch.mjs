@@ -319,6 +319,21 @@ async function main() {
     check(toastText.includes(after), `the switch toasts the new dashboard (${toastText})`);
     await swipe2(320);
     check(await waitFor(async () => (await dashNow()) === before), 'a two-finger swipe right switches back');
+    // Rapid switches: one toast, updated in place (unless dashboardSwitchToastStack).
+    const toasts = () => page.evaluate(() => [...document.querySelectorAll('.chrome-toast')].map((t) => t.textContent));
+    await sleep(4500); // let earlier toasts expire
+    for (const d of ['photos', 'work', 'photos']) await api('POST', '/api/screen', { dashboard: d });
+    await waitFor(async () => (await dashNow()) === 'photos');
+    await sleep(300);
+    const one = await toasts();
+    check(one.length === 1 && one[0] === 'photos', `rapid switches leave one toast (${JSON.stringify(one)})`);
+    await api('PATCH', '/api/config/settings', { screen: { dashboardSwitchToastStack: true } });
+    await sleep(4500);
+    for (const d of ['work', 'photos']) await api('POST', '/api/screen', { dashboard: d });
+    await waitFor(async () => (await dashNow()) === 'photos');
+    await sleep(300);
+    check((await toasts()).length === 2, `with dashboardSwitchToastStack they stack (${JSON.stringify(await toasts())})`);
+    await api('PATCH', '/api/config/settings', { screen: { dashboardSwitchToastStack: false } });
     await api('POST', '/api/screen', { dashboard: 'main' });
     await waitFor(async () => (await dashNow()) === 'main');
     await settled();

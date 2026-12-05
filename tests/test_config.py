@@ -118,7 +118,12 @@ class TestDefaults(unittest.TestCase):
         )
         self.assertEqual(d["show"], {"defaultTtl": "15m", "history": 20})
         self.assertEqual(
-            d["screen"], {"manualHold": "30m", "dashboardSwitchToast": "all"}
+            d["screen"],
+            {
+                "manualHold": "30m",
+                "dashboardSwitchToast": "all",
+                "dashboardSwitchToastStack": False,
+            },
         )
 
 

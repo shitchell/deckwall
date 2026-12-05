@@ -312,7 +312,7 @@ function dragToClose(sources, panel, axis, sign, onClose) {
 
 const SHOW_CARD = { id: 'show', view: 'text', options: {} };
 
-/** createChrome({store, run}) -> {toast(text), openMenu(kind, ctx), closeMenu() -> consumed Back}. */
+/** createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), closeMenu() -> consumed Back}. */
 export function createChrome({ store, run, win = window }) {
   const settings = () => store.get('config.settings') || {};
 
@@ -387,12 +387,24 @@ export function createChrome({ store, run, win = window }) {
 
   // ---- toasts ----
 
-  function toast(text) {
+  // toast(text, {key}): a toast with a key replaces the one showing with the same key
+  // (new text, timer restarted) instead of stacking, e.g. rapid dashboard switches.
+  const keyed = new Map(); // key -> {el, timer}
+  function toast(text, opts = {}) {
+    const key = opts && opts.key;
+    const live = key ? keyed.get(key) : null;
+    if (live && live.el.isConnected) {
+      live.el.textContent = String(text);
+      clearTimeout(live.timer);
+      live.timer = setTimeout(() => { live.el.remove(); keyed.delete(key); }, TOAST_MS);
+      return;
+    }
     const t = el('div', 'chrome-toast surface-3 elevation-3 type-body', 'toast', text);
     applyStyle(t, resolve_merge(settings().chrome?.toast, store.context()));
     toasts.append(t);
     while (toasts.children.length > TOAST_MAX) toasts.firstChild.remove();
-    setTimeout(() => t.remove(), TOAST_MS);
+    const timer = setTimeout(() => { t.remove(); if (key) keyed.delete(key); }, TOAST_MS);
+    if (key) keyed.set(key, { el: t, timer });
   }
 
   // ---- drawer + sheet ----

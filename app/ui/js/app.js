@@ -140,7 +140,8 @@ function renderAll() {
     manual: !!ctx.screen?.manual,
     dashboards: store.get('config.dashboards') || {},
   });
-  if (said && chrome) chrome.toast(said);
+  // One switch toast at a time (replaced in place), unless settings stack them.
+  if (said && chrome) chrome.toast(said, settings().screen?.dashboardSwitchToastStack ? {} : { key: 'dashboard-switch' });
   currentDashboard = dashId;
 
   applyTheme(dash, ctx);

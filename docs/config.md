@@ -515,6 +515,7 @@ where the default is an object means "use the default".
 | `layoutEdit.enabled` | `true` | long-press edit mode on/off |
 | `layoutEdit.collision` | `"swap"` | a card moved onto another: `swap` or `refuse` |
 | `screen.dashboardSwitchToast` | `"all"` | toast the dashboard's title on a switch: `all`, `manual` (by hand only) or `off` |
+| `screen.dashboardSwitchToastStack` | `false` | `false`: rapid switches update one toast in place; `true`: one toast per switch |
 | `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
 | `photos.fit` | `"cover"` | `cover` (fill, cropping) or `contain` (show the whole photo) for slideshow cards (not `image` cards); see [photo fit](#photo-fit) |
 | `photos.letterbox` | `"black"` | with `contain`: `black`, `transparent` or `blur` (a blurred copy of the photo) |

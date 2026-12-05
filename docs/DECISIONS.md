@@ -539,6 +539,12 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (LAN-only operation as an imminent priority, then "can you do the lan changes next? deploy, shell, etc...? that way i can unplug the tablet while development continues :)"); orchestrator (Claude) for the mechanisms.
 * **Rationale**: as quoted. Orchestrator: the fingerprint survives the reconnect race that a one-off reload event would lose; sshd keeps working across reboots, adb over Wi-Fi does not.
 
+### One dashboard-switch toast at a time (configurable)
+* **Status**: Accepted
+* **Decision**: `chrome.toast(text, {key})` replaces a showing toast with the same key (new text, timer restarted). The switch toast uses a key, so rapid switches show one toast naming the latest dashboard; `settings.screen.dashboardSwitchToastStack` (default `false`) brings back one toast per switch.
+* **Decided by**: Shaun.
+* **Rationale**: "can we have the dashboard switch toast be one and unique? if I rapidly switch, it presently shows stacking toasts. but let's also make it a config :)"
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables
