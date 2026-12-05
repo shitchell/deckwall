@@ -123,6 +123,7 @@ class TestDefaults(unittest.TestCase):
                 "manualHold": "30m",
                 "dashboardSwitchToast": "all",
                 "dashboardSwitchToastStack": False,
+                "dashboardPager": True,
             },
         )
 

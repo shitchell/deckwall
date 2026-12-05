@@ -309,6 +309,31 @@ async function main() {
     }
     const dashNow = () => page.evaluate(() => document.body.dataset.dashboard);
     const before = await dashNow();
+    // The pager: mid-drag the neighbour shows in #peek beside the grid; a short drag
+    // springs back, a long one lands on the neighbour.
+    {
+      const p0 = [[W / 2 - 60, H / 2], [W / 2 + 60, H / 2 + 30]];
+      await touch2('touchStart', p0);
+      for (let i = 1; i <= 8; i++) {
+        await sleep(40);
+        await touch2('touchMove', p0.map(([x, y]) => [x - 30 * i, y]));
+      }
+      const mid = await page.evaluate(() => {
+        const pk = document.getElementById('peek');
+        return { shown: getComputedStyle(pk).display !== 'none', cards: pk.querySelectorAll('.card').length,
+          left: Math.round(pk.getBoundingClientRect().left), gridLeft: Math.round(document.getElementById('grid').getBoundingClientRect().left),
+          paging: document.body.classList.contains('paging') };
+      });
+      check(mid.shown && mid.cards > 0 && mid.paging, `mid-drag: the neighbour is rendered in #peek (${JSON.stringify(mid)})`);
+      check(mid.gridLeft < -200 && mid.left < W && mid.left > 0, 'and both slide with the fingers');
+      await sleep(400); // slow: no flick
+      await touch2('touchMove', p0.map(([x, y]) => [x - 60, y]));
+      await sleep(200);
+      await touch2('touchEnd', []);
+      await sleep(500);
+      const back = await page.evaluate(() => ({ dash: document.body.dataset.dashboard, peek: getComputedStyle(document.getElementById('peek')).display, cards: document.getElementById('peek').children.length }));
+      check(back.dash === before && back.peek === 'none' && back.cards === 0, `a short drag springs back and the peek is torn down (${JSON.stringify(back)})`);
+    }
     await swipe(W / 2 + 200, H / 2, W / 2 - 200, H / 2);
     await sleep(400);
     check((await dashNow()) === before, `a one-finger swipe leaves the dashboard alone (${before})`);

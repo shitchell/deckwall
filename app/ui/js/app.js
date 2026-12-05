@@ -147,6 +147,7 @@ function renderAll() {
   applyTheme(dash, ctx);
   fps.set(fpsWanted(location.search, settings()));
   document.body.classList.toggle('bare', !!dash?.bare);
+  grid.classList.toggle('bare', !!dash?.bare); // card rules are scoped to the grid (the pager's #peek has its own)
   document.body.dataset.dashboard = dashId ?? '';
   document.body.dataset.focusMode = settings().focus?.mode || 'zoom';
 
@@ -378,6 +379,7 @@ import { bindGestures } from './gestures.js';
 import { createActions } from './actions.js';
 import { createChrome, dashboardSwitchToast } from './chrome.js';
 import { createEditMode } from './editmode.js';
+import { createPager } from './pager.js';
 
 // Actions, chrome and edit mode reference each other; the closures resolve at call time.
 let chrome = null;
@@ -406,6 +408,74 @@ editMode = createEditMode({
   openSheet: (id) => chrome.openMenu('card', cardContext(id)),
   currentDashboard: () => currentDashboard,
 });
-bindGestures({ store, cardContext, run: actions.run, openUrl: actions.open, onCardTap: actions.reportTap });
+// ---- the dashboard pager: the neighbour renders into #peek only while dragging ----
+const peek = document.createElement('main');
+peek.id = 'peek';
+peek.style.display = 'none';
+peek.setAttribute('aria-hidden', 'true');
+grid.after(peek);
+
+function renderPeek(id) {
+  const dash = store.get(`config.dashboards.${id}`) || null;
+  const cards = store.get('config.cards') || {};
+  const layout = computeLayout(dash, store.context().orientation, cards);
+  peek.classList.toggle('autoflow', layout.autoflow);
+  peek.classList.toggle('bare', !!dash?.bare);
+  peek.style.gridTemplateColumns = layout.grid ? `repeat(${layout.grid[0]}, minmax(0, 1fr))` : '';
+  peek.style.gridTemplateRows = layout.grid ? `repeat(${layout.grid[1]}, minmax(0, 1fr))` : '';
+  for (const item of layout.items) {
+    const card = cards[item.id];
+    if (!card) continue;
+    const el = document.createElement('div');
+    placeEl(el, item);
+    peek.append(el);
+    // Like drawCard, minus the ticker and the visible-sources report: a peek is brief.
+    const ctx = cardContext(card.id);
+    ctx.photos = settings().photos;
+    const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
+    try {
+      renderCard(el, shown, ctx);
+    } catch (e) {
+      resetCard(el, `error: ${e.message}`);
+    }
+  }
+}
+
+function disposePeek() {
+  for (const el of peek.children) disposeCard(el);
+  peek.replaceChildren();
+}
+
+function whenShown(id, timeout = 2000) {
+  const t0 = performance.now();
+  return new Promise((resolve) => {
+    (function check() {
+      if (currentDashboard === id || performance.now() - t0 > timeout) requestAnimationFrame(() => resolve());
+      else requestAnimationFrame(check);
+    })();
+  });
+}
+
+const pager = createPager({
+  grid,
+  peek,
+  renderPeek,
+  disposePeek,
+  current: () => currentDashboard,
+  dashboards: () => store.get('config.dashboards') || {},
+  go: (id) => actions.run({ dashboard: id }, store.context()),
+  whenShown,
+});
+
+bindGestures({
+  store, cardContext, run: actions.run, openUrl: actions.open, onCardTap: actions.reportTap,
+  pager: {
+    // Off with settings.screen.dashboardPager = false, while focused or editing a layout.
+    enabled: () => settings().screen?.dashboardPager !== false && store.get('ui.focus') == null && !editMode.active(),
+    move: (dx, dy, t) => pager.move(dx, dy, t),
+    end: () => pager.end(),
+    active: () => pager.active(),
+  },
+});
 // Android Back arrives as popstate (focus pushes a history entry): close a menu, else unfocus.
 window.addEventListener('popstate', () => actions.back());

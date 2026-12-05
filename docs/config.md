@@ -516,6 +516,7 @@ where the default is an object means "use the default".
 | `layoutEdit.collision` | `"swap"` | a card moved onto another: `swap` or `refuse` |
 | `screen.dashboardSwitchToast` | `"all"` | toast the dashboard's title on a switch: `all`, `manual` (by hand only) or `off` |
 | `screen.dashboardSwitchToastStack` | `false` | `false`: rapid switches update one toast in place; `true`: one toast per switch |
+| `screen.dashboardPager` | `true` | a two-finger horizontal drag slides the neighbouring dashboard in, following the fingers, and snaps on release (past a third of the width, or a flick); `false`: two-finger swipes switch at once through the gesture rules |
 | `show.defaultTtl`, `show.history` | `"15m"`, `20` | show overlay lifetime / history length |
 | `photos.fit` | `"cover"` | `cover` (fill, cropping) or `contain` (show the whole photo) for slideshow cards (not `image` cards); see [photo fit](#photo-fit) |
 | `photos.letterbox` | `"black"` | with `contain`: `black`, `transparent` or `blur` (a blurred copy of the photo) |

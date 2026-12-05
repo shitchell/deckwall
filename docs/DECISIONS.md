@@ -545,6 +545,16 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun.
 * **Rationale**: "can we have the dashboard switch toast be one and unique? if I rapidly switch, it presently shows stacking toasts. but let's also make it a config :)"
 
+### A two-finger drag slides between dashboards (pager), only the neighbour rendered
+* **Status**: Accepted
+* **Decision**:
+  - With `settings.screen.dashboardPager` (default `true`), a horizontal two-finger drag moves the shown dashboard with the fingers and pulls the neighbouring one in beside it; on release it commits past a third of the width or on a flick (0.5 px/ms), else springs back. Off, two-finger swipes switch at once through the gesture rules.
+  - Only the shown dashboard is normally rendered. During a drag the neighbour renders into `#peek` with its own card elements (no ticker, no source reports) and is disposed afterwards (views destroyed, `display: none`), so at most two dashboards are live, and only while dragging.
+  - Backdrop blur is off while sliding (`body.paging`). Bare-dashboard card rules are scoped to the container (`#grid.bare`, `#peek.bare`).
+  - Next/previous follow the dashboard on screen (rules included), in id order: one `neighbourDashboard()` for the pager and the `dashboard: next|prev` action.
+* **Decided by**: Shaun (finger-following with a snap; `display: none` for off-screen dashboards); orchestrator (Claude) for the peek container, thresholds and blur-off.
+* **Rationale**: "how hard would it be to have the two finger swipe slide the present dash out of view and the next dash into view? like they're multiple side-by-side views that I'm scrolling between" / "can we have display set to none for all dashboards except once they come into view? to reduce performance issues?" / "I kinda prefer B with a snap into place once your finger is removed. I'd be curious to see what the performance looks like". Orchestrator: `display: none` skips layout and paint; `visibility: hidden` still lays out, and `opacity: 0` still rasterises.
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

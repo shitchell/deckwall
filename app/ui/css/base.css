@@ -148,9 +148,39 @@ body::before {
   color: var(--muted);
 }
 
-body.bare #grid {
+#grid.bare,
+#peek.bare {
   padding: 0;
   gap: 0;
+}
+
+/* The neighbouring dashboard during a two-finger drag (js/pager.js): a second grid,
+   beside #grid, shown only while paging. */
+#peek {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  width: 100vw;
+  height: 100vh;
+  padding: var(--gap);
+  gap: var(--gap);
+  overflow: hidden;
+  background: var(--bg);
+}
+
+#peek.autoflow {
+  grid-template-columns: repeat(var(--auto-cols), minmax(0, 1fr));
+  grid-auto-rows: minmax(var(--auto-row), 1fr);
+  grid-auto-flow: row;
+}
+
+/* No backdrop blur while sliding: re-blurring every frame is what the K88's GPU can't
+   keep up with. */
+body.paging .card {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* ---- cards ---- */
@@ -223,7 +253,8 @@ body.bare #grid {
 
 /* Bare (photo frame) dashboards: full-bleed, and never a blur behind a full-screen
    slideshow. */
-body.bare .card {
+#grid.bare > .card,
+#peek.bare > .card {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -233,7 +264,8 @@ body.bare .card {
 }
 
 /* A see-through letterbox on a bare dashboard shows the dashboard background. */
-body.bare .card[data-letterbox="transparent"] {
+#grid.bare > .card[data-letterbox="transparent"],
+#peek.bare > .card[data-letterbox="transparent"] {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -249,7 +281,8 @@ body.bare .card[data-letterbox="transparent"] {
   text-overflow: ellipsis;
 }
 
-body.bare .card-title {
+#grid.bare > .card .card-title,
+#peek.bare > .card .card-title {
   display: none;
 }
 

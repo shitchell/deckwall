@@ -110,6 +110,8 @@ DEFAULT_SETTINGS = {
         "manualHold": "30m",
         "dashboardSwitchToast": "all",
         "dashboardSwitchToastStack": False,
+        # A two-finger drag slides between dashboards, following the fingers (pager.js).
+        "dashboardPager": True,
     },
     # Long-press edit mode: on/off, and what a drop onto another card does ("swap" or "refuse").
     "layoutEdit": {"enabled": True, "collision": "swap"},

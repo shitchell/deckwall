@@ -155,7 +155,8 @@ textarea {
   transition: none;
 }
 
-body.bare .card::after {
+#grid.bare > .card::after,
+#peek.bare > .card::after {
   display: none;
 }
 

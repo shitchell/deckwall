@@ -253,7 +253,7 @@ export function itemFromElement(el, data) {
  * in a focused card they go through openUrl (the `open` action's checks), elsewhere
  * a tap is just a gesture.
  */
-export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCardTap = () => {} }) {
+export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCardTap = () => {}, pager = null }) {
   const settings = () => store.get('config.settings') || {};
   let rec = null;
   let recKey = '';
@@ -299,14 +299,37 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
   // cancel pointers); the pointer recogniser ignores multi-touch on purpose.
   let two = null; // {starts, t0, last, target}
   const pts2 = (e) => [...e.touches].slice(0, 2).map((t) => ({ x: t.clientX, y: t.clientY }));
+  // With the pager on (settings.screen.dashboardPager), a horizontal two-finger drag
+  // follows the fingers live (pager.js) instead of switching on release.
+  const inChrome = (t) => !!(t && t.closest && t.closest('[data-chrome], dialog'));
   document.addEventListener('touchstart', (e) => {
-    if (e.touches.length === 2) two = { starts: pts2(e), t0: e.timeStamp, last: pts2(e), target: e.target };
-    else if (e.touches.length > 2) two = null;
+    if (e.touches.length === 2) {
+      two = { starts: pts2(e), t0: e.timeStamp, last: pts2(e), target: e.target, paging: false, decided: false };
+    } else if (e.touches.length > 2) two = null;
   }, { passive: true, capture: true });
   document.addEventListener('touchmove', (e) => {
-    if (two && e.touches.length === 2) two.last = pts2(e);
+    if (!two || e.touches.length !== 2) return;
+    two.last = pts2(e);
+    if (!pager || two.decided || inChrome(two.target)) return;
+    if (!two.paging && !pager.enabled()) {
+      two.decided = true;
+      return;
+    }
+    const dx = (two.last[0].x - two.starts[0].x + two.last[1].x - two.starts[1].x) / 2;
+    const dy = (two.last[0].y - two.starts[0].y + two.last[1].y - two.starts[1].y) / 2;
+    const r = pager.move(dx, dy, e.timeStamp);
+    if (r === 'next' || r === 'prev') two.paging = true;
+    else if (r === 'none') two.decided = true; // vertical, or nowhere to go: leave it be
   }, { passive: true, capture: true });
   document.addEventListener('touchend', (e) => {
+    if (two && two.paging) {
+      // A lifted finger ends the page drag (snap, or spring back); no swipe rule runs.
+      if (!e.touches.length || e.touches.length === 1) {
+        two = null;
+        pager.end();
+      }
+      return;
+    }
     if (!two || e.touches.length) return; // wait for the last finger
     const s = twoFingerSwipe(two.starts, two.last, e.timeStamp - two.t0, Number(settings().swipeMinPx) || 60);
     const at = two.starts[0];
@@ -316,7 +339,10 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
       handle({ type: 'swipe', fingers: 2, dir: s.dir, x: at.x, y: at.y, target });
     }
   }, { passive: true, capture: true });
-  document.addEventListener('touchcancel', () => (two = null), { passive: true, capture: true });
+  document.addEventListener('touchcancel', () => {
+    if (two && two.paging) pager.end();
+    two = null;
+  }, { passive: true, capture: true });
 
   // The circle gesture has its own tracker (see circle.js); it is on while any rule
   // (global or card) uses it.

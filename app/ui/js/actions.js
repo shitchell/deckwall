@@ -3,6 +3,7 @@
 // `run` never throws: failures become toasts. `js` actions run only when `trusted`
 // (the rule came from settings), never from cards or show payloads.
 import { render_obj, render } from './template.js';
+import { neighbourDashboard } from './pager.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -57,11 +58,8 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
 
   function dashboardTarget(which) {
     if (which !== 'next' && which !== 'prev') return which;
-    const ids = Object.keys(store.get('config.dashboards') || {}).filter((id) => id !== 'claude').sort();
-    if (!ids.length) return null;
-    const i = ids.indexOf(store.get('screen.dashboard'));
-    const step = which === 'next' ? 1 : -1;
-    return ids[(i < 0 ? 0 : i + step + ids.length) % ids.length];
+    // From the dashboard on screen (rules included), not only a manual choice.
+    return neighbourDashboard(store.get('config.dashboards'), store.context().dashboard?.id, which);
   }
 
   async function dashboard(which) {
