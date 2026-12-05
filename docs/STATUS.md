@@ -25,6 +25,16 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 **LAN-only operation of the K88** (done 2026-12-04)
 - Deploys, a shell and logs go over ssh (Termux sshd :8022, started at boot): `k88-tablet/tablet/deploy`, `tablet/tx`. Screens reload themselves after a deploy that changes the UI. Screenshots and starting Fully use adb over Wi-Fi (`tablet/shot`, `tablet/adbw`), which needs USB once after each reboot (`adb tcpip 5555`).
 
+**Dashboard pager: optimise later** (Shaun, 2026-12-04: "a little noticeably laggy but acceptable. I'd like to play with more of this in the future and see what we can do to optimize it")
+- Measure first: log frame times during a drag (the fps overlay's data) to the server, with blur on/off and keep/solid, on the K88.
+- Ideas, cheapest first:
+  - build the neighbour on the two-finger `touchstart`, not on the first move;
+  - `contain: layout paint` on cards and on `#peek`;
+  - a smaller blur radius while sliding (rather than none);
+  - promote card layers only during the drag;
+  - throttle `touchmove` handling to one transform per animation frame;
+  - skip re-rendering `#grid` while paging.
+
 **Laptop servers**
 - *(Done 2026-12-04)* The work satellite runs as the systemd user service `deckwall-satellite` (`~/.config/systemd/user/deckwall-satellite.service`, `Restart=on-failure`, linger enabled), from the repo checkout. It starts at boot without a login. After changing satellite code: `systemctl --user restart deckwall-satellite`. Logs: `journalctl --user -u deckwall-satellite`, plus `logs/` in the data dir.
 - The home stand-in (`127.0.0.1:8088`, `~/.local/share/deckwall-home`) still runs under `nohup` and won't survive a reboot. It is no longer needed now the tablet is live.
