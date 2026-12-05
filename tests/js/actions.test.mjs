@@ -28,13 +28,14 @@ function setup({ fail = null, status = 400 } = {}) {
   let release;
   const gate = new Promise((r) => { release = r; });
   const api = {
+    result: undefined,
     async send(method, path, body) {
       calls.push({ method, path, body });
       if (fail) {
         await gate;
         throw new ApiError(fail, status);
       }
-      return { ok: true };
+      return this.result === undefined ? { ok: true } : { ok: true, result: this.result };
     },
   };
   const toasts = [];
@@ -62,7 +63,7 @@ function setup({ fail = null, status = 400 } = {}) {
     },
     win,
   });
-  return { store, actions, calls, toasts, menus, menu, opened, hist, win, timers, release };
+  return { store, actions, api, calls, toasts, menus, menu, opened, hist, win, timers, release };
 }
 
 const TODO = [
@@ -310,4 +311,43 @@ test('store get/set refuse prototype paths', () => {
   assert.equal({}.polluted, undefined);
   assert.equal(store.get('ui.__proto__'), undefined);
   assert.equal(store.get('config.constructor'), undefined);
+});
+
+test('hide-until-tomorrow hides the context card until midnight; unfocuses first when focused', async () => {
+  const s = setup();
+  withTodo(s);
+  await s.actions.run('hide-until-tomorrow', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  assert.equal(s.store.get('ui.hidden.todo'), true);
+  assert.equal(s.hist.includes('back'), false, 'not focused: no unfocus');
+  // Reverts at the next local midnight (a full day at most).
+  s.timers.advance(24 * 3600000 + 1000);
+  assert.equal(s.store.get('ui.hidden.todo'), undefined);
+
+  await s.actions.run('focus', s.store.cardContext({ id: 'todo', source: 'todo' }));
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' });
+  assert.equal(ctx.card.focused, true);
+  await s.actions.run('hide-until-tomorrow', ctx);
+  assert.equal(s.store.get('ui.focus'), null, 'unfocused');
+  assert.ok(s.hist.includes('back'), 'focus history entry popped');
+  assert.equal(s.store.get('ui.hidden.todo'), true);
+
+  // No card in the context: a no-op (no toast, nothing set).
+  const before = s.toasts.length;
+  await s.actions.run('hide-until-tomorrow', s.store.context());
+  assert.equal(s.toasts.length, before);
+});
+
+test('run returns a source action\'s result (the response body\'s `result`)', async () => {
+  const s = setup();
+  withTodo(s);
+  s.api.result = [{ id: 'a' }, { id: 'b' }];
+  const out = await s.actions.run({ action: 'list' }, s.store.cardContext({ id: 'todo', source: 'todo' }));
+  assert.deepEqual(out, [{ id: 'a' }, { id: 'b' }]);
+  // A failure toasts and returns undefined.
+  const f = setup({ fail: 'nope' });
+  withTodo(f);
+  const p = f.actions.run({ action: 'list' }, f.store.cardContext({ id: 'todo', source: 'todo' }));
+  f.release();
+  assert.equal(await p, undefined);
+  assert.deepEqual(f.toasts, ['nope']);
 });

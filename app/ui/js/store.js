@@ -179,7 +179,7 @@ export function createStore({
   function cardContext(card, extra = {}) {
     const v = (card?.source != null && state.values?.[card.source]) || {};
     return context({
-      card: { id: card?.id ?? null },
+      card: { id: card?.id ?? null, title: card?.title ?? null },
       data: v.value ?? null,
       source: { id: card?.source ?? null, state: v.state ?? null, error: v.error ?? null, at: v.at ?? null },
       ...extra,

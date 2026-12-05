@@ -12,6 +12,7 @@ import { resolve_merge } from './rules.js';
 import { renderCard, disposeCard, resolveClaude, applyStyle } from './card.js';
 import { parseDuration } from './views/util.js';
 import { EDGE_PX } from './gestures.js';
+import { expandMenu, fromItems } from './menus.js';
 
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const TOAST_MS = 4000;
@@ -21,6 +22,7 @@ const HOT_MS = 3000;
 export const MIN_FOCUS_MARGIN = 48;
 const DRAG_SLOP_PX = 10;
 const POP_FALLBACK_MS = 600;
+const CONFIRM_MS = 3000;
 
 /**
  * When the show overlay expires, in epoch ms (null when pinned).
@@ -56,7 +58,7 @@ export function msUntilMidnight(now = new Date()) {
   return next.getTime() - now.getTime();
 }
 
-/** [{label, do}] for the card sheet. */
+/** [{label, do}] for the card sheet when there is no `menus/card` config (the built-in fallback). */
 export function menuItems(kind, ctx, config = {}, now = new Date()) {
   if (kind !== 'card') return [];
   const id = ctx.card?.id;
@@ -312,7 +314,11 @@ function dragToClose(sources, panel, axis, sign, onClose) {
 
 const SHOW_CARD = { id: 'show', view: 'text', options: {} };
 
-/** createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), closeMenu() -> consumed Back}. */
+/**
+ * createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), closeMenu() -> consumed Back}.
+ * openMenu kind: 'global' = the drawer; anything else is a menu id (config.menus) shown
+ * in the bottom sheet ('card' = the card sheet, built in when there is no menus/card).
+ */
 export function createChrome({ store, run, win = window }) {
   const settings = () => store.get('config.settings') || {};
 
@@ -583,26 +589,94 @@ export function createChrome({ store, run, win = window }) {
     drawerStatus.replaceChildren(...st);
   }
 
-  function renderSheet(ctx) {
-    const card = store.get(`config.cards.${ctx.card.id}`);
-    sheetTitle.textContent = card?.title || ctx.card.id;
-    const items = menuItems('card', ctx, store.get('config') || {});
-    sheetItems.replaceChildren(...items.map((item) => {
+  // Each sheet render gets a token: a `from` list that resolves after the sheet was
+  // re-rendered (closed and opened again, another menu) is dropped.
+  let sheetSeq = 0;
+
+  /** Sheet buttons for expanded entries: loading/error entries are disabled; confirm needs two taps. */
+  function sheetButtons(entries, ctx) {
+    return entries.map((item) => {
       const b = button('chrome-item ripple', item.label);
-      // The global menu gets a fresh context; card items keep the card's.
-      b.addEventListener('click', () => choose(item.do, () => (item.do?.menu === 'global' ? store.context() : ctx)));
+      if (item.loading || item.error) {
+        b.disabled = true;
+        b.classList.add(item.error ? 'error' : 'loading');
+        return b;
+      }
+      let armed = null; // confirm timer after the first tap
+      b.addEventListener('click', () => {
+        if (item.confirm && armed === null) {
+          b.textContent = 'Tap again to confirm';
+          b.classList.add('confirming');
+          armed = setTimeout(() => {
+            armed = null;
+            b.textContent = item.label;
+            b.classList.remove('confirming');
+          }, CONFIRM_MS);
+          return;
+        }
+        if (armed !== null) clearTimeout(armed);
+        armed = null;
+        // The global menu gets a fresh context; card items keep the card's.
+        choose(item.do, () => (item.do?.menu === 'global' ? store.context() : ctx));
+      });
       return b;
-    }));
+    });
+  }
+
+  const cardTitle = (ctx) => (ctx?.card?.id ? store.get(`config.cards.${ctx.card.id}`)?.title || ctx.card.id : '');
+
+  /** The built-in card sheet (no menus/card config). */
+  function renderBuiltinSheet(ctx) {
+    sheetSeq += 1;
+    sheetTitle.textContent = cardTitle(ctx);
+    sheetItems.replaceChildren(...sheetButtons(menuItems('card', ctx, store.get('config') || {}), ctx));
+  }
+
+  /** A configured menu: entries now, `from` lists filled in as their source actions return. */
+  function renderMenuSheet(id, def, ctx) {
+    const token = ++sheetSeq;
+    const results = {};
+    const draw = () => {
+      const { title, entries } = expandMenu(def, ctx, results);
+      sheetTitle.textContent = title || cardTitle(ctx) || id;
+      sheetItems.replaceChildren(...sheetButtons(entries, ctx));
+    };
+    draw();
+    for (const f of fromItems(def, ctx)) {
+      // run() toasts failures and resolves to undefined; it returns the action's result.
+      Promise.resolve()
+        .then(() => run({ action: f.action, args: f.args }, ctx))
+        .then((res) => {
+          if (Array.isArray(res)) results[f.index] = res;
+          else results[f.index] = { error: res === undefined ? 'action failed' : 'no list returned' };
+        }, (e) => {
+          results[f.index] = { error: (e && e.message) || String(e) };
+        })
+        .then(() => {
+          if (token === sheetSeq) draw();
+        });
+    }
   }
 
   function openMenu(kind, ctx) {
-    const k = kind === 'card' && ctx?.card?.id ? 'card' : 'global';
-    if (k === 'card') {
-      renderSheet(ctx);
-    } else {
+    if (kind == null || kind === 'global' || (kind === 'card' && !ctx?.card?.id)) {
       renderDrawer();
+      menus.open('global', ctx);
+      return;
     }
-    menus.open(k, ctx);
+    const id = String(kind);
+    const c = ctx || store.context();
+    const defs = store.get('config.menus');
+    const def = defs && Object.prototype.hasOwnProperty.call(defs, id) ? defs[id] : null;
+    if (def && typeof def === 'object' && !Array.isArray(def)) {
+      renderMenuSheet(id, def, c);
+    } else if (id === 'card') {
+      renderBuiltinSheet(c);
+    } else {
+      toast(`no menu "${id}"`);
+      return;
+    }
+    menus.open('card', c);
   }
 
   // A long-press opens the sheet under a finger that is still down; on release the

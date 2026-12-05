@@ -213,6 +213,18 @@ body.chrome-focused .chrome-edge {
   font-weight: 600;
 }
 
+/* Menu entries still loading their `from` list, or showing its error: not clickable. */
+.chrome-item:disabled {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* A confirm entry after its first tap ("Tap again to confirm"). */
+.chrome-item.confirming {
+  color: var(--warn);
+  font-weight: 600;
+}
+
 .chrome-drawer-status {
   padding: 12px 16px 16px;
   border-top: 1px solid var(--outline);

@@ -1,9 +1,12 @@
 // Actions: what gestures, menus and chrome do (contract: v0 plan §1.10).
 // createActions({store, api, chrome, win}) -> {run(action, ctx, {trusted, fromHistory}), open, back, reportTap}.
-// `run` never throws: failures become toasts. `js` actions run only when `trusted`
+// `run` never throws: failures become toasts (and it returns undefined). Otherwise it
+// returns what the action returned: a source action resolves to the response's `result`
+// (a menu's `from` list). `js` actions run only when `trusted`
 // (the rule came from settings), never from cards or show payloads.
 import { render_obj, render } from './template.js';
 import { neighbourDashboard } from './pager.js';
+import { msUntilMidnight } from './chrome.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -100,10 +103,11 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     const spec = store.get(`config.sources.${srcId}.actions.${a.action}`);
     const undo = isObj(spec) && spec.builtin === 'checklist.toggle' ? optimisticToggle(srcId, args) : null;
     try {
-      return await api.send('POST', `/api/sources/${enc(srcId)}/actions/${enc(a.action)}`, {
+      const res = await api.send('POST', `/api/sources/${enc(srcId)}/actions/${enc(a.action)}`, {
         args,
         item: ctx.item ?? null,
       });
+      return isObj(res) ? res.result : undefined;
     } catch (e) {
       // Roll back unless a newer server value already replaced ours.
       if (undo && store.get(undo.path) === undo.next) store.set(undo.path, undo.prev);
@@ -176,6 +180,14 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     for (const [k, v] of Object.entries(map)) store.set(uiPath(k), v, forSpec != null ? { for: forSpec } : {});
   }
 
+  /** Hide the context card until the next local midnight (unfocusing it first). */
+  function hideUntilTomorrow(ctx) {
+    const id = ctx.card?.id;
+    if (!id) return;
+    if (ctx.card.focused) unfocus({});
+    setUi({ [`hidden.${id}`]: true }, msUntilMidnight());
+  }
+
   function runJs(code, ctx) {
     const helper = {
       get: (p) => store.get(p),
@@ -201,6 +213,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
           case 'refresh': return await refresh(ctx);
           case 'reload': return win.location.reload();
           case 'dismiss-show': return await dismissShow();
+          case 'hide-until-tomorrow': return hideUntilTomorrow(ctx);
           default: return toast(`unknown action: ${action}`);
         }
       }
