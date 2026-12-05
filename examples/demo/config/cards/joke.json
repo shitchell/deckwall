@@ -5,7 +5,8 @@
   "title": "Dad joke",
   "on": [
     {
-      "gesture": "longpress",
+      "gesture": "tap",
+      "when": "card.focused",
       "do": [
         "refresh",
         {

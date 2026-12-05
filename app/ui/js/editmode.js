@@ -11,6 +11,7 @@ import { cellAt, resizePlace, movePlace, layoutFromRects } from './editlayout.js
 
 const EDGES = ['top', 'right', 'bottom', 'left'];
 
+
 function mk(tag, cls, text) {
   const e = document.createElement(tag);
   e.className = cls;
@@ -96,7 +97,9 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
 
   /** Put the frame over the card (after layout changes, scrolls, rotation). */
   function sync() {
-    if (!id) return;
+    // Mid-move the card and frame share a transform; re-measuring the (moved) card here
+    // would add the offset twice and throw the frame off the card.
+    if (!id || (drag && drag.kind === 'move')) return;
     const el = cardEl(id);
     if (!el) return exit();
     const r = el.getBoundingClientRect();
@@ -142,6 +145,18 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     frame.classList.remove('bad', 'moving');
     scrim.hidden = frame.hidden = true;
     document.body.classList.remove('editing');
+  }
+
+  // On the K88's WebView, touch-action: none on these handles is not enough: the
+  // browser still starts a scroll after ~10 px and cancels the pointer (seen on the
+  // device, 2026-12-04; desktop Chromium doesn't). A non-passive touch listener that
+  // calls preventDefault() makes the browser ask the page first, and keeps the drag.
+  const holdTouch = (e) => {
+    if (id && e.cancelable) e.preventDefault();
+  };
+  for (const el of [...edges, moveBtn]) {
+    el.addEventListener('touchstart', holdTouch, { passive: false });
+    el.addEventListener('touchmove', holdTouch, { passive: false });
   }
 
   // ---- resize: drag an edge -----------------------------------------------------
