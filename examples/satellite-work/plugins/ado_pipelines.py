@@ -14,9 +14,17 @@ For the table view's typed columns:
 - ``who``: ``{name, image}`` of the person it ran for -> ``avatar``. ADO's avatar URLs
   need no auth (checked 2026-12-04), so the tablet loads them directly. Builds run for
   ADO's own service identity (schedules, mostly) get a glyph instead of its stock image.
+
+Failed and partially succeeded builds also get ``failure`` = ``{stage, tasks, text}`` from
+the build's timeline (``_links.timeline.href``): ``tasks`` = up to 5 failed tasks
+``{name, messages}`` (error messages, each cut to 300 characters), ``stage`` = the failed
+stage (else job) name, ``text`` = a markdown list of the tasks and their first error, for
+a card's ``items.detail``. Timelines are cached per build id; a timeline error gives
+``text`` = ``(details unavailable: ...)`` and is retried on the next fetch.
 """
 
 import base64
+from collections import OrderedDict
 import urllib.parse
 
 from app.sources import SourceError
@@ -58,6 +66,80 @@ def _who(build):
     return {"name": name, "image": person.get("imageUrl")}
 
 
+FAILED_RESULTS = ("failed", "partiallySucceeded")
+MAX_TASKS = 5
+MAX_MESSAGE = 300
+CACHE_SIZE = 200
+_cache = OrderedDict()  # build id -> failure
+
+
+def _cut(text):
+    text = str(text)
+    return text if len(text) <= MAX_MESSAGE else text[:MAX_MESSAGE] + "\u2026"
+
+
+def _failure(timeline):
+    records = timeline.get("records") if isinstance(timeline, dict) else None
+    failed = [
+        r for r in records or [] if isinstance(r, dict) and r.get("result") == "failed"
+    ]
+    tasks = [
+        {
+            "name": r.get("name"),
+            "messages": [
+                _cut(i.get("message"))
+                for i in r.get("issues") or []
+                if isinstance(i, dict) and i.get("type") == "error"
+            ],
+        }
+        for r in failed
+        if r.get("type") == "Task"
+    ][:MAX_TASKS]
+    stage = None
+    for kind in ("Stage", "Job"):
+        stage = next((r.get("name") for r in failed if r.get("type") == kind), None)
+        if stage is not None:
+            break
+    lines = [
+        (
+            "- **%s**: %s" % (t["name"], t["messages"][0])
+            if t["messages"]
+            else "- **%s**" % t["name"]
+        )
+        for t in tasks
+    ]
+    text = "\n".join(lines) or "(no failed tasks reported)"
+    return {"stage": stage, "tasks": tasks, "text": text}
+
+
+async def _failure_of(build, headers, ctx, org):
+    bid = build.get("id")
+    if bid in _cache:
+        return _cache[bid]
+    href = ((build.get("_links") or {}).get("timeline") or {}).get("href")
+    # The URL comes from ADO's response; send the PAT only to the org's own host.
+    if urllib.parse.urlsplit(str(href)).netloc != urllib.parse.urlsplit(org).netloc:
+        return {
+            "stage": None,
+            "tasks": [],
+            "text": "(details unavailable: the timeline is not on the ADO host)",
+        }
+    try:
+        timeline = await ctx.http_json(href, headers=headers)
+    except SourceError as e:
+        msg = BAD_PAT_HINT if str(e) == "invalid JSON response" else str(e)
+        return {
+            "stage": None,
+            "tasks": [],
+            "text": "(details unavailable: %s)" % msg,
+        }
+    failure = _failure(timeline)
+    _cache[bid] = failure
+    while len(_cache) > CACHE_SIZE:
+        _cache.popitem(last=False)
+    return failure
+
+
 def _max(options, default, top):
     value = options.get("max")
     try:
@@ -78,11 +160,9 @@ async def fetch(options, ctx):
         urllib.parse.quote(project, safe=""),
         top,
     )
+    headers = {"Authorization": "Basic " + auth, "Accept": "application/json"}
     try:
-        data = await ctx.http_json(
-            url,
-            headers={"Authorization": "Basic " + auth, "Accept": "application/json"},
-        )
+        data = await ctx.http_json(url, headers=headers)
     except SourceError as e:
         msg = BAD_PAT_HINT if str(e) == "invalid JSON response" else str(e)
         raise SourceError("ado builds: %s" % msg) from None
@@ -94,19 +174,21 @@ async def fetch(options, ctx):
         branch = b.get("sourceBranch") or ""
         if branch.startswith("refs/heads/"):
             branch = branch[len("refs/heads/") :]
-        out.append(
-            {
-                "id": b.get("id"),
-                "pipeline": (b.get("definition") or {}).get("name"),
-                "result": b.get("result"),
-                "status": b.get("status"),
-                "branch": branch or None,
-                "finished": b.get("finishTime"),
-                "url": ((b.get("_links") or {}).get("web") or {}).get("href"),
-                "state": b.get("result") or b.get("status"),
-                "when": b.get("finishTime") or b.get("startTime") or b.get("queueTime"),
-                "reason": b.get("reason"),
-                "who": _who(b),
-            }
-        )
+        row = {
+            "id": b.get("id"),
+            "pipeline": (b.get("definition") or {}).get("name"),
+            "result": b.get("result"),
+            "status": b.get("status"),
+            "branch": branch or None,
+            "finished": b.get("finishTime"),
+            "url": ((b.get("_links") or {}).get("web") or {}).get("href"),
+            "state": b.get("result") or b.get("status"),
+            "when": b.get("finishTime") or b.get("startTime") or b.get("queueTime"),
+            "reason": b.get("reason"),
+            "who": _who(b),
+        }
+        timeline = ((b.get("_links") or {}).get("timeline") or {}).get("href")
+        if b.get("result") in FAILED_RESULTS and timeline:
+            row["failure"] = await _failure_of(b, headers, ctx, org)
+        out.append(row)
     return out

@@ -21,12 +21,12 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 |---|---|---|
 | `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority}]` |
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
-| `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]` |
+| `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items}` (`all`: `{teams, mail, value, label}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
-The plugins are read-only (no `ACTIONS`; see step 3 of [Pairing](#pairing-from-the-home-node) for how actions on satellite sources work). The example holds **no secrets**.
+The plugins are read-only, except for the Jira transition actions (see [Plugin actions](#plugin-actions)). The example holds **no secrets**.
 
 ### Plugin options
 
@@ -45,6 +45,38 @@ The plugins are read-only (no `ACTIONS`; see step 3 of [Pairing](#pairing-from-t
 | | `max` | 5 items (0–25); the count is always the full count |
 | | `ignore` | `[]`: Teams chats to skip, by name (topic, or the other members' names; any case) or chat id. Graph can't see muted chats, so list them here |
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
+
+### Plugin actions
+
+| Kind | Action | Args | Returns |
+|---|---|---|---|
+| `jira-search` | `transitions` | `{key}` (e.g. `OPS-12`) | `[{id, name, to}]`: the transitions the issue can take now; `to` is the target status name (`GET /rest/api/3/issue/{key}/transitions`) |
+| | `transition` | `{key, id}` (`id` from `transitions`, digits; an int is fine) | `{key, id}`, after `POST /rest/api/3/issue/{key}/transitions` (Jira answers 204) |
+
+`key` must look like `PROJ-123`, else the action fails without calling Jira. A plugin
+action has to be declared in the source's `actions`, on the satellite's source **and** on
+the home copy (see step 3 of [Pairing](#pairing-from-the-home-node)):
+
+```json
+"actions": {"transitions": {"plugin": "transitions"}, "transition": {"plugin": "transition"}}
+```
+
+### ADO build failures
+
+`ado-pipelines` rows whose `result` is `failed` or `partiallySucceeded` carry `failure` =
+`{stage, tasks, text}`, read from the build's timeline (`_links.timeline.href`, same PAT):
+
+- `tasks`: up to 5 failed tasks, `{name, messages}`; `messages` are the task's error
+  messages, each cut to 300 characters.
+- `stage`: the failed stage's name, else the failed job's, else `null`.
+- `text`: markdown, one `- **task**: first error` line per task, or
+  `(no failed tasks reported)`.
+
+It is meant for a card's `items.detail` template, e.g.
+`"**{{item.failure.stage}}**\n\n{{item.failure.text}}"`. Timelines are cached per build
+id (200 builds), so each failed build costs one extra request. If the timeline can't be
+read, `text` is `(details unavailable: <error>)`, and the next fetch tries again. Other
+builds, and builds without a timeline link, get no `failure`.
 
 ### Secrets
 

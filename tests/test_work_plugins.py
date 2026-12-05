@@ -3,7 +3,8 @@
 The stubs mimic the response shapes of the real APIs:
 - Jira Cloud ``GET /rest/api/3/search/jql``
 - ADO ``POST {project}/_apis/wit/wiql`` + ``GET _apis/wit/workitems``
-- ADO ``GET {project}/_apis/build/builds``
+- Jira Cloud ``GET``/``POST /rest/api/3/issue/{key}/transitions``
+- ADO ``GET {project}/_apis/build/builds`` + ``GET .../builds/{id}/timeline``
 """
 
 import asyncio
@@ -80,6 +81,51 @@ JIRA_ISSUES = {
     ],
     "nextPageToken": "tok",
     "isLast": False,
+}
+
+JIRA_TRANSITIONS = {
+    "expand": "transitions",
+    "transitions": [
+        {
+            "id": "21",
+            "name": "In Progress",
+            "hasScreen": False,
+            "isAvailable": True,
+            "to": {
+                "id": "3",
+                "name": "In Progress",
+                "statusCategory": {"key": "indeterminate"},
+            },
+        },
+        {
+            "id": "31",
+            "name": "Done",
+            "to": {"id": "10001", "name": "Done", "statusCategory": {"key": "done"}},
+        },
+        {"id": "41", "name": "Odd one, no target"},
+    ],
+}
+
+ADO_TIMELINE = {
+    "id": "t-1",
+    "records": [
+        {"type": "Stage", "name": "Build", "result": "failed"},
+        {"type": "Phase", "name": "Build", "result": "failed"},
+        {"type": "Job", "name": "Linux", "result": "failed"},
+        {"type": "Task", "name": "Checkout", "result": "succeeded", "issues": None},
+        {
+            "type": "Task",
+            "name": "Run tests",
+            "result": "failed",
+            "issues": [
+                {"type": "warning", "message": "deprecated thing"},
+                {"type": "error", "message": "3 tests failed"},
+                {"type": "error", "message": "x" * 400},
+            ],
+        },
+        {"type": "Task", "name": "Publish", "result": "failed", "issues": []},
+        {"type": "Stage", "name": "Deploy", "result": "skipped"},
+    ],
 }
 
 ADO_ITEMS = {
@@ -178,6 +224,14 @@ class _Handler(BaseHTTPRequestHandler):
         req = self._record()
         p, q = req["path"], req["query"]
         mode = self.server.mode
+        if p == "/jira/rest/api/3/issue/OPS-12/transitions":
+            if mode == "401":
+                return self._send(401, {"errorMessages": ["Unauthorized"]})
+            return self._send(200, JIRA_TRANSITIONS)
+        if p.endswith("/timeline"):
+            if mode == "timeline500":
+                return self._send(500, {"message": "boom"})
+            return self._send(200, ADO_TIMELINE)
         if p == "/jira/rest/api/3/search/jql":
             if mode == "401":
                 return self._send(401, {"errorMessages": ["Unauthorized"]})
@@ -210,6 +264,13 @@ class _Handler(BaseHTTPRequestHandler):
         req = self._record(body)
         if req["path"] == "/jira/rest/api/3/search/approximate-count":
             return self._send(200, {"count": 74})
+        if req["path"] == "/jira/rest/api/3/issue/OPS-12/transitions":
+            if self.server.mode == "401":
+                return self._send(401, {"errorMessages": ["Unauthorized"]})
+            # like Jira: 204, no body, no Content-Type
+            self.send_response(204)
+            self.end_headers()
+            return
         if req["path"].endswith("/_apis/wit/wiql"):
             if self.server.mode == "empty":
                 items = []
@@ -270,6 +331,18 @@ class _Base(unittest.TestCase):
         mod = self.pm.get(kind)
         with self.assertRaises(SourceError) as cm:
             run(mod.fetch(options or {}, self.ctx))
+        msg = str(cm.exception)
+        for secret in (JIRA_TOKEN, ADO_PAT):
+            self.assertNotIn(secret, msg)
+        return msg
+
+    def action(self, kind, name, args, options=None):
+        fn = self.pm.get(kind).ACTIONS[name]
+        return run(fn(options or {}, args, self.ctx))
+
+    def action_error(self, kind, name, args):
+        with self.assertRaises(SourceError) as cm:
+            self.action(kind, name, args)
         msg = str(cm.exception)
         for secret in (JIRA_TOKEN, ADO_PAT):
             self.assertNotIn(secret, msg)
@@ -365,6 +438,68 @@ class JiraTest(_Base):
         msg = self.fetch_error("jira-search")
         self.assertIn("jira", msg.lower())
         self.assertIn("HTTP 401", msg)
+
+
+class JiraTransitionsTest(_Base):
+    def test_transitions_lists_id_name_and_target(self):
+        out = self.action("jira-search", "transitions", {"key": "OPS-12"})
+        self.assertEqual(
+            out,
+            [
+                {"id": "21", "name": "In Progress", "to": "In Progress"},
+                {"id": "31", "name": "Done", "to": "Done"},
+                {"id": "41", "name": "Odd one, no target", "to": None},
+            ],
+        )
+        (req,) = self.server.requests
+        self.assertEqual(req["method"], "GET")
+        self.assertEqual(req["path"], "/jira/rest/api/3/issue/OPS-12/transitions")
+        self.assertEqual(req["auth"], basic("me@example.com", JIRA_TOKEN))
+
+    def test_transition_posts_the_id_and_takes_204(self):
+        out = self.action("jira-search", "transition", {"key": "OPS-12", "id": "21"})
+        self.assertEqual(out, {"key": "OPS-12", "id": "21"})
+        (req,) = self.server.requests
+        self.assertEqual(req["method"], "POST")
+        self.assertEqual(req["path"], "/jira/rest/api/3/issue/OPS-12/transitions")
+        self.assertEqual(req["body"], {"transition": {"id": "21"}})
+        self.assertEqual(req["auth"], basic("me@example.com", JIRA_TOKEN))
+
+    def test_transition_accepts_an_int_id(self):
+        out = self.action("jira-search", "transition", {"key": "OPS-12", "id": 31})
+        self.assertEqual(out, {"key": "OPS-12", "id": "31"})
+        self.assertEqual(self.server.requests[0]["body"], {"transition": {"id": "31"}})
+
+    def test_bad_key(self):
+        for args in ({}, {"key": "ops-12"}, {"key": "OPS-12/../x"}, {"key": 12}):
+            for name in ("transitions", "transition"):
+                msg = self.action_error("jira-search", name, dict(args, id="21"))
+                self.assertIn("bad issue key", msg)
+        self.assertEqual(self.server.requests, [])
+
+    def test_bad_id(self):
+        for tid in (None, "", "21; drop", "abc", True, 2.5):
+            msg = self.action_error(
+                "jira-search", "transition", {"key": "OPS-12", "id": tid}
+            )
+            self.assertIn("bad transition id", msg)
+        self.assertEqual(self.server.requests, [])
+
+    def test_http_errors_are_clear_and_token_free(self):
+        self.server.mode = "401"
+        msg = self.action_error("jira-search", "transitions", {"key": "OPS-12"})
+        self.assertIn("jira transitions", msg)
+        self.assertIn("HTTP 401", msg)
+        msg = self.action_error(
+            "jira-search", "transition", {"key": "OPS-12", "id": "21"}
+        )
+        self.assertIn("jira transition", msg)
+        self.assertIn("HTTP 401", msg)
+
+    def test_missing_secret_names_it(self):
+        del self.secrets["jira_token"]
+        msg = self.action_error("jira-search", "transitions", {"key": "OPS-12"})
+        self.assertIn("jira_token", msg)
 
 
 class AdoWorkItemsTest(_Base):
@@ -519,6 +654,119 @@ class AdoPipelinesTest(_Base):
     def test_missing_project(self):
         del self.secrets["ado_project"]
         self.assertIn("ado_project", self.fetch_error("ado-pipelines"))
+
+
+class AdoFailureTest(_Base):
+    def setUp(self):
+        super().setUp()
+        # _Base loads a fresh copy of each plugin per test, so the timeline cache
+        # starts empty; clear it anyway in case that ever changes.
+        self.pm.get("ado-pipelines")._cache.clear()
+        from copy import deepcopy
+
+        b = deepcopy(ADO_BUILDS["value"][0])
+        b.update(id=303, result="failed")
+        b["_links"]["timeline"] = {
+            "href": self.root
+            + "/org/proj-guid/_apis/build/builds/303/Timeline/timeline"
+        }
+        ADO_BUILDS["value"].append(b)
+        self.addCleanup(ADO_BUILDS["value"].pop)
+
+    def timeline_requests(self):
+        return [r for r in self.server.requests if r["path"].endswith("/timeline")]
+
+    def test_timeline_on_another_host_gets_no_pat(self):
+        # The timeline URL comes from ADO's response; the PAT only goes to the org's host.
+        ADO_BUILDS["value"][-1]["_links"]["timeline"][
+            "href"
+        ] = "http://elsewhere.invalid/timeline"
+        out = self.fetch("ado-pipelines")
+        self.assertIn("not on the ADO host", out[2]["failure"]["text"])
+        self.assertEqual(self.timeline_requests(), [])
+
+    def test_failed_build_gets_failure_from_its_timeline(self):
+        out = self.fetch("ado-pipelines")
+        self.assertNotIn("failure", out[0])  # succeeded
+        self.assertNotIn("failure", out[1])  # in progress
+        cut = "x" * 300 + "\u2026"
+        self.assertEqual(
+            out[2]["failure"],
+            {
+                "stage": "Build",
+                "tasks": [
+                    {"name": "Run tests", "messages": ["3 tests failed", cut]},
+                    {"name": "Publish", "messages": []},
+                ],
+                "text": "- **Run tests**: 3 tests failed\n- **Publish**",
+            },
+        )
+        (req,) = self.timeline_requests()
+        self.assertEqual(req["auth"], basic("", ADO_PAT))
+
+    def test_partially_succeeded_counts_too(self):
+        ADO_BUILDS["value"][-1]["result"] = "partiallySucceeded"
+        out = self.fetch("ado-pipelines")
+        self.assertEqual(out[2]["failure"]["stage"], "Build")
+
+    def test_stage_falls_back_to_job_then_none(self):
+        stage = ADO_TIMELINE["records"].pop(0)
+        self.addCleanup(ADO_TIMELINE["records"].insert, 0, stage)
+        self.assertEqual(self.fetch("ado-pipelines")[2]["failure"]["stage"], "Linux")
+
+    def test_no_failed_tasks(self):
+        saved = ADO_TIMELINE["records"]
+        ADO_TIMELINE["records"] = [{"type": "Job", "name": "J", "result": "failed"}]
+        self.addCleanup(ADO_TIMELINE.__setitem__, "records", saved)
+        failure = self.fetch("ado-pipelines")[2]["failure"]
+        self.assertEqual(
+            failure,
+            {"stage": "J", "tasks": [], "text": "(no failed tasks reported)"},
+        )
+
+    def test_at_most_five_tasks(self):
+        saved = ADO_TIMELINE["records"]
+        ADO_TIMELINE["records"] = [
+            {"type": "Task", "name": "t%d" % i, "result": "failed"} for i in range(8)
+        ]
+        self.addCleanup(ADO_TIMELINE.__setitem__, "records", saved)
+        failure = self.fetch("ado-pipelines")[2]["failure"]
+        self.assertEqual(
+            [t["name"] for t in failure["tasks"]], ["t0", "t1", "t2", "t3", "t4"]
+        )
+        self.assertIsNone(failure["stage"])
+
+    def test_second_fetch_uses_the_cache(self):
+        first = self.fetch("ado-pipelines")
+        second = self.fetch("ado-pipelines")
+        self.assertEqual(first[2]["failure"], second[2]["failure"])
+        self.assertEqual(len(self.timeline_requests()), 1)
+
+    def test_timeline_error_is_reported_and_retried(self):
+        self.server.mode = "timeline500"
+        failure = self.fetch("ado-pipelines")[2]["failure"]
+        self.assertEqual(failure["stage"], None)
+        self.assertEqual(failure["tasks"], [])
+        self.assertTrue(failure["text"].startswith("(details unavailable: HTTP 500"))
+        self.assertNotIn(ADO_PAT, failure["text"])
+        self.server.mode = "ok"
+        self.assertEqual(self.fetch("ado-pipelines")[2]["failure"]["stage"], "Build")
+        self.assertEqual(len(self.timeline_requests()), 2)
+
+    def test_cache_is_capped(self):
+        mod = self.pm.get("ado-pipelines")
+        for i in range(mod.CACHE_SIZE):
+            mod._cache[-i - 1] = {"stage": "old"}
+        self.fetch("ado-pipelines")
+        self.assertEqual(len(mod._cache), mod.CACHE_SIZE)
+        self.assertNotIn(-1, mod._cache)  # the oldest went
+        self.assertIn(303, mod._cache)
+
+    def test_failed_build_without_timeline_link_has_no_failure(self):
+        del ADO_BUILDS["value"][-1]["_links"]["timeline"]
+        out = self.fetch("ado-pipelines")
+        self.assertNotIn("failure", out[2])
+        self.assertEqual(self.timeline_requests(), [])
 
 
 class ExampleConfigTest(unittest.TestCase):

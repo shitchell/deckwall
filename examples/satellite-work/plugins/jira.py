@@ -1,4 +1,4 @@
-"""Jira Cloud issue search (``GET /rest/api/3/search/jql``), read-only.
+"""Jira Cloud issue search (``GET /rest/api/3/search/jql``), plus transition actions.
 
 Secrets: ``jira_url`` (e.g. https://acme.atlassian.net), ``jira_email``,
 ``jira_token`` (an Atlassian API token; basic auth ``email:token``).
@@ -8,9 +8,16 @@ ids in ``options.fields`` are requested too and returned raw per issue under
 ``fields``. With ``options.total``, returns ``{items: [...], total}`` instead, where
 ``total`` is every match (``POST /rest/api/3/search/approximate-count``), not just
 the ``max`` fetched; ``list`` and ``table`` cards take that shape too.
+
+Actions (declare them in the source's ``actions``, on the satellite and the home copy):
+- ``transitions`` ``{key}``: ``[{id, name, to}]``, the transitions the issue can take now
+  (``GET /rest/api/3/issue/{key}/transitions``).
+- ``transition`` ``{key, id}``: moves the issue (``POST`` to the same path); returns
+  ``{key, id}``.
 """
 
 import base64
+import re
 import urllib.parse
 
 from app.sources import SourceError
@@ -46,6 +53,15 @@ def _secret(ctx, name):
     return str(value).strip()
 
 
+def _auth(ctx):
+    """``(base_url, headers)`` with basic auth from the secrets."""
+    base = _secret(ctx, "jira_url").rstrip("/")
+    email = _secret(ctx, "jira_email")
+    token = _secret(ctx, "jira_token")
+    auth = base64.b64encode(("%s:%s" % (email, token)).encode("utf-8")).decode()
+    return base, {"Authorization": "Basic " + auth, "Accept": "application/json"}
+
+
 def _max(options, default, top):
     value = options.get("max")
     try:
@@ -60,9 +76,7 @@ def _name(obj, key):
 
 
 async def fetch(options, ctx):
-    base = _secret(ctx, "jira_url").rstrip("/")
-    email = _secret(ctx, "jira_email")
-    token = _secret(ctx, "jira_token")
+    base, headers = _auth(ctx)
     extra = [f.strip() for f in str(options.get("fields") or "").split(",")]
     extra = [f for f in extra if f and f not in BASE_FIELDS]
     jql = options.get("jql") or DEFAULT_JQL
@@ -73,8 +87,6 @@ async def fetch(options, ctx):
             "maxResults": _max(options, OPTIONS["max"]["default"], 100),
         }
     )
-    auth = base64.b64encode(("%s:%s" % (email, token)).encode("utf-8")).decode()
-    headers = {"Authorization": "Basic " + auth, "Accept": "application/json"}
     try:
         data = await ctx.http_json(
             base + "/rest/api/3/search/jql?" + query, headers=headers
@@ -114,3 +126,59 @@ async def fetch(options, ctx):
         raise SourceError("jira count: %s" % e) from None
     total = counted.get("count") if isinstance(counted, dict) else None
     return {"items": out, "total": total if isinstance(total, int) else len(out)}
+
+
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*-\d+$")
+
+
+def _key(args):
+    key = (args or {}).get("key")
+    if not isinstance(key, str) or not KEY_RE.match(key):
+        raise SourceError("jira: bad issue key %r" % (key,))
+    return key
+
+
+async def transitions(options, args, ctx):
+    key = _key(args)
+    base, headers = _auth(ctx)
+    url = "%s/rest/api/3/issue/%s/transitions" % (base, key)
+    try:
+        data = await ctx.http_json(url, headers=headers)
+    except SourceError as e:
+        raise SourceError("jira transitions: %s" % e) from None
+    items = data.get("transitions") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise SourceError("jira transitions: response has no 'transitions' list")
+    return [
+        {"id": t.get("id"), "name": t.get("name"), "to": _name(t.get("to"), "name")}
+        for t in items
+        if isinstance(t, dict)
+    ]
+
+
+async def transition(options, args, ctx):
+    key = _key(args)
+    tid = (args or {}).get("id")
+    if isinstance(tid, int) and not isinstance(tid, bool):
+        tid = str(tid)
+    if not isinstance(tid, str) or not tid.isdigit():
+        raise SourceError("jira: bad transition id %r" % (tid,))
+    base, headers = _auth(ctx)
+    try:
+        await _http.request(
+            {
+                "method": "POST",
+                "url": "%s/rest/api/3/issue/%s/transitions" % (base, key),
+                "headers": dict(headers, **{"Content-Type": "application/json"}),
+                "body": {"transition": {"id": tid}},
+            },
+            strict_json=False,
+        )
+    except SourceError as e:
+        # Jira answers 204 with no body; any 2xx body that isn't JSON still means done.
+        if str(e) != "invalid JSON response":
+            raise SourceError("jira transition: %s" % e) from None
+    return {"key": key, "id": tid}
+
+
+ACTIONS = {"transitions": transitions, "transition": transition}
