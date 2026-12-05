@@ -652,7 +652,7 @@ async function logsPanel(sec) {
 export const PANELS = {
   Appearance: { basic: [], advanced: ['themes'] },
   Dashboards: { basic: [], advanced: ['dashboards'] },
-  Cards: { basic: [], advanced: ['cards'] },
+  Cards: { basic: [], advanced: ['cards', 'menus'] },
   'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
   Nodes: { basic: ['paired'], advanced: ['discovery'] },
   Security: { basic: ['pin'], advanced: ['tokens', 'secrets'] },
@@ -676,7 +676,7 @@ const PANEL_FNS = {
 };
 
 // Panels to reload after a change to a config kind (plus 'backups', always).
-const SHOWS = { sources: ['sources', 'sourceList'], cards: ['cards'], dashboards: ['dashboards'], themes: ['themes'], webhooks: ['webhooks'], settings: ['settings'] };
+const SHOWS = { sources: ['sources', 'sourceList'], cards: ['cards'], menus: ['menus'], dashboards: ['dashboards'], themes: ['themes'], webhooks: ['webhooks'], settings: ['settings'] };
 
 /** 'Data sources' -> 'data-sources' (the section's hash). */
 export const slug = (group) => group.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

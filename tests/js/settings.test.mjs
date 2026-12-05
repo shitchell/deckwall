@@ -98,4 +98,5 @@ test('common tasks are basic panels; every panel lives in exactly one group', ()
   assert.deepEqual(PANELS.System.basic, ['health', 'backups']);
   const all = Object.values(PANELS).flatMap((p) => [...p.basic, ...p.advanced]);
   assert.equal(new Set(all).size, all.length);
+  assert.ok(PANELS.Cards.advanced.includes('menus'), 'the Menus JSON panel sits with Cards');
 });

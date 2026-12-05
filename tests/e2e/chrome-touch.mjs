@@ -102,6 +102,30 @@ function prepareData(dir) {
     id: 'touch', cards: ['framed', 'wide'],
     layouts: { landscape: { grid: [2, 1], place: { framed: [0, 0, 1, 1], wide: [1, 0, 1, 1] } } },
   });
+  // Row actions: a plugin source (no network) with a list value and a list-returning
+  // action for a menu's `from` entry; the card, menu and dashboard are made via the API.
+  fs.mkdirSync(path.join(dir, 'plugins'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'plugins', 'rowsplug.py'), [
+    'KIND = "rowsplug"',
+    '',
+    'ROWS = [',
+    '    {"id": "a", "title": "Alpha", "url": "https://example.invalid/a"},',
+    '    {"id": "b", "title": "Beta", "url": "https://example.invalid/b"},',
+    ']',
+    '',
+    '',
+    'async def fetch(options, ctx):',
+    '    return ROWS',
+    '',
+    '',
+    'async def more(options, args, ctx):',
+    '    return [{"name": "One"}, {"name": "Two"}]',
+    '',
+    '',
+    'ACTIONS = {"more": more}',
+    '',
+  ].join('\n'));
+  writeJSON(path.join(cfg, 'sources', 'rows.json'), { id: 'rows', kind: 'plugin', plugin: 'rowsplug', actions: { more: { plugin: 'more' } } });
 }
 
 async function main() {
@@ -578,6 +602,125 @@ async function main() {
       }
     }
     await api('PATCH', '/api/config/settings', { focus: { mode: 'zoom' } });
+
+    // ---- row actions: a row's panel (menus + from), row details, where links open ----
+    await api('PUT', '/api/config/menus/demo-item', {
+      id: 'demo-item', title: '{{item.title}}',
+      items: [
+        { label: 'Open {{item.title}}', do: { toast: 'opened {{item.title}}' } },
+        { from: { action: 'more' }, label: '→ {{entry.name}}', do: { toast: 'picked {{entry.name}}' } },
+        { label: 'Visit', do: { open: 'https://example.invalid/x' } },
+      ],
+    });
+    await api('PUT', '/api/config/cards/rowcard', {
+      id: 'rowcard', source: 'rows', view: 'list', title: 'Rows',
+      items: {
+        detail: '**Detail** for {{item.title}}',
+        on: [
+          { gesture: 'longpress', when: 'card.focused', do: { menu: 'demo-item' } },
+          { gesture: 'tap', when: 'card.focused', do: 'expand' },
+        ],
+      },
+    });
+    await api('PUT', '/api/config/dashboards/rows', {
+      id: 'rows', cards: ['rowcard'], layouts: { landscape: { grid: [1, 1], place: { rowcard: [0, 0, 1, 1] } } },
+    });
+    await api('POST', '/api/screen', { dashboard: 'rows' });
+    await page.waitForSelector('.card[data-card="rowcard"] li[data-item="0"]');
+    await sleep(500);
+    const rowPt = (i) => page.evaluate((n) => {
+      const r = document.querySelector(`.card[data-card="rowcard"] li[data-item="${n}"] .text`).getBoundingClientRect();
+      return [r.left + Math.min(40, r.width / 2), r.top + r.height / 2];
+    }, i);
+    const sheetLabels = () => page.$$eval('.chrome-sheet .chrome-item', (bs) => bs.map((b) => b.textContent));
+    const sheetBtn = (label) => page.evaluate((l) => {
+      const b = [...document.querySelectorAll('.chrome-sheet .chrome-item')].find((x) => x.textContent === l);
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    }, label);
+    const detailText = () => page.evaluate(() => document.querySelector('.card[data-card="rowcard"] .item-detail')?.textContent ?? null);
+    const focusRows = async () => {
+      await tap(...(await center('rowcard')));
+      await waitFor(async () => (await focused()) === 'rowcard');
+      await settled();
+    };
+    await focusRows();
+    check((await focused()) === 'rowcard', 'rows: a tap on the unfocused card focuses it (no row rule fires)');
+    check((await detailText()) === null, 'rows: and expands nothing');
+
+    // long-press a row: its panel, with the `from` entries filled in when the action returns
+    await longpress(...(await rowPt(0)));
+    check(await waitFor(() => isOpen('.chrome-sheet')), 'rows: long-press on a row in a focused card opens its panel');
+    const sTitle = await page.evaluate(() => document.getElementById('chrome-sheet-title')?.textContent);
+    check(sTitle === 'Alpha', `rows: the panel is titled from the row (${sTitle})`);
+    check((await sheetLabels()).includes('Open Alpha'), `rows: plain entries render with the row (${(await sheetLabels()).join(', ')})`);
+    const fromOk = await waitFor(async () => { const l = await sheetLabels(); return l.includes('→ One') && l.includes('→ Two'); });
+    check(!!fromOk, `rows: the from entry lists the action's results (${(await sheetLabels()).join(', ')})`);
+    await settled();
+    await shot('touch-row-menu');
+    await tap(...(await sheetBtn('→ Two')));
+    check(await waitFor(async () => !(await isOpen('.chrome-sheet'))), 'rows: choosing an entry closes the panel');
+    const picked = await waitFor(async () => (await toasts()).find((t) => t.includes('picked Two')));
+    check(!!picked, `rows: and runs it with the entry (${JSON.stringify(await toasts())})`);
+    check((await focused()) === 'rowcard', 'rows: the card stays focused');
+    await settled();
+
+    // tap a row: its detail opens under it; tap again: gone
+    await tap(...(await rowPt(0)));
+    const det = await waitFor(detailText);
+    check(/Detail for Alpha/.test(det || ''), `rows: a tap on a row in a focused card shows its detail (${det})`);
+    check(await page.evaluate(() => !!document.querySelector('.card[data-card="rowcard"] .item-detail strong, .card[data-card="rowcard"] .item-detail b')), 'rows: the detail is markdown');
+    await settled();
+    await shot('touch-row-detail');
+    await tap(...(await rowPt(0)));
+    check(await waitFor(async () => (await detailText()) === null), 'rows: a second tap collapses it');
+    await settled();
+    // expanded, then unfocus: ui.expanded is cleared
+    await tap(...(await rowPt(0)));
+    await waitFor(detailText);
+    await settled();
+    await page.goBack();
+    check(await waitFor(async () => (await focused()) === null), 'rows: Back unfocuses the card');
+    await settled();
+    await focusRows();
+    await sleep(200);
+    check((await detailText()) === null, 'rows: and re-focusing shows no expanded row');
+
+    // where links open: a missing node toasts; local opens the page viewer, Back closes it
+    const visit = async () => {
+      await longpress(...(await rowPt(1)));
+      await waitFor(() => isOpen('.chrome-sheet'));
+      await settled();
+      await tap(...(await sheetBtn('Visit')));
+      await waitFor(async () => !(await isOpen('.chrome-sheet')));
+    };
+    await api('PATCH', '/api/config/settings', { links: { openIn: 'nosuchnode' } });
+    await sleep(400);
+    await visit();
+    const sent = await waitFor(async () => (await toasts()).find((t) => t.includes('open on nosuchnode failed')));
+    check(!!sent, `links: openIn a node that is not paired toasts the failure (${JSON.stringify(await toasts())})`);
+    check(await page.evaluate(() => document.querySelector('[data-chrome="page"]').hidden), 'links: and opens no viewer');
+    await settled();
+    await api('PATCH', '/api/config/settings', { links: { openIn: 'local' } });
+    await sleep(400);
+    await visit();
+    const viewer = await waitFor(() => page.evaluate(() => {
+      const p = document.querySelector('[data-chrome="page"]');
+      const f = p && p.querySelector('iframe');
+      return p && !p.hidden && getComputedStyle(p).display !== 'none' && f ? f.getAttribute('src') : null;
+    }));
+    check(viewer === 'https://example.invalid/x', `links: openIn local shows the page viewer with the URL (${viewer})`);
+    await shot('touch-page-viewer');
+    await page.goBack();
+    check(await waitFor(() => page.evaluate(() => document.querySelector('[data-chrome="page"]').hidden)), 'links: Back closes the viewer');
+    check((await focused()) === 'rowcard', 'links: and leaves the card focused');
+    await page.goBack();
+    await waitFor(async () => (await focused()) === null);
+    await api('PATCH', '/api/config/settings', { links: { openIn: 'local' } });
+    await api('POST', '/api/screen', { dashboard: 'main' });
+    await waitFor(async () => (await dashNow()) === 'main');
+    await settled();
 
     check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   } finally {

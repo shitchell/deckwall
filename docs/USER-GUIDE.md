@@ -132,9 +132,9 @@ Back it up by copying the directory. Deploys never touch it.
 |---|---|
 | Look closer at a card | **Tap** it. It zooms, keeping a margin you can tap. In a focused card, taps go to its items, for example ticking a todo. |
 | Go back | **Tap outside** the card, **swipe in from the left or right edge**, or press Android **Back**. |
-| Switch dashboards | **Swipe left or right** on the dashboard, but not from the very edge. |
+| Switch dashboards | **Swipe left or right with two fingers** on the dashboard, but not from the very edge. |
 | Open the menu (drawer) | Tap the faint **☰** in the corner, **long-press** empty space, or **swipe in from the left edge**. |
-| Card actions | **Long-press** a card for its sheet: Refresh, Focus, Hide until tomorrow, Edit card. |
+| Card actions | **Long-press** a card to enter layout edit mode; its **⋯** button opens the card's sheet: Refresh, Focus, Hide until tomorrow, Edit card. |
 | Photo-frame mode | Drawer → Photo frame, which switches to a `bare` full-screen photo dashboard. |
 
 The drawer has:
@@ -155,6 +155,77 @@ Card states:
 | A banner at the top | The page lost the server for more than 10 seconds |
 
 Every gesture is a rule in `settings.gestures`, so you can rebind or add any of them ([config.md → gestures](config.md#gestures-and-actions)).
+
+## Card and row actions
+
+What a touch does is a rule, and rules can sit at three levels. The innermost one with a matching rule wins:
+
+1. **The row** you touched, in a list or table card: the card's `items.on`.
+2. **The card**: its `on`.
+3. **Everywhere**: `settings.gestures` (the defaults: a tap focuses a card, a long-press enters layout edit mode, and so on).
+
+Row rules usually say `"when": "card.focused"`, so an unfocused card still just focuses on a tap and enters edit mode on a long-press. Once you've tapped it open, its rows take over.
+
+**Panels.** A panel is a bottom sheet of buttons, defined in `menus/<id>.json` (`/settings` → Cards → Advanced → Menus, or `deckwall config set menus <id> @file.json`). Any rule opens one with `{"menu": "<id>"}`. Labels and titles are templates, so a row's panel can show that row (`{{item.title}}`). A `from` entry runs one of the card source's actions when the panel opens and adds one button per result, with `entry` in its templates. The card sheet itself is the menu `card` (`menus/card.json`): edit it to change what ⋯ shows.
+
+**Row details.** Give the card an `items.detail` (a markdown template over the row) and a rule that does `"expand"`. A tap then opens the detail under the row (in a table, as a full-width row below it), and a second tap closes it. One row is open at a time unless `items.expandMany` is `true`. Open rows close when you leave the card.
+
+**Where links open.** `settings.links.openIn` decides where `{"open": URL}` actions and links in focused cards go:
+
+- `"local"` (the default): a full-screen viewer on this screen. Close it with ✕ or Back. Its bar also has **Send to <node>** for each online satellite, and **Open in browser**. Some sites refuse to be framed and show blank; use those buttons.
+- a satellite's name, e.g. `"libre"`: the link opens in that computer's default browser, and the tablet shows `Sent to libre`.
+
+One action can override it with `"in"`: `{"open": "{{item.url}}", "in": "libre"}`.
+
+### Example: Jira tickets
+
+On a focused Jira card, a tap opens the ticket and a long-press shows its panel: Open, plus one button per status it can move to now.
+
+The panel, `menus/jira-ticket.json`:
+
+```json
+{"id": "jira-ticket", "title": "{{item.key}} {{item.title}}",
+ "items": [
+   {"label": "Open", "do": {"open": "{{item.url}}"}},
+   {"from": {"action": "transitions", "args": {"key": "{{item.key}}"}},
+    "label": "→ {{entry.name}}",
+    "do": {"action": "transition", "args": {"key": "{{item.key}}", "id": "{{entry.id}}"}}}
+ ]}
+```
+
+The card (Jira rows have `key`, `title`, `status` and `url`):
+
+```json
+{"id": "jira", "source": "jira-mine", "view": "list", "title": "My tickets",
+ "options": {"lead": "{{item.key}}"},
+ "items": {"on": [
+   {"gesture": "tap", "when": "card.focused", "do": {"open": "{{item.url}}"}},
+   {"gesture": "longpress", "when": "card.focused", "do": {"menu": "jira-ticket"}}
+ ]}}
+```
+
+The `transitions` and `transition` actions run on the satellite, which holds the Jira credentials. **Both** copies of the source, the satellite's and the home node's (`"node": "libre"`), must declare them:
+
+```json
+"actions": {"transitions": {"plugin": "transitions"}, "transition": {"plugin": "transition"}}
+```
+
+### Example: ADO builds
+
+A tap on a failed build shows why it failed; a long-press opens the build.
+
+```json
+{"id": "builds", "source": "ado-builds", "view": "table", "title": "Builds",
+ "options": {"columns": [{"key": "state", "type": "status", "label": ""}, "pipeline", "branch"]},
+ "items": {
+   "detail": "**{{item.failure.stage}}**\n\n{{item.failure.text}}",
+   "on": [
+     {"gesture": "tap", "when": "card.focused && item.failure", "do": "expand"},
+     {"gesture": "longpress", "when": "card.focused", "do": {"open": "{{item.url}}"}}
+   ]}}
+```
+
+Build rows have `pipeline`, `branch`, `state` and `url`; failed builds also have `failure` (`{stage, tasks, text}`, read from the build's timeline). The `when` keeps taps on green builds from doing anything. More in [config.md → gestures and actions](config.md#gestures-and-actions), [config.md → menus](config.md#menus) and [satellites.md](satellites.md).
 
 ## Photos and albums
 

@@ -239,9 +239,18 @@ function setConfig(cfg) {
   store.set('config', cfg);
 }
 
+// Config deltas applied so far. A refetch that a delta overtook (the server answered
+// the GET before that change; its SSE frame arrived before the response) would put the
+// older config back over it, so it fetches again instead (the change is saved by then).
+let configDeltas = 0;
+
 async function refetchConfig() {
   try {
-    setConfig(await api.getJSON('/api/config'));
+    for (let tries = 0; ; tries++) {
+      const seen = configDeltas;
+      const cfg = await api.getJSON('/api/config');
+      if (seen === configDeltas || tries >= 3) return void setConfig(cfg);
+    }
   } catch (e) {
     console.error('config refetch failed', e);
   }
@@ -277,6 +286,7 @@ function onLive(type, data) {
     store.set('screen', data.screen ?? data);
   } else if (type === 'config') {
     if (data.kind && data.id && CONFIG_KINDS.includes(data.kind)) {
+      configDeltas += 1;
       const map = { ...(store.get(`config.${data.kind}`) || {}) };
       if (data.op === 'delete') delete map[data.id];
       else if (data.obj) map[data.id] = data.obj;

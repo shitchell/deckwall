@@ -453,7 +453,7 @@ async function main() {
     check(cardTag === 'merged', `card style "why?" uses the card's data and labels the match "merged" (${cardTag})`);
 
     for (const [sec, panel] of [['security', 'secrets'], ['security', 'pin'], ['security', 'tokens'], ['nodes', 'paired'],
-      ['nodes', 'discovery'], ['system', 'health'], ['system', 'webhooks'], ['system', 'backups'], ['system', 'plugins'], ['system', 'logs']]) {
+      ['nodes', 'discovery'], ['cards', 'menus'], ['system', 'health'], ['system', 'webhooks'], ['system', 'backups'], ['system', 'plugins'], ['system', 'logs']]) {
       await goSection(st, sec);
       await openFold(st, sec);
       await st.waitForSelector(`[data-panel="${panel}"] h3`);
