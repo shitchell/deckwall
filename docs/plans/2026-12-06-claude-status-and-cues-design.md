@@ -268,9 +268,11 @@ The diff baseline is reset, and no cue fires, on:
 
 ### Autoplay
 
-The WebView may keep `AudioContext` suspended until a user gesture, so the UI calls `resume()`
-on the first touch. **Before building:** check Fully Kiosk's autoplay setting and WebView 106
-behaviour on the K88 (does a sound play with no tap since the page loaded?).
+**Checked on the K88 on 2026-12-06.** A page that Fully loaded fresh, with no tap, got an
+`AudioContext` that was already `running`, and its oscillator beeps were audible. An HTML
+`Audio().play()` of a generated WAV resolved too. So Fully plus WebView 106 needs no user
+gesture. The UI still calls `resume()` on the first touch, which is cheap insurance for other
+browsers.
 
 ---
 
