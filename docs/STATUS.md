@@ -7,15 +7,7 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 ## Open items for Shaun
 
 **Security**
-- ⚠️ **Rotate the leaked work secrets.** A credential-discovery agent printed these into a session transcript because its masking regex failed:
-  - `WORK_AZURE_PAT`/`AZURE_PAT`
-  - `JIRA_TOKEN`/`JIRA_PAT`
-  - `CLIENT_AZURE_PAT`
-  - `TAILSCALE_TOKEN`
-  - `AZURE_EMAIL_CLIENT_SECRET`
-  - an old commented-out `AZURE_PAT`
-
-  The local log copies are scrubbed, but the values have already reached the model API. Rotating the Jira or work PAT means setting it again on the satellite (`deckwall secret set jira_token --server http://127.0.0.1:8090`, with the value on stdin).
+- *(Closed 2026-12-06, by Shaun)* The leaked-work-secrets item.
 - *(Confirmed 2026-12-04)* Security posture: the home node with no PIN is open to the LAN by your choice; the Host and Origin checks block browser-based attacks, and satellites always require their token. Set a PIN in `/settings` → Security if the tablet's Wi-Fi isn't yours alone.
 
 **The tablet (Fully Kiosk)**
@@ -32,10 +24,10 @@ Shaun's list, verbatim, with notes on what already exists:
 1. "a small 1x2 claude card on the work page that claude can update with arbitrary stuff"
    - **Exists:** the reserved `claude` source/card/dashboard, set with `PUT /api/claude/card {title?, view?, data?, md?, html?, options?}` (`docs/api.md`, "Screen, show and the claude card"), the `deckwall card` CLI, and the Claude skill (`docs/claude-skill`). Today it's a full-screen dashboard.
    - **Needs:** a 1×2 slot on `work` (a second card with the same `claude` view, or the reserved card placed on `work`), and a decision on whether several Claude cards can be addressed by id.
-2. "a claude status thingy tied to one or more satellites which reports the number of active claude sessions and which are idle / waiting on a response from me"
+2. *(Designed 2026-12-06: `docs/plans/2026-12-06-claude-status-and-cues-design.md`)* "a claude status thingy tied to one or more satellites which reports the number of active claude sessions and which are idle / waiting on a response from me"
    - **Exists on libre:** `~/.claude/live/<session>.<pid>.live` markers, written by Shaun's session-live hooks (see the `claude-session-recovery` skill). They hold `session_id`, `claude_pid`, `cwd`, `model`, `transcript`, `tmux`, `started`; stale ones need a pid check.
    - "Idle vs waiting on Shaun" probably comes from each transcript's last entries, or from Stop/Notification hook state. Design question: a satellite plugin (`claude-sessions`) reading the markers, the pids and the transcript tails.
-3. "an update thingy that can be tied to any card with separate options for sound (at least 3 or 4 different options to start with) + highlighting (for some configurable duration) what changed / what is new on the card"
+3. *(Designed 2026-12-06, same doc)* "an update thingy that can be tied to any card with separate options for sound (at least 3 or 4 different options to start with) + highlighting (for some configurable duration) what changed / what is new on the card"
    - Per-card config: a sound choice (3–4 built-in sounds; WebAudio or small bundled files) and a highlight style and duration. Rows that are new or changed can be found by item key (`itemKey`).
    - **Check on the device first:** Fully Kiosk and WebView 106 autoplay rules (audio without a user gesture; Fully has an autoplay setting).
 4. "improving the jira rows to be more information dense"

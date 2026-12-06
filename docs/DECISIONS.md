@@ -1080,6 +1080,15 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 
 ---
 
+## Claude-sessions status, merge, and update cues (2026-12-06)
+
+The full decision record, with Shaun's words quoted verbatim, is in
+[`plans/2026-12-06-claude-status-and-cues-design.md`](plans/2026-12-06-claude-status-and-cues-design.md) → "Decision record". In short:
+- Session state comes from hooks that write `state=` into `~/.claude/live` markers. A pid, comm and start-time check means a crashed or exited session is never counted.
+- The `claude-sessions` plugin exposes counts and rows for JSON-configured cards.
+- A generic `merge` source kind serves many scenarios.
+- Update cues are rules on a diff, with a Basic preset. The sounds are synthesized. There are four highlight styles. When a card is off-screen, the sound still plays and the highlight is held.
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"
