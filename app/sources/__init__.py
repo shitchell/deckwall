@@ -24,6 +24,7 @@ KINDS = {
     "static": ("static", None),
     "album": ("album", None),
     "plugin": ("plugin", "options"),
+    "merge": ("merge", None),
 }
 
 

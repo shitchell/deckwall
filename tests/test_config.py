@@ -444,6 +444,7 @@ class TestValidateSource(unittest.TestCase):
             {"id": "a", "kind": "static", "value": None},
             {"id": "a", "kind": "album", "albums": ["x"]},
             {"id": "a", "kind": "plugin", "plugin": "weather"},
+            {"id": "a", "kind": "merge", "inputs": [{"source": "b"}]},
         ]
         for o in ok:
             self.assertEqual(errs("sources", o), [], o)
@@ -457,6 +458,7 @@ class TestValidateSource(unittest.TestCase):
             {"id": "a", "kind": "static"},
             {"id": "a", "kind": "album", "albums": "x"},
             {"id": "a", "kind": "plugin"},
+            {"id": "a", "kind": "merge"},
             {"id": "a", "kind": "nope"},
             {"id": "a"},
             {"kind": "static", "value": 1},
@@ -491,6 +493,89 @@ class TestValidateSource(unittest.TestCase):
 
     def test_not_an_object(self):
         self.assertNotEqual(errs("sources", []), [])
+
+
+class TestValidateMerge(unittest.TestCase):
+    BASE = {"id": "m", "kind": "merge", "inputs": [{"source": "a"}]}
+
+    def assertRejected(self, extra, needle):
+        obj = dict(self.BASE, **extra)
+        e = errs("sources", obj)
+        self.assertTrue(any(needle in m for m in e), (obj, e))
+
+    def test_valid(self):
+        self.assertEqual(errs("sources", self.BASE), [])
+        full = dict(
+            self.BASE,
+            inputs=[
+                {"source": "a", "label": "libre", "pick": "$.items"},
+                {"source": "b", "pick": ""},
+                {"source": "c", "pick": None},
+            ],
+            dedupe="id",
+            sort={"by": "at", "desc": True},
+            limit=5,
+            pick="$.items",
+        )
+        self.assertEqual(errs("sources", full), [])
+        self.assertEqual(errs("sources", dict(self.BASE, sort={"by": "at"})), [])
+
+    def test_inputs_required(self):
+        obj = {"id": "m", "kind": "merge"}
+        self.assertIn(
+            "merge source needs inputs (a non-empty list)", errs("sources", obj)
+        )
+        self.assertRejected({"inputs": []}, "merge source needs inputs")
+        self.assertRejected({"inputs": {"source": "a"}}, "merge source needs inputs")
+
+    def test_input_not_an_object(self):
+        self.assertRejected({"inputs": ["a"]}, "inputs[0] must be an object")
+
+    def test_input_source(self):
+        self.assertRejected({"inputs": [{}]}, "inputs[0].source must be a string")
+        self.assertRejected(
+            {"inputs": [{"source": "a"}, {"source": 3}]},
+            "inputs[1].source must be a string",
+        )
+
+    def test_cannot_include_itself(self):
+        self.assertRejected(
+            {"inputs": [{"source": "m"}]}, "inputs[0]: merge cannot include itself"
+        )
+
+    def test_label_and_pick_types(self):
+        self.assertRejected(
+            {"inputs": [{"source": "a", "label": 3}]},
+            "inputs[0].label must be a string",
+        )
+        self.assertRejected(
+            {"inputs": [{"source": "a", "pick": 3}]}, "inputs[0].pick must be a string"
+        )
+
+    def test_bad_pick(self):
+        self.assertRejected(
+            {"inputs": [{"source": "a", "pick": "$.[[["}]}, "inputs[0].pick:"
+        )
+
+    def test_dedupe(self):
+        self.assertRejected({"dedupe": 3}, "dedupe must be a string")
+
+    def test_sort(self):
+        msg = "sort must be {by: string, desc?: boolean}"
+        for bad in ("at", {}, {"by": 3}, {"by": "at", "desc": "yes"}, [], None):
+            self.assertRejected({"sort": bad}, msg)
+
+    def test_limit(self):
+        for bad in (0, -1, 1.5, "3", True, False, None):
+            self.assertRejected({"limit": bad}, "limit must be a positive integer")
+
+    def test_node_not_allowed(self):
+        self.assertRejected({"node": "work"}, "merge runs on the node that defines it")
+
+    def test_unknown_inputs_and_cycles_not_checked_here(self):
+        # One object at a time: cycles and unknown ids are run-time errors.
+        obj = dict(self.BASE, inputs=[{"source": "nope"}, {"source": "other-merge"}])
+        self.assertEqual(errs("sources", obj), [])
 
 
 class TestValidateCard(TmpStoreCase):

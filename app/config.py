@@ -25,7 +25,7 @@ from app import pick as _pick
 from app import registry as _registry
 
 KINDS = ("sources", "cards", "dashboards", "themes", "webhooks", "menus")
-SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin")
+SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin", "merge")
 CARD_SIZES = ("s", "w", "t", "l")
 ORIENTATIONS = ("landscape", "portrait")
 MAX_BACKUPS = 100
@@ -261,6 +261,53 @@ def _check_duration_or_rule(obj, key, errors, rule_ok):
         errors.append("%s: invalid duration %r (must be > 0)" % (key, v))
 
 
+def _validate_pick(value, where, errors):
+    """A ``pick`` expression; a falsy one ("" or null) means identity."""
+    if not value:
+        return
+    if not isinstance(value, str):
+        errors.append("%s must be a string" % where)
+        return
+    try:
+        _pick.parse(value)
+    except _pick.PickError as e:
+        errors.append("%s: %s" % (where, e))
+
+
+def _validate_merge(obj, errors):
+    """Shapes only: one object at a time can't see other sources, so unknown
+    inputs and cycles are run-time errors (plan 2026-12-06, change 2)."""
+    inputs = obj.get("inputs")
+    if not isinstance(inputs, list) or not inputs:
+        errors.append("merge source needs inputs (a non-empty list)")
+        inputs = []
+    for i, inp in enumerate(inputs):
+        where = "inputs[%d]" % i
+        if not isinstance(inp, dict):
+            errors.append("%s must be an object" % where)
+            continue
+        if not isinstance(inp.get("source"), str):
+            errors.append("%s.source must be a string" % where)
+        elif inp["source"] == obj.get("id"):
+            errors.append("%s: merge cannot include itself" % where)
+        if "label" in inp and not isinstance(inp["label"], str):
+            errors.append("%s.label must be a string" % where)
+        _validate_pick(inp.get("pick"), where + ".pick", errors)
+    _opt_type(obj, "dedupe", str, "a string", errors)
+    if "sort" in obj:
+        sort = obj["sort"]
+        if not (
+            isinstance(sort, dict)
+            and isinstance(sort.get("by"), str)
+            and isinstance(sort.get("desc", False), bool)
+        ):
+            errors.append("sort must be {by: string, desc?: boolean}")
+    if "limit" in obj and not (_is_int(obj["limit"]) and obj["limit"] > 0):
+        errors.append("limit must be a positive integer")
+    if "node" in obj:
+        errors.append("node: merge runs on the node that defines it")
+
+
 def _validate_source(obj, errors):
     kind = obj.get("kind")
     if kind not in SOURCE_KINDS:
@@ -284,16 +331,11 @@ def _validate_source(obj, errors):
     elif kind == "plugin":
         if not isinstance(obj.get("plugin"), str):
             errors.append("plugin source needs plugin")
+    elif kind == "merge":
+        _validate_merge(obj, errors)
     _check_duration_or_rule(obj, "every", errors, rule_ok=True)
     _check_duration_or_rule(obj, "timeout", errors, rule_ok=False)
-    if obj.get("pick"):  # "" or null means identity
-        if not isinstance(obj["pick"], str):
-            errors.append("pick must be a string")
-        else:
-            try:
-                _pick.parse(obj["pick"])
-            except _pick.PickError as e:
-                errors.append("pick: %s" % e)
+    _validate_pick(obj.get("pick"), "pick", errors)
     _opt_type(obj, "node", str, "a string", errors)
     _opt_type(obj, "actions", dict, "an object", errors)
     for name, spec in (obj.get("actions") or {}).items():
