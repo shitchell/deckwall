@@ -15,10 +15,16 @@ TOLERANCE is 60 s, not ~1 s: /proc/stat's btime is recomputed from the wall cloc
 so an NTP step after a session starts can make a live process look like it started
 seconds after its marker; started= is also truncated to the second. A pid reused
 within 60 s of a crash is implausible.
+
+Each row also carries the session's last message (last_text, last_at): the newest
+"assistant" entry with text blocks in the tail of the marker's transcript= JSONL.
+Only the last WINDOWS[0] bytes are read (then WINDOWS[1], then give up), and the
+result is cached per transcript by (size, mtime), so an idle session costs a stat.
 """
 
 import asyncio
 import datetime
+import json
 import os
 import socket
 
@@ -30,9 +36,21 @@ OPTIONS = {
         "default": "",
         "label": "Host label (default: hostname)",
     },
+    "last_message": {
+        "type": "boolean",
+        "default": True,
+        "label": "Read each session's last message from its transcript",
+    },
+    "last_chars": {
+        "type": "number",
+        "default": 1500,
+        "label": "Max characters of the last message",
+    },
 }
 COMMS = ("claude", "node")
 TOLERANCE = 60.0
+WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
+_CACHE = {}  # transcript path -> ((size, mtime_ns), (text, timestamp))
 
 
 def _read(path):
@@ -103,11 +121,96 @@ def _project(cwd, home):
     return os.path.basename(os.path.normpath(cwd)) or cwd
 
 
-def collect(live_dir, proc="/proc", host="", hz=None, home=None):
+def _tail(path, n):
+    """The last n bytes of path, and whether they start mid-file; None if unreadable."""
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            start = max(0, size - n)
+            f.seek(start)
+            return f.read(n), start > 0
+    except OSError:
+        return None
+
+
+def _text_of(entry):
+    """(text, timestamp) of an assistant entry with text blocks, else None."""
+    if not isinstance(entry, dict) or entry.get("type") != "assistant":
+        return None
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        return None
+    texts = [
+        b["text"]
+        for b in content
+        if isinstance(b, dict)
+        and b.get("type") == "text"
+        and isinstance(b.get("text"), str)
+    ]
+    if not texts:
+        return None
+    ts = entry.get("timestamp")
+    return "\n\n".join(texts), ts if isinstance(ts, str) else None
+
+
+def _scan(data, partial):
+    lines = data.split(b"\n")
+    if partial:
+        lines = lines[1:]  # the window starts mid-line
+    for line in reversed(lines):
+        if b'"assistant"' not in line:
+            continue
+        try:
+            found = _text_of(json.loads(line.decode("utf-8", errors="replace")))
+        except ValueError:
+            continue
+        if found:
+            return found
+    return None
+
+
+def read_last(path):
+    """(text, timestamp) of the transcript's newest assistant text, or ("", None)."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return "", None
+    key = (st.st_size, st.st_mtime_ns)
+    hit = _CACHE.get(path)
+    if hit and hit[0] == key:
+        return hit[1]
+    found = None
+    for n in WINDOWS:
+        got = _tail(path, n)
+        if got is None:
+            break
+        found = _scan(*got)
+        if found or not got[1]:  # found, or the window already covered the file
+            break
+    result = found or ("", None)
+    _CACHE[path] = (key, result)
+    return result
+
+
+def _clip(text, n):
+    return text if len(text) <= n else text[:n] + "\u2026"
+
+
+def collect(
+    live_dir,
+    proc="/proc",
+    host="",
+    hz=None,
+    home=None,
+    last_message=True,
+    last_chars=1500,
+):
     hz = hz or os.sysconf("SC_CLK_TCK")
     home = home if home is not None else os.path.expanduser("~")
     host = host or socket.gethostname()
     btime = _btime(proc)
+    seen = set()
     items = []
     try:
         names = sorted(os.listdir(live_dir))
@@ -122,6 +225,11 @@ def collect(live_dir, proc="/proc", host="", hz=None, home=None):
         if not is_live(pid, m.get("started"), proc, hz, btime):
             continue
         state = "needs-you" if m.get("state") == "needs-you" else "working"
+        text, at = "", None
+        transcript = m.get("transcript")
+        if last_message and transcript:
+            seen.add(transcript)
+            text, at = read_last(transcript)
         items.append(
             {
                 "id": base,
@@ -136,8 +244,12 @@ def collect(live_dir, proc="/proc", host="", hz=None, home=None):
                 "model": m.get("model"),
                 "tmux": m.get("tmux"),
                 "host": host,
+                "last_text": _clip(text, max(0, int(last_chars))),
+                "last_at": at,
             }
         )
+    for path in [p for p in _CACHE if p not in seen]:
+        del _CACHE[path]
     items.sort(key=lambda r: (r["state"] != "needs-you", _epoch(r["since"]) or 0))
     needs = sum(1 for r in items if r["state"] == "needs-you")
     return {
@@ -149,8 +261,31 @@ def collect(live_dir, proc="/proc", host="", hz=None, home=None):
     }
 
 
+def _flag(value, default):
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off")
+    return bool(value)
+
+
+def _chars(value, default):
+    try:
+        return max(0, int(default if value in (None, "") else value))
+    except (TypeError, ValueError):
+        raise ValueError(
+            "claude-sessions: option 'last_chars' must be a whole number, got %r"
+            % (value,)
+        )
+
+
 async def fetch(options, ctx):
     live = os.path.expanduser(options.get("dir") or OPTIONS["dir"]["default"])
     host = options.get("host") or ""
+    want = _flag(options.get("last_message"), OPTIONS["last_message"]["default"])
+    chars = _chars(options.get("last_chars"), OPTIONS["last_chars"]["default"])
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: collect(live, "/proc", host))
+    return await loop.run_in_executor(
+        None,
+        lambda: collect(live, "/proc", host, last_message=want, last_chars=chars),
+    )

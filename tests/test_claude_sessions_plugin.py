@@ -1,6 +1,6 @@
 """claude-sessions plugin: live-marker parsing, liveness checks, output shape."""
 
-import asyncio, importlib.util, os, shutil, tempfile, unittest
+import asyncio, importlib.util, json, os, shutil, tempfile, unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATH = os.path.join(REPO, "examples", "satellite-work", "plugins", "claude_sessions.py")
@@ -227,7 +227,9 @@ class TestFetch(Base):
     def test_fetch_dir_expansion_and_default(self):
         seen = []
         real = cs.collect
-        cs.collect = lambda live, proc, host: seen.append((live, proc, host)) or {}
+        cs.collect = (
+            lambda live, proc, host, **kw: seen.append((live, proc, host)) or {}
+        )
         try:
             for opts in ({"dir": "~/x"}, {"dir": ""}, {}):
                 loop = asyncio.new_event_loop()
@@ -247,3 +249,205 @@ class TestFetch(Base):
             ],
         )
         self.assertFalse(seen[0][0].startswith("~"))
+
+
+def run(coro):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+def asst(*blocks, ts="2026-12-06T15:00:00.000Z"):
+    content = [{"type": "text", "text": b} if isinstance(b, str) else b for b in blocks]
+    return {
+        "type": "assistant",
+        "timestamp": ts,
+        "message": {"role": "assistant", "content": content},
+    }
+
+
+TOOL = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}
+THINK = {"type": "thinking", "thinking": "hmm"}
+
+
+class TestLastMessage(Base):
+    def setUp(self):
+        super().setUp()
+        cs._CACHE.clear()
+        self.proc_pid(50, "claude", 1796569100)
+        self.transcript = os.path.join(self.root, "t.jsonl")
+
+    def write(self, entries, raw=b""):
+        with open(self.transcript, "wb") as f:
+            f.write(raw)
+            for e in entries:
+                line = e if isinstance(e, bytes) else json.dumps(e).encode()
+                f.write(line + b"\n")
+
+    def row(self, transcript=None, **kw):
+        self.marker(
+            "s",
+            50,
+            "2026-12-06T10:00:00-05:00",
+            transcript=transcript or self.transcript,
+        )
+        return cs.collect(self.live, self.proc, "libre", hz=HZ, **kw)["items"][0]
+
+    def test_picks_last_assistant_text(self):
+        self.write(
+            [
+                {"type": "user", "message": {"role": "user", "content": "go"}},
+                asst("old", ts="2026-12-06T14:00:00.000Z"),
+                asst("newest text", ts="2026-12-06T15:00:00.000Z"),
+                asst(TOOL, ts="2026-12-06T15:01:00.000Z"),
+                asst(THINK, ts="2026-12-06T15:02:00.000Z"),
+                {"type": "user", "message": {"role": "user", "content": "more"}},
+                {"type": "system", "timestamp": "2026-12-06T15:03:00.000Z"},
+            ]
+        )
+        row = self.row()
+        self.assertEqual(row["last_text"], "newest text")
+        self.assertEqual(row["last_at"], "2026-12-06T15:00:00.000Z")
+
+    def test_joins_text_blocks(self):
+        self.write([asst("one", THINK, "two", TOOL)])
+        self.assertEqual(self.row()["last_text"], "one\n\ntwo")
+
+    def test_truncates_with_ellipsis(self):
+        self.write([asst("x" * 2000)])
+        self.assertEqual(self.row()["last_text"], "x" * 1500 + "\u2026")
+        cs._CACHE.clear()
+        self.assertEqual(self.row(last_chars=10)["last_text"], "x" * 10 + "\u2026")
+        self.write([asst("short")])
+        self.assertEqual(self.row(last_chars=5)["last_text"], "short")
+
+    def test_last_message_false_reads_nothing(self):
+        self.write([asst("hi")])
+        calls = []
+        real = cs._tail
+        cs._tail = lambda path, n: calls.append(path) or real(path, n)
+        try:
+            row = self.row(last_message=False)
+        finally:
+            cs._tail = real
+        self.assertEqual((row["last_text"], row["last_at"]), ("", None))
+        self.assertEqual(calls, [])
+
+    def test_missing_transcript_and_no_key(self):
+        row = self.row(transcript=os.path.join(self.root, "nope.jsonl"))
+        self.assertEqual((row["last_text"], row["last_at"]), ("", None))
+        self.marker("s", 50, "2026-12-06T10:00:00-05:00")  # no transcript=
+        row = cs.collect(self.live, self.proc, "libre", hz=HZ)["items"][0]
+        self.assertEqual((row["last_text"], row["last_at"]), ("", None))
+
+    def test_malformed_lines_and_bad_bytes(self):
+        self.write(
+            [
+                asst("good \xe9"),
+                b"{not json",
+                b'"a string"',
+                b'{"type": "assistant", "message": {"content": "plain"}}',
+                b'{"type": "assistant", "message": null}',
+                b'{"type": "assistant", "message": {"content": [1, null, {"type": "text"}]}}',
+                b"\xff\xfe garbage",
+            ]
+        )
+        self.assertEqual(self.row()["last_text"], "good \xe9")
+        self.write(
+            [
+                b'{"type": "assistant", "message": {"content": [{"type": "text", "text": "a\xffb"}]}}'
+            ]
+        )
+        cs._CACHE.clear()
+        self.assertEqual(self.row()["last_text"], "a\ufffdb")
+
+    def test_only_malformed_is_empty(self):
+        self.write([b"{nope", b"\x00\x01"])
+        row = self.row()
+        self.assertEqual((row["last_text"], row["last_at"]), ("", None))
+
+    def test_window_fallback(self):
+        real = cs.WINDOWS
+        cs.WINDOWS = (200, 2000)
+        try:
+            # the text entry sits beyond the first 200 bytes, within 2000
+            self.write([asst("found it")] + [asst(TOOL)] * 5)
+            self.assertGreater(os.path.getsize(self.transcript), 200)
+            self.assertEqual(self.row()["last_text"], "found it")
+            # beyond both windows: give up
+            cs._CACHE.clear()
+            self.write([asst("too far")] + [asst(TOOL)] * 40)
+            self.assertGreater(os.path.getsize(self.transcript), 2000)
+            self.assertEqual(self.row()["last_text"], "")
+        finally:
+            cs.WINDOWS = real
+
+    def test_partial_first_line_discarded(self):
+        real = cs.WINDOWS
+        try:
+            # a text entry longer than the window: its tail must not be parsed
+            self.write([asst("y" * 300), asst(TOOL)])
+            size = os.path.getsize(self.transcript)
+            cs.WINDOWS = (size - 5,)
+            self.assertEqual(self.row()["last_text"], "")
+            # a window that covers the whole file keeps the first line
+            cs._CACHE.clear()
+            cs.WINDOWS = (size,)
+            self.assertEqual(self.row()["last_text"], "y" * 300)
+        finally:
+            cs.WINDOWS = real
+
+    def test_cache_hit_and_invalidation(self):
+        self.write([asst("first")])
+        calls = []
+        real = cs._tail
+        cs._tail = lambda path, n: calls.append(n) or real(path, n)
+        try:
+            self.assertEqual(self.row()["last_text"], "first")
+            self.assertEqual(self.row()["last_text"], "first")
+            self.assertEqual(len(calls), 1)
+            self.write([asst("first"), asst("second")])  # size changes
+            self.assertEqual(self.row()["last_text"], "second")
+            self.assertEqual(len(calls), 2)
+            # same size, new mtime
+            before = os.path.getsize(self.transcript)
+            self.write([asst("first"), asst("again!")])  # "again!" == len("second")
+            self.assertEqual(os.path.getsize(self.transcript), before)
+            st = os.stat(self.transcript)
+            os.utime(self.transcript, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+            self.assertEqual(self.row()["last_text"], "again!")
+            self.assertEqual(len(calls), 3)
+        finally:
+            cs._tail = real
+
+    def test_cache_drops_unseen_paths(self):
+        self.write([asst("hi")])
+        self.row()
+        self.assertIn(self.transcript, cs._CACHE)
+        os.remove(os.path.join(self.live, "s.50.live"))
+        cs.collect(self.live, self.proc, "libre", hz=HZ)
+        self.assertEqual(cs._CACHE, {})
+
+    def test_fetch_threads_options(self):
+        self.write([asst("z" * 50)])
+        self.marker("s", 50, "2026-12-06T10:00:00-05:00", transcript=self.transcript)
+        real = cs.collect
+        cs.collect = lambda live, proc, host, **kw: real(
+            live, self.proc, host, hz=HZ, **kw
+        )
+        try:
+            out = run(cs.fetch({"dir": self.live, "last_chars": "4"}, None))
+            self.assertEqual(out["items"][0]["last_text"], "zzzz\u2026")
+            for off in (False, "false", "0"):
+                out = run(cs.fetch({"dir": self.live, "last_message": off}, None))
+                self.assertEqual(out["items"][0]["last_text"], "")
+            out = run(cs.fetch({"dir": self.live, "last_message": ""}, None))
+            self.assertEqual(len(out["items"][0]["last_text"]), 50)
+        finally:
+            cs.collect = real
+
+    def test_options_documented(self):
+        self.assertIs(cs.OPTIONS["last_message"]["default"], True)
+        self.assertEqual(cs.OPTIONS["last_chars"]["default"], 1500)

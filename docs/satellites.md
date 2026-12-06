@@ -126,6 +126,26 @@ list the `needs-you` sessions first, then the `working` ones, oldest `since` fir
 group. `since` is `state_at`, or `started` if there is none. `project` is the last part of
 `cwd`, `~` for the home directory, or `?` if the marker has no `cwd`. `status` is `warn` for `needs-you` and `running` for `working`, so a `table` column of type `status` shows `!` or a spinner. A missing markers dir gives zero counts, not an error.
 
+**Last message.** Each row also has `last_text`, Claude's most recent message in that
+session, and `last_at`, that message's ISO timestamp. The plugin reads the transcript JSONL
+named by the marker's `transcript=` line and takes the newest `"type": "assistant"` entry
+whose `message.content` has `text` blocks (joined with a blank line). Entries with only
+`tool_use` or `thinking` blocks are skipped. It reads only the transcript's last 256 KiB, then
+the last 2 MiB if that window has no text, and then gives up. It caches the result per
+transcript by size and mtime, so an unchanged transcript isn't read again on the next poll.
+`last_text` is cut to `last_chars` characters, with `…` appended when cut. A missing,
+unreadable or malformed transcript gives `""` and `null`, not an error. Two options control
+it:
+
+| option | default | |
+|---|---|---|
+| `last_message` | `true` | `false` reads no transcripts; `last_text` is `""` and `last_at` is `null` |
+| `last_chars` | `1500` | the most characters of `last_text` |
+
+**Privacy:** the message text goes to whatever polls the source. Deployed as below, that is
+the tablet, which serves it on its LAN API like any other source data. Set `last_message` to
+`false` if that's not acceptable.
+
 **Known limitation:** no hook fires when a permission is *granted*. The state goes back to
 `working` only at the tool's `PostToolUse`. So after an approval, a long-running tool still
 shows `needs-you` until it finishes.
@@ -150,7 +170,9 @@ satellite's `/api/sources/{id}/run` by source id (sending its `options`), and th
 satellite runs its own copy.
 
 The card, on the tablet: a status table with a "need you" chip, a red background while the
-satellite is unreachable, and a ping plus a pulse when a session starts waiting for you:
+satellite is unreachable, and a ping plus a pulse when a session starts waiting for you. Once
+the card is focused, tapping a row expands it to show the session's last message (see "Row
+details" in [config.md](config.md)):
 
 ```json
 {"id": "claude-status", "source": "claude-libre", "view": "table",
@@ -158,6 +180,8 @@ satellite is unreachable, and a ping plus a pulse when a session starts waiting 
  "options": {"columns": [{"key": "status", "type": "status", "label": ""},
                          {"key": "project", "label": "Project"},
                          {"key": "since", "type": "ago", "label": ""}]},
+ "items": {"detail": "{{item.last_text}}",
+           "on": [{"gesture": "tap", "when": "card.focused", "do": "expand"}]},
  "chips": [{"corner": "tr", "when": "data.needs_you > 0",
             "text": "{{data.needs_you}} need you", "style": {"--chip-bg": "var(--warn)"}}],
  "style": [{"when": "source.state == 'error'", "--card-bg": "#4a1d1d"}],
@@ -165,6 +189,9 @@ satellite is unreachable, and a ping plus a pulse when a session starts waiting 
           "rules": [{"when": "row.state == 'needs-you' && (change.kind == 'added' || 'state' in change.fields)",
                      "sound": "ping", "highlight": {"style": "pulse", "for": "2m"}}]}}
 ```
+
+Rows change whenever Claude writes a message (`last_text`, `last_at`), but the cue rule
+still fires only when a row is added or its `state` changes.
 
 ### Secrets
 
