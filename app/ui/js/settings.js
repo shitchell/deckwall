@@ -19,6 +19,8 @@ import { getJSON, send } from './api.js';
 import * as registry from './registry.js';
 import { explain, matching, resolve_value } from './rules.js';
 import { store } from './store.js';
+import { compileBasic, SOUNDS, HIGHLIGHT_STYLES, DEFAULT_HIGHLIGHT_STYLE, DEFAULT_HIGHLIGHT_FOR } from './cues/rules.js';
+import { createPlayer } from './cues/sound.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const pretty = (v) => JSON.stringify(v, null, 2);
@@ -388,6 +390,7 @@ function objEditor(kind, id, obj, sec) {
     errors,
     testOut,
     kind === 'cards' ? cardRules(id, obj) : null,
+    kind === 'cards' ? cuesForm(id, obj) : null,
   ].filter(Boolean);
 }
 
@@ -398,6 +401,260 @@ function cardRules(id, card) {
     h('h4', { text: 'Rules (as saved)' }),
     ruleView({ path: 'style', spec: card.style, context }),
     ruleView({ path: 'visible', spec: card.visible, context }));
+}
+
+// ---------------------------------------------------------------- update cues form
+
+const CUE_ON = [['added', 'New rows'], ['changed', 'Changed rows'], ['any', 'Any change']];
+const CUE_STYLE_LABELS = { tint: 'Tint', badge: 'Dot', pulse: 'Pulse', field: 'Changed fields only' };
+// The `when` Basic compiles each `on` to (from rules.js), and back.
+const WHEN_ON = new Map(CUE_ON.map(([on]) => [compileBasic({ on })[0].when, on]));
+const BASIC_RULE_KEYS = ['when', 'sound', 'highlight', 'toast'];
+
+/** A card's `cues` -> the Basic form's values (all strings; '' = none). */
+export function basicValues(cues) {
+  const c = isObj(cues) ? cues : {};
+  const hl = isObj(c.highlight) ? c.highlight : null;
+  return {
+    on: CUE_ON.some(([on]) => on === c.on) ? c.on : 'any',
+    watch: Array.isArray(c.watch) ? c.watch.join(', ') : '',
+    sound: SOUNDS.includes(c.sound) ? c.sound : '',
+    style: hl ? (HIGHLIGHT_STYLES.includes(hl.style) ? hl.style : DEFAULT_HIGHLIGHT_STYLE) : '',
+    for: hl && typeof hl.for === 'string' ? hl.for : '',
+    toast: typeof c.toast === 'string' ? c.toast : '',
+  };
+}
+
+/** 'a, ,b ' -> ['a', 'b'] (the `watch` list). */
+const watchList = (text) => String(text || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+/** The Basic form's values -> a `cues` object, leaving out what is empty. */
+export function cuesFromBasic(v) {
+  const out = { mode: 'basic', on: v.on || 'any' };
+  const watch = watchList(v.watch);
+  if (watch.length) out.watch = watch;
+  if (v.sound) out.sound = v.sound;
+  if (v.style) {
+    out.highlight = { style: v.style };
+    if (String(v.for || '').trim()) out.highlight.for = v.for.trim();
+  }
+  if (String(v.toast || '').trim()) out.toast = v.toast;
+  return out;
+}
+
+/**
+ * Advanced rules -> Basic values (no `watch`), or null when the Basic form can't show them
+ * exactly: anything but one rule whose `when` is one Basic compiles to and whose effects
+ * are ones the form offers.
+ */
+export function basicFromRules(rules) {
+  if (!Array.isArray(rules) || rules.length !== 1 || !isObj(rules[0])) return null;
+  const r = rules[0];
+  if (Object.keys(r).some((k) => !BASIC_RULE_KEYS.includes(k)) || !WHEN_ON.has(r.when)) return null;
+  const none = (x) => x === undefined || x === null;
+  if (!none(r.sound) && !SOUNDS.includes(r.sound)) return null;
+  if (!none(r.toast) && typeof r.toast !== 'string') return null;
+  const hl = r.highlight;
+  if (!none(hl) && !(isObj(hl)
+    && Object.keys(hl).every((k) => k === 'style' || k === 'for')
+    && (none(hl.style) || HIGHLIGHT_STYLES.includes(hl.style))
+    && (none(hl.for) || typeof hl.for === 'string'))) return null;
+  return {
+    on: WHEN_ON.get(r.when),
+    sound: r.sound || '',
+    style: none(hl) ? '' : hl.style || DEFAULT_HIGHLIGHT_STYLE,
+    for: none(hl) || none(hl.for) ? '' : hl.for,
+    toast: r.toast || '',
+  };
+}
+
+// The cue form's fields as registry entries: every control comes from registry.control(),
+// the one form-control factory (CONTRIBUTING "DRY"). `placeholder` is ours, set after.
+const CUE_FIELDS = {
+  on: { label: 'When', type: 'select', options: CUE_ON.map(([value, label]) => ({ value, label })) },
+  watch: {
+    label: 'Only these fields', type: 'string', placeholder: 'all fields',
+    help: 'Comma-separated field names. Only changes to these count; empty means any field.',
+  },
+  sound: { label: 'Sound', type: 'select', options: [{ value: '', label: 'none' }, ...SOUNDS.map((s) => ({ value: s, label: s }))] },
+  style: {
+    label: 'Highlight', type: 'select',
+    options: [{ value: '', label: 'none' }, ...HIGHLIGHT_STYLES.map((s) => ({ value: s, label: CUE_STYLE_LABELS[s] || s }))],
+  },
+  for: { label: 'For', type: 'string', placeholder: DEFAULT_HIGHLIGHT_FOR, help: 'How long the highlight lasts, e.g. 30s or 2m.' },
+  toast: { label: 'Toast', type: 'string', placeholder: 'none', help: 'Optional message. Templates work, e.g. {{row.name}}.' },
+};
+
+/**
+ * One cue field from registry.control(), with get()/set(v). control's setValue re-renders
+ * the inputs, so the placeholder and `decorate(field)` are re-applied after each set.
+ */
+function cueControl(key, value, decorate = () => {}) {
+  const { placeholder, ...spec } = CUE_FIELDS[key];
+  const field = registry.control({ kind: 'settings', name: `cues.${key}`, default: null, ...spec }, value);
+  const input = () => field.querySelector(spec.type === 'select' ? 'select' : 'input');
+  const dress = () => {
+    if (placeholder) input().placeholder = placeholder;
+    decorate(field);
+  };
+  dress();
+  return { field, input, get: () => input().value, set: (v) => { field.setValue(v); dress(); } };
+}
+
+/**
+ * "Update cues" under a card's JSON editor: a Basic | Advanced switch over a card's `cues`.
+ * Save merges `{cues}` into the card the editor loaded and PUTs it; Remove cues PUTs it
+ * without. `deps` are injectable for tests: send (apiSend), makePlayer (createPlayer),
+ * notify (flash), changed (afterChange) and volume (settings.cues.volume).
+ * The returned element carries `.cues` = {inputs, mode(), setMode, save, remove, preview}.
+ */
+export function cuesForm(id, card, deps = {}) {
+  const {
+    send = apiSend,
+    makePlayer = createPlayer,
+    notify = flash,
+    changed = afterChange,
+    volume = () => page.effective?.cues?.volume,
+  } = deps;
+  const cues = isObj(card.cues) ? card.cues : null;
+  const advanced0 = cues?.mode === 'advanced';
+  const rules0 = advanced0 && Array.isArray(cues.rules) ? cues.rules : [];
+  const v0 = { ...basicValues(advanced0 ? {} : cues), ...(advanced0 ? basicFromRules(rules0) || {} : {}) };
+  if (cues) v0.watch = basicValues(cues).watch;
+
+  const previewBtn = h('button', {
+    type: 'button', class: 'cues-preview', text: '▶', title: 'Preview', 'aria-label': 'Preview sound', onclick: () => preview(),
+  });
+  const ctl = {
+    on: cueControl('on', v0.on),
+    watch: cueControl('watch', v0.watch),
+    sound: cueControl('sound', v0.sound, (f) => f.querySelector('.field-input').append(previewBtn)),
+    style: cueControl('style', v0.style),
+    for: cueControl('for', v0.for),
+    toast: cueControl('toast', v0.toast),
+  };
+  const rulesTa = textarea(advanced0 ? rules0 : []);
+  rulesTa.setAttribute('aria-label', `cards / ${id}: cue rules (JSON)`);
+  // The live inputs (control re-renders them on set), for tests and the browser alike.
+  const inputs = { rules: rulesTa };
+  for (const k of Object.keys(ctl)) Object.defineProperty(inputs, k, { enumerable: true, get: () => ctl[k].input() });
+
+  const errors = h('div', { class: 'errors' });
+  const note = h('p', { class: 'note', role: 'status', hidden: true });
+  const warn = (msg) => {
+    note.textContent = msg || '';
+    note.hidden = !msg;
+  };
+  let mode = advanced0 ? 'advanced' : 'basic';
+  let player = null;
+
+  const values = () => Object.fromEntries(Object.keys(ctl).map((k) => [k, ctl[k].get()]));
+  const basicBox = h('div', { class: 'cues-basic' }, ctl.on.field, ctl.sound.field, ctl.style.field, ctl.for.field, ctl.toast.field);
+  const advBox = h('div', { class: 'cues-advanced' },
+    h('p', { class: 'hint', text: "A JSON list of rules, each {when, sound, highlight, toast}. when can use row, old, change, changed('field') and changes." }),
+    rulesTa);
+  const modeBtns = ['basic', 'advanced'].map((m) => h('button', {
+    type: 'button', class: 'cues-mode', 'data-mode': m, text: m === 'basic' ? 'Basic' : 'Advanced', onclick: () => setMode(m),
+  }));
+  const show = () => {
+    basicBox.hidden = mode !== 'basic';
+    advBox.hidden = mode !== 'advanced';
+    modeBtns.forEach((b, i) => b.setAttribute('aria-pressed', String((i ? 'advanced' : 'basic') === mode)));
+  };
+
+  function setMode(m) {
+    if (m === mode) return;
+    if (m === 'advanced') {
+      rulesTa.value = pretty(compileBasic(cuesFromBasic(values())));
+    } else {
+      let rules;
+      try {
+        rules = JSON.parse(rulesTa.value);
+      } catch (e) {
+        warn(`The rules aren't valid JSON (${e.message}), so they stay in Advanced.`);
+        return;
+      }
+      const v = basicFromRules(rules);
+      if (!v) {
+        warn('These rules are more than Basic can show (Basic is one rule with a When of new, changed or any rows), so they stay in Advanced. Change them here, or replace them with a single simple rule first.');
+        return;
+      }
+      for (const [k, val] of Object.entries(v)) ctl[k].set(val);
+    }
+    warn('');
+    mode = m;
+    show();
+  }
+
+  /** The cues the form stands for, or undefined (after showing why) when it can't say. */
+  function current() {
+    if (mode === 'basic') return cuesFromBasic(values());
+    let rules;
+    try {
+      rules = JSON.parse(rulesTa.value);
+    } catch (e) {
+      showErrors(errors, new Error(`invalid JSON: ${e.message}`));
+      return undefined;
+    }
+    if (!Array.isArray(rules)) {
+      showErrors(errors, new Error('rules must be a JSON list of rules'));
+      return undefined;
+    }
+    const out = { mode: 'advanced' };
+    const watch = watchList(ctl.watch.get());
+    if (watch.length) out.watch = watch;
+    out.rules = rules;
+    return out;
+  }
+
+  async function put(body, msg) {
+    try {
+      const r = await send('PUT', `/api/config/cards/${encodeURIComponent(id)}`, body);
+      showErrors(errors, null);
+      const w = r?.warnings || [];
+      notify(w.length ? `saved with warnings: ${w.join('; ')}` : msg, w.length > 0);
+      changed('cards'); // reloads the panel, so the JSON editor above shows the change
+    } catch (err) {
+      showErrors(errors, err);
+    }
+  }
+
+  async function save() {
+    const next = current();
+    if (next === undefined) return;
+    await put({ ...card, cues: next }, `${id}: cues saved`);
+  }
+
+  async function remove() {
+    const { cues: _gone, ...rest } = card;
+    await put(rest, `${id}: cues removed`);
+  }
+
+  function preview() {
+    const name = ctl.sound.get();
+    if (!name) {
+      notify('pick a sound to preview');
+      return;
+    }
+    if (!player) player = makePlayer({ windowMs: 0 }); // play at once, not after a burst window
+    player.request(name, { cooldownMs: 0, volume: volume() });
+  }
+
+  show();
+  const root = h('div', { class: 'cues-form' },
+    h('h4', { text: 'Update cues' }),
+    h('div', { class: 'row cues-modes', role: 'group', 'aria-label': 'Cue mode' }, modeBtns),
+    h('div', { class: 'fields' },
+      ctl.watch.field,
+      basicBox),
+    advBox,
+    note,
+    h('div', { class: 'row' },
+      h('button', { class: 'save', type: 'button', text: 'Save cues', onclick: save }),
+      cues ? h('button', { class: 'danger', type: 'button', text: 'Remove cues', onclick: remove }) : null),
+    errors);
+  root.cues = { inputs, mode: () => mode, setMode, save, remove, preview };
+  return root;
 }
 
 async function secretsPanel(sec) {

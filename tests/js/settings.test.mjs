@@ -100,3 +100,165 @@ test('common tasks are basic panels; every panel lives in exactly one group', ()
   assert.equal(new Set(all).size, all.length);
   assert.ok(PANELS.Cards.advanced.includes('menus'), 'the Menus JSON panel sits with Cards');
 });
+
+// ---- the cues form (plan 2026-12-06-claude-status-and-cues, Task C7) ----
+const { cuesForm, basicValues, cuesFromBasic, basicFromRules } = await import('../../app/ui/js/settings.js');
+// h() checks `instanceof Node`; fakedom doesn't make Node global, so borrow its base class.
+globalThis.Node ??= Object.getPrototypeOf(Object.getPrototypeOf(document.createElement('i'))).constructor;
+
+const BASIC_CUES = {
+  mode: 'basic', on: 'added', watch: ['status', 'state'], sound: 'chime',
+  highlight: { style: 'pulse', for: '2m' }, toast: '{{row.key}} {{row.status}}',
+};
+
+// A form with stubbed send/player/flash/afterChange; `calls` records what they saw.
+function makeForm(card, { fail } = {}) {
+  const calls = { send: [], played: [], players: [], flashed: [], changed: [] };
+  const form = cuesForm('watch', card, {
+    send: async (method, path, body) => {
+      calls.send.push({ method, path, body });
+      if (fail) throw Object.assign(new Error('invalid'), { details: [fail] });
+      return {};
+    },
+    makePlayer: (opts) => {
+      calls.players.push(opts);
+      return { request: (name, o) => calls.played.push({ name, ...o }) };
+    },
+    notify: (msg, bad) => calls.flashed.push({ msg, bad }),
+    changed: (kind) => calls.changed.push(kind),
+    volume: () => 0.5,
+  });
+  return { form, c: form.cues, calls };
+}
+
+test('cues helpers: Basic values round-trip a cues object, omitting empty keys', () => {
+  assert.deepEqual(cuesFromBasic(basicValues(BASIC_CUES)), BASIC_CUES);
+  assert.deepEqual(cuesFromBasic(basicValues(undefined)), { mode: 'basic', on: 'any' });
+  assert.deepEqual(cuesFromBasic({ ...basicValues({}), watch: ' a, ,b ', style: 'tint', for: ' ', toast: '  ' }),
+    { mode: 'basic', on: 'any', watch: ['a', 'b'], highlight: { style: 'tint' } });
+});
+
+test('basicFromRules: one standard rule fits Basic; anything else does not', () => {
+  assert.deepEqual(basicFromRules([{ when: "change.kind == 'changed'", sound: 'ping', highlight: { style: 'badge' } }]),
+    { on: 'changed', sound: 'ping', style: 'badge', for: '', toast: '' });
+  assert.equal(basicFromRules([]), null);
+  assert.equal(basicFromRules([{ when: "change.kind == 'added'" }, { when: "change.kind == 'added'" }]), null);
+  assert.equal(basicFromRules([{ when: "row.state == 'x'", sound: 'ping' }]), null);
+  assert.equal(basicFromRules([{ when: "change.kind == 'added'", sound: 'boom' }]), null);
+  assert.equal(basicFromRules([{ when: "change.kind == 'added'", extra: 1 }]), null);
+  assert.equal(basicFromRules('nope'), null);
+});
+
+test('cuesForm loads a Basic cues object into the fields and saves it back unchanged', async () => {
+  const card = { id: 'watch', view: 'table', source: 's', cues: BASIC_CUES };
+  const { form, c, calls } = makeForm(card);
+  assert.equal(form.querySelector('h4').textContent, 'Update cues');
+  assert.equal(c.mode(), 'basic');
+  assert.equal(c.inputs.on.value, 'added');
+  assert.equal(c.inputs.watch.value, 'status, state');
+  assert.equal(c.inputs.sound.value, 'chime');
+  assert.equal(c.inputs.style.value, 'pulse');
+  assert.equal(c.inputs.for.value, '2m');
+  assert.equal(c.inputs.toast.value, '{{row.key}} {{row.status}}');
+  await c.save();
+  assert.equal(calls.send.length, 1);
+  assert.equal(calls.send[0].method, 'PUT');
+  assert.equal(calls.send[0].path, '/api/config/cards/watch');
+  assert.deepEqual(calls.send[0].body, card);
+  assert.deepEqual(calls.changed, ['cards']);
+});
+
+test('cuesForm Save merges the edited cues into the loaded card', async () => {
+  const card = { id: 'watch', view: 'table', title: 'W' };
+  const { c, calls } = makeForm(card);
+  c.inputs.on.value = 'changed';
+  c.inputs.sound.value = 'ping';
+  c.inputs.toast.value = '{{row.name}} changed';
+  await c.save();
+  assert.deepEqual(calls.send[0].body, {
+    id: 'watch', view: 'table', title: 'W',
+    cues: { mode: 'basic', on: 'changed', sound: 'ping', toast: '{{row.name}} changed' },
+  });
+  assert.equal(card.cues, undefined, 'the loaded card object is not mutated');
+  assert.equal(calls.flashed.length, 1);
+});
+
+test('cuesForm shows server validation errors and does not reload', async () => {
+  const { form, c, calls } = makeForm({ id: 'watch', view: 'table' }, { fail: 'cues.highlight.for: bad duration' });
+  c.inputs.style.value = 'tint';
+  c.inputs.for.value = 'soon';
+  await c.save();
+  assert.match(form.querySelector('.errors').textContent, /bad duration/);
+  assert.deepEqual(calls.changed, []);
+});
+
+test('cuesForm Basic -> Advanced prefills the compiled rule', () => {
+  const { c } = makeForm({ id: 'watch', view: 'table', cues: BASIC_CUES });
+  c.setMode('advanced');
+  assert.equal(c.mode(), 'advanced');
+  assert.deepEqual(JSON.parse(c.inputs.rules.value), [{
+    when: "change.kind == 'added'", sound: 'chime', highlight: { style: 'pulse', for: '2m' },
+    toast: '{{row.key}} {{row.status}}',
+  }]);
+});
+
+test('cuesForm Advanced -> Basic fills Basic from one standard rule', () => {
+  const { c } = makeForm({ id: 'watch', view: 'table' });
+  c.setMode('advanced');
+  c.inputs.rules.value = JSON.stringify([{ when: "change.kind == 'changed'", sound: 'alert', highlight: { style: 'field', for: '1m' } }]);
+  c.setMode('basic');
+  assert.equal(c.mode(), 'basic');
+  assert.equal(c.inputs.on.value, 'changed');
+  assert.equal(c.inputs.sound.value, 'alert');
+  assert.equal(c.inputs.style.value, 'field');
+  assert.equal(c.inputs.for.value, '1m');
+  assert.equal(c.inputs.toast.value, '');
+});
+
+test('cuesForm Advanced -> Basic keeps rules Basic cannot show, and warns', () => {
+  const rules = [{ when: "row.state == 'needs-you'", sound: 'ping' }, { when: "change.kind == 'added'" }];
+  const { form, c } = makeForm({ id: 'watch', view: 'table', cues: { mode: 'advanced', rules } });
+  assert.equal(c.mode(), 'advanced');
+  const text = c.inputs.rules.value;
+  assert.deepEqual(JSON.parse(text), rules);
+  c.setMode('basic');
+  assert.equal(c.mode(), 'advanced');
+  assert.equal(c.inputs.rules.value, text);
+  const note = form.querySelector('.note');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /Basic/);
+});
+
+test('cuesForm saves Advanced rules (with watch) and rejects a non-list', async () => {
+  const { form, c, calls } = makeForm({ id: 'watch', view: 'table' });
+  c.setMode('advanced');
+  c.inputs.watch.value = 'state';
+  c.inputs.rules.value = '{"when": "x"}';
+  await c.save();
+  assert.equal(calls.send.length, 0);
+  assert.match(form.querySelector('.errors').textContent, /list/);
+  c.inputs.rules.value = '[{"when": "row.state == \'x\'", "sound": "ping"}]';
+  await c.save();
+  assert.deepEqual(calls.send[0].body.cues,
+    { mode: 'advanced', watch: ['state'], rules: [{ when: "row.state == 'x'", sound: 'ping' }] });
+});
+
+test('cuesForm Remove cues PUTs the card without its cues', async () => {
+  const card = { id: 'watch', view: 'table', cues: BASIC_CUES };
+  const { c, calls } = makeForm(card);
+  await c.remove();
+  assert.deepEqual(calls.send[0].body, { id: 'watch', view: 'table' });
+  assert.deepEqual(calls.changed, ['cards']);
+  assert.ok(card.cues, 'the loaded card object is not mutated');
+});
+
+test('cuesForm preview plays the picked sound at once, no cooldown', () => {
+  const { c, calls } = makeForm({ id: 'watch', view: 'table' });
+  c.preview();
+  assert.equal(calls.played.length, 0, 'no sound picked: nothing plays');
+  c.inputs.sound.value = 'pop';
+  c.preview();
+  c.preview();
+  assert.deepEqual(calls.players, [{ windowMs: 0 }], 'one player, no collapse window');
+  assert.deepEqual(calls.played, [{ name: 'pop', cooldownMs: 0, volume: 0.5 }, { name: 'pop', cooldownMs: 0, volume: 0.5 }]);
+});

@@ -865,6 +865,20 @@ main.albums:not([hidden]) {
   margin-top: 16px;
 }
 
+/* The cues form (settings.js cuesForm): a Basic | Advanced switch over the card's cues. */
+.cues-form {
+  margin-top: 16px;
+}
+
+.cues-modes button[aria-pressed="true"] {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cues-form .fields > .field + .cues-basic > .field:first-child {
+  border-top: 1px solid var(--outline);
+}
+
 .upload-status {
   margin: 8px 0;
   padding-left: 20px;
