@@ -25,6 +25,25 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 **LAN-only operation of the K88** (done 2026-12-04)
 - Deploys, a shell and logs go over ssh (Termux sshd :8022, started at boot): `k88-tablet/tablet/deploy`, `tablet/tx`. Screens reload themselves after a deploy that changes the UI. Screenshots and starting Fully use adb over Wi-Fi (`tablet/shot`, `tablet/adbw`), which needs USB once after each reboot (`adb tcpip 5555`).
 
+**⏭️ NEXT (requested by Shaun 2026-12-06, for a new session)**
+
+Shaun's list, verbatim, with notes on what already exists:
+
+1. "a small 1x2 claude card on the work page that claude can update with arbitrary stuff"
+   - **Exists:** the reserved `claude` source/card/dashboard, set with `PUT /api/claude/card {title?, view?, data?, md?, html?, options?}` (`docs/api.md`, "Screen, show and the claude card"), the `deckwall card` CLI, and the Claude skill (`docs/claude-skill`). Today it's a full-screen dashboard.
+   - **Needs:** a 1×2 slot on `work` (a second card with the same `claude` view, or the reserved card placed on `work`), and a decision on whether several Claude cards can be addressed by id.
+2. "a claude status thingy tied to one or more satellites which reports the number of active claude sessions and which are idle / waiting on a response from me"
+   - **Exists on libre:** `~/.claude/live/<session>.<pid>.live` markers, written by Shaun's session-live hooks (see the `claude-session-recovery` skill). They hold `session_id`, `claude_pid`, `cwd`, `model`, `transcript`, `tmux`, `started`; stale ones need a pid check.
+   - "Idle vs waiting on Shaun" probably comes from each transcript's last entries, or from Stop/Notification hook state. Design question: a satellite plugin (`claude-sessions`) reading the markers, the pids and the transcript tails.
+3. "an update thingy that can be tied to any card with separate options for sound (at least 3 or 4 different options to start with) + highlighting (for some configurable duration) what changed / what is new on the card"
+   - Per-card config: a sound choice (3–4 built-in sounds; WebAudio or small bundled files) and a highlight style and duration. Rows that are new or changed can be found by item key (`itemKey`).
+   - **Check on the device first:** Fully Kiosk and WebView 106 autoplay rules (audio without a user gesture; Fully has an autoplay setting).
+4. "improving the jira rows to be more information dense"
+5. "improve the unread counter to have less dead space and be more aligned"
+6. "fixing some of the cards to not maximize if there is no benefit / adding a thing so that maximized cards zoom (e.g.: tapping on the world clock right now just fills the whole screen with a lot of dead space and a tiny clock; wouldn't be so bad if the clock zoomed in)"
+   - **Exists:** tap-to-focus is the global rule `{"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"}`, and the focus modes are `zoom` and `fullscreen` (`settings.focus.mode`). Container-query sizing (`fitFontSize`, cq units) already shrinks `bignum`; the same approach could scale clock and text views up when focused.
+   - **Needs:** a per-card `focus` option (`false`, or `"zoom"` to scale the content), per the "ask → config" rule.
+
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.
 - Verified on the device's server: forwarded Jira transitions work from the kiosk (loopback); from the LAN without a login they get 403 (the new remote-write guard).
