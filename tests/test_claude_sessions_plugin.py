@@ -189,6 +189,9 @@ class TestShape(Base):
         self.assertEqual(row["project"], "~")
         self.assertEqual(row["since"], "2026-12-06T10:02:00-05:00")
         self.assertEqual(out["items"][1]["project"], "deckwall")
+        # status: a word the table view's `status` column type understands
+        self.assertEqual(row["status"], "warn")
+        self.assertEqual(out["items"][2]["status"], "running")
         for k in ("cwd", "model", "tmux", "host", "started", "state"):
             self.assertIn(k, row)
 

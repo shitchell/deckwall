@@ -129,6 +129,8 @@ def collect(live_dir, proc="/proc", host="", hz=None, home=None):
                 "project": _project(m.get("cwd"), home),
                 "cwd": m.get("cwd"),
                 "state": state,
+                # for the table view's `status` column type: ! / spinner
+                "status": "warn" if state == "needs-you" else "running",
                 "since": m.get("state_at") or m.get("started"),
                 "started": m.get("started"),
                 "model": m.get("model"),
