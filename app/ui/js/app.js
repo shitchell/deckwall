@@ -6,6 +6,8 @@ import { computeLayout } from './layout.js';
 import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle, nowTickOf } from './card.js';
 import { createTicker } from './ticker.js';
 import { fpsWanted, createFpsOverlay } from './fps.js';
+import { createCues } from './cues/manager.js';
+import { createPlayer } from './cues/sound.js';
 
 const TICK_MS = 30000;
 const CONFIG_KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks', 'menus'];
@@ -193,6 +195,7 @@ function renderAll() {
     empty.remove();
   }
   setRendered(next);
+  cues.onRendered();
   // Edit mode: leave it when the dashboard changed under it, else keep its frame on the card.
   if (editMode && editMode.active()) {
     if (!cardEls.has(editMode.active())) editMode.exit();
@@ -220,6 +223,7 @@ function redraw(pick) {
   });
   if (changed) setRendered(next);
   else rendered = next;
+  cues.onRendered();
   return failed;
 }
 
@@ -258,7 +262,9 @@ async function refetchConfig() {
 
 function setValue(id, entry) {
   const { source, ...rest } = entry;
+  const prev = store.get(`values.${id}`);
   store.set(`values.${id}`, rest);
+  cues.onValue(id, prev, store.get(`values.${id}`)); // update cues (cues/manager.js)
 }
 
 // Delta shapes accepted (the §1.9 table names the events, not their payloads):
@@ -273,6 +279,7 @@ function onLive(type, data) {
     if (data.ui && uiRev && data.ui !== uiRev) return void location.reload();
     if (data.ui) uiRev = data.ui;
     if (data.config) setConfig(data.config);
+    cues.onSnapshot(); // no cue for the snapshot (a load or reconnect); the next value diffs against it
     if (data.values) store.set('values', data.values);
     if (data.screen) store.set('screen', data.screen);
     if (data.nodes) store.set('nodes', data.nodes);
@@ -371,6 +378,58 @@ if (navigator.getBattery) {
     read();
   }).catch(() => {});
 }
+
+// ---------------------------------------------------------------- update cues
+
+// Sounds, toasts and row highlights when a card's source value changes (cues/manager.js).
+// Created before the live connection and the first render, so setValue and the render loop
+// always have it. `chrome` is declared further down; a toast before it exists is dropped.
+const cuePlayer = createPlayer();
+const cues = createCues({
+  store,
+  player: cuePlayer,
+  root: grid,
+  toast: (t) => {
+    try {
+      chrome.toast(t);
+    } catch (e) {
+      // chrome not set up (yet): no toast
+    }
+  },
+  visibleCardIds: () => rendered.filter((r) => r.visible).map((r) => r.id),
+  // Screen off: highlights are held; visibilitychange -> rerender -> onRendered shows them.
+  pageVisible: () => document.visibilityState === 'visible',
+});
+
+// Audio unlock on pointerup (Chromium doesn't count touchstart as user activation),
+// retried on later pointerups until the context is running. A tap (down and up on the
+// same card, under 10 px apart) clears that card's badges. Passive: never blocks gestures.
+const TAP_SLOP_PX = 10;
+let audioUnlocked = false;
+let cueDown = null; // {id, x, y, pointerId} of the pointerdown on a card
+const cueCardAt = (target) => {
+  const el = target && target.closest ? target.closest('[data-card]') : null;
+  return el && el.parentNode === grid ? el.dataset.card : null;
+};
+grid.addEventListener('pointerdown', (e) => {
+  const id = cueCardAt(e.target);
+  cueDown = id ? { id, x: e.clientX, y: e.clientY, pointerId: e.pointerId } : null;
+}, { capture: true, passive: true });
+grid.addEventListener('pointerup', (e) => {
+  if (!audioUnlocked) {
+    cuePlayer.unlock().then((running) => {
+      if (running) audioUnlocked = true;
+    }, () => {});
+  }
+  const down = cueDown;
+  cueDown = null;
+  if (!down || down.pointerId !== e.pointerId) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  if (moved < TAP_SLOP_PX && cueCardAt(e.target) === down.id) cues.clearBadges(down.id);
+}, { capture: true, passive: true });
+grid.addEventListener('pointercancel', () => {
+  cueDown = null;
+}, { capture: true, passive: true });
 
 // ---------------------------------------------------------------- start
 

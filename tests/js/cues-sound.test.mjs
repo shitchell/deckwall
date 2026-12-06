@@ -281,3 +281,20 @@ test('a preset that throws mid-schedule does not break the player', async () => 
   await flush();
   assert.equal(ac.oscillators.length, 1);
 });
+
+test('unlock() resolves to whether the context ends up running', async () => {
+  const ok = setup({ state: 'suspended' });
+  assert.equal(await ok.player.unlock(), true);
+  assert.equal(await ok.player.unlock(), true, 'already running');
+
+  const stuck = setup({ state: 'suspended' });
+  stuck.ac.resume = () => Promise.reject(new Error('no gesture'));
+  assert.equal(await stuck.player.unlock(), false);
+
+  const still = setup({ state: 'suspended' });
+  still.ac.resume = () => Promise.resolve(); // resolves but the browser kept it suspended
+  assert.equal(await still.player.unlock(), false);
+
+  const none = createPlayer({ audioContext: null });
+  assert.equal(await none.unlock(), false);
+});

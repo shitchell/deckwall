@@ -143,16 +143,21 @@ export function createPlayer({
     }
   }
 
-  // Create the context and resume it. Call from a user gesture (the first touchstart).
+  // Create the context and resume it. Call from a user gesture (a pointerup: Chromium
+  // doesn't count touchstart as user activation). Resolves to whether the context is
+  // running afterwards, so the caller can try again on a later gesture if not.
   function unlock() {
     const c = context();
-    if (c && c.state === 'suspended' && typeof c.resume === 'function') {
-      try {
-        Promise.resolve(c.resume()).catch(() => {});
-      } catch (e) {
-        // ignore
-      }
+    if (!c) return Promise.resolve(false);
+    const running = () => c.state === 'running';
+    if (c.state !== 'suspended' || typeof c.resume !== 'function') return Promise.resolve(running());
+    let resumed;
+    try {
+      resumed = c.resume();
+    } catch (e) {
+      return Promise.resolve(false);
     }
+    return Promise.resolve(resumed).then(running, () => false);
   }
 
   return { request, unlock };
