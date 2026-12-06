@@ -6,7 +6,7 @@ Every product, design and engineering decision made for deckwall so far (v0 and 
 
 - **Rationale** is quoted verbatim only where the source docs already quote Shaun. Nothing here paraphrases his reasons. Where he gave none, it says **TBD**.
 - In the design sessions, the option texts he picked were written by Claude. They are *not* his rationale.
-- **Decided by** marks decisions that Shaun did not make himself. Most were made by the orchestrator (the Claude session running the build) or a reviewer, during a task review. For those, the reason given is the orchestrator's technical reason, and "user rationale: TBD" means he hasn't confirmed it.
+- **Decided by** marks decisions that Shaun did not make himself. Most were made by the orchestrator (the Claude session running the build) or a reviewer, during a task review. For those, the reason given is the orchestrator's technical reason. Older entries add "user rationale: TBD"; since 2026-12-06 they don't, because the rationale is Claude's (Shaun: "i didn't make those decisions, so the rationale should be yours"; see CONTRIBUTING "Recording decisions").
 - Superseded and rejected decisions are kept and marked.
 - Abbreviations used under **Source**:
   - *design*: `docs/plans/2026-12-03-dashboard-design.md`
@@ -1088,6 +1088,129 @@ The full decision record, with Shaun's words quoted verbatim, is in
 - The `claude-sessions` plugin exposes counts and rows for JSON-configured cards.
 - A generic `merge` source kind serves many scenarios.
 - Update cues are rules on a diff, with a Basic preset. The sounds are synthesized. There are four highlight styles. When a card is off-screen, the sound still plays and the highlight is held.
+
+The decisions below were made by Claude (the orchestrator, or a reviewer) during planning and
+the task reviews, not by Shaun, so each rationale is Claude's own (Shaun, 2026-12-06: "i
+didn't make those decisions, so the rationale should be yours"). The ones taken while
+drafting the design are in its decision record.
+
+### The Notification hook fires only for prompts that wait on the user
+* **Status**: Accepted
+* **Context**: Claude Code's `Notification` hook covers many notification types. The session state hook sets `needs-you` on it.
+* **Decision**: The `Notification` hook entry's matcher is `permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input`.
+* **Decided by**: orchestrator (Claude) during the A1 review.
+* **Rationale** (Claude's): other notifications, such as `agent_completed` or `auth_success`, arrive mid-turn, and would mark a session that is still working as needs-you.
+* **Source**: dotfiles c5582b3; `~/.claude/settings.json`
+
+### No hook marks a granted permission (accepted limitation)
+* **Status**: Accepted
+* **Context**: Plan "Changes from the design" (4). A permission prompt sets `needs-you`; no hook fires when it is approved.
+* **Decision**: The state goes back to `working` at the tool's `PostToolUse`. A long tool run after an approval shows needs-you until it ends. Documented in `docs/satellites.md`.
+* **Decided by**: orchestrator (Claude) during A1.
+* **Rationale** (Claude's): acceptable compared with adding transcript parsing, which the design rejected as the state source.
+* **Source**: plan "Changes from the design" (4); A1
+
+### The liveness check allows 60 s, not 1 s
+* **Status**: Accepted (supersedes the design's 1 s tolerance)
+* **Context**: The `claude-sessions` plugin counts a marker only if its process started no later than the marker's `started=`, plus a tolerance.
+* **Decision**: The tolerance is 60 s.
+* **Decided by**: orchestrator (Claude) during the A2 review.
+* **Rationale** (Claude's): `/proc/stat`'s `btime` is recomputed from the wall clock, so an NTP step after a session started made a live session look like it started after its marker, and it vanished at 1 s. `started=` is also truncated to the second. A pid reused within 60 s of a crash is implausible.
+* **Source**: commit e8d4095
+
+### The plugin's host label defaults to the hostname
+* **Status**: Accepted
+* **Context**: The design said the `host` option defaults to the node name.
+* **Decision**: It defaults to `socket.gethostname()`.
+* **Decided by**: orchestrator (Claude) during A2.
+* **Rationale** (Claude's): the plugin `ctx` has no node name.
+* **Source**: commit e8d4095
+
+### Cue rules use `'f' in change.fields`, not a `changed('f')` function
+* **Status**: Accepted (supersedes the design's `changed()`)
+* **Context**: Plan "Changes from the design" (1).
+* **Decision**: `change.fields` lists the changed fields; rules test one with the existing `in` operator. `expr` and its vectors are unchanged.
+* **Decided by**: orchestrator (Claude) during planning.
+* **Rationale** (Claude's): the `expr` language has no function calls. The `in` operator does the same job without a grammar change or new shared vectors.
+* **Source**: plan "Changes from the design" (1); `spec/expr.md`
+
+### Merge cycles and unknown inputs are run-time errors; only the merges on a cycle fail
+* **Status**: Accepted (supersedes the design's "validation rejects cycles")
+* **Context**: Plan "Changes from the design" (2).
+* **Decision**: Validation rejects bad shapes and a merge listing itself. An unknown input or a cycle is found when the merge runs: the merges on a cycle get `state: error` (`merge cycle: a -> b -> a`); a merge that merely reaches a cycle shows that input as failed.
+* **Decided by**: orchestrator (Claude) during planning and the B2/B3 reviews.
+* **Rationale** (Claude's): `validate()` sees one object at a time, so it can't see other sources. Failing only the merges on the cycle is consistent with "a failed input doesn't fail the merge".
+* **Source**: commit f2f60f1
+
+### Merge output rules
+* **Status**: Accepted
+* **Context**: Details the design left open, settled in the B1 review.
+* **Decision**:
+  - Numeric fields are summed; strings are not merged.
+  - A bare numeric input sums into `value`.
+  - The innermost `_source` / `_label` are kept on rows of a merge of merges.
+  - `groups[i].data` omits the rows already in `groups[i].items`.
+  - The merge has a `pending` counter (inputs with no value yet).
+  - The source-level `pick` applies to the merged output.
+* **Decided by**: orchestrator (Claude) during the B1 review.
+* **Rationale** (Claude's): there is no meaningful string merge, and titles come from templates. Summing bare numbers into `value` makes "Outlook + Teams" work with sources that return a number. Keeping the innermost tags means a merge of merges still knows each row's origin. Omitting rows from `groups[i].data` avoids three copies of every row. A source-level `pick` on the output is consistent with every other kind.
+* **Source**: commit 0ebd409
+
+### The merge fingerprint ignores `groups[].at` and includes the error text
+* **Status**: Accepted
+* **Context**: A merge publishes a new value only when its fingerprint changes.
+* **Decision**: The fingerprint leaves out each group's `at` and includes each input's error message.
+* **Decided by**: orchestrator (Claude) during the B3 review.
+* **Rationale** (Claude's): re-polling unchanged inputs must not emit a change, which would cause spurious cues and wake parent merges. A changed error message should reach the UI.
+* **Source**: commit f2f60f1
+
+### Cue cards' sources stay in use while any client is connected
+* **Status**: Accepted
+* **Context**: Plan "Changes from the design" (3). The server polls only the sources of visible cards and pauses the others after 30 s.
+* **Decision**: While any client is connected, the source of every card with `cues`, and recursively the inputs of every in-use merge, are in use.
+* **Decided by**: orchestrator (Claude) during planning and B3.
+* **Rationale** (Claude's): otherwise an off-screen card could never change, and so could never cue.
+* **Source**: commit f2f60f1
+
+### The diff of an `{items, total}` value compares rows only
+* **Status**: Accepted
+* **Context**: Values like `{items: [...], total: 5}` have rows and other keys.
+* **Decision**: Only the rows are diffed; other top-level keys never cue.
+* **Decided by**: orchestrator (Claude) during C1.
+* **Rationale** (Claude's): cues are about rows. A card that cares about a scalar should use a scalar source.
+* **Source**: commit 194c64a
+
+### The cue baseline is the store's previous value
+* **Status**: Accepted
+* **Context**: The design's guards: no cue on a source's first value, a snapshot, a reconnect, a reload or a card config change.
+* **Decision**: Each update diffs against the value the store held before it. Only a source's genuine first value, the `/api/live` snapshot (load or reconnect) and the first value after the card's config changes are silent.
+* **Decided by**: orchestrator (Claude) during C6.
+* **Rationale** (Claude's): "no cue on the first value the card sees" would swallow the first real change after every page load.
+* **Source**: commit 0ff0236
+
+### Screen off counts as not looking; held highlights merge
+* **Status**: Accepted
+* **Context**: The design held highlights for cards on another dashboard.
+* **Decision**: With the screen off (page hidden), every card counts as off-screen, and its highlights are held until it shows. Held changes merge per card (the newest wins per row) rather than keeping only the newest update.
+* **Decided by**: orchestrator (Claude) during the C6 review.
+* **Rationale** (Claude's): a wall kiosk sleeps overnight, which is the main off-screen case. Showing only the newest held change would hide earlier ones.
+* **Source**: commit 0ff0236
+
+### Audio unlocks on pointerup; badges clear on a tap, not on swipes
+* **Status**: Accepted
+* **Context**: The UI resumes the `AudioContext` on a gesture (insurance; Fully needs none), and a tap clears a card's badges.
+* **Decision**: The unlock runs on `pointerup`, retried until the context runs. Badges clear only on a tap: down and up on the same card, under 10 px apart.
+* **Decided by**: orchestrator (Claude) during the C6 review.
+* **Rationale** (Claude's): Chromium doesn't treat `touchstart` as user activation. Clearing on any touch would clear badges on pager swipes.
+* **Source**: commit 0ff0236
+
+### Card highlights are a `::before` overlay
+* **Status**: Accepted
+* **Context**: A whole-card `tint` or `field` highlight needs a wash over the card.
+* **Decision**: The card's wash is a `::before` overlay that fades by opacity, not a `background-color` on the card.
+* **Decided by**: orchestrator (Claude) during C5.
+* **Rationale** (Claude's): cards have themed `background` shorthands, which a `background-color` fade would replace. `::after` is already the tap ripple.
+* **Source**: commit b4e17b1
 
 ## Decisions confirmed by the user (2026-12-04)
 

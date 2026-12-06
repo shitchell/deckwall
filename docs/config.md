@@ -332,6 +332,105 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `visible` | value rule spec; a falsy result hides the card and stops its view |
 | `on` | gesture rules, tried before `settings.gestures` |
 | `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (see [row details](#gestures-and-actions)); `expandMany` (bool) allows several expanded rows at once |
+| `cues` | sounds, highlights and toasts when the card's source value changes; see [update cues](#update-cues) |
+
+### Update cues
+
+`cues` on a card plays a sound, highlights what changed and/or shows a toast when the
+card's source value changes. It works on any card with a `source`. Set it in `/settings`
+→ Cards (the "Update cues" form under each card's JSON) or in the card's JSON.
+
+**Basic** (`mode` absent or `"basic"`) is one rule:
+
+```json
+"cues": {"on": "added", "watch": ["status"], "sound": "chime",
+         "highlight": {"style": "tint", "for": "30s"}, "toast": "{{row.key}} {{row.status}}"}
+```
+
+| field | meaning |
+|---|---|
+| `on` | `added` (new rows), `changed` (changed rows) or `any` (both; the default). Removed rows never count in Basic |
+| `watch` | a list of field names: only changes to these fields count, and a changed row's `change.fields` is narrowed to them. Empty or absent: every field. New and removed rows always count |
+| `sound` | `chime` (two soft notes), `ping` (one bright tone), `pop` (a short click) or `alert` (a rising triple); absent or `null`: none |
+| `highlight` | `{style, for}`: `style` one of the styles below (default `tint`), `for` a duration (default `30s`); absent or `null`: none |
+| `toast` | a template, rendered with the rule context below and shown on any dashboard; absent: none |
+
+**Advanced** (`"mode": "advanced"`) is a list of rules, each `{when, sound, highlight,
+toast}` with the same effect fields. `watch` applies in both modes.
+
+```json
+"cues": {"mode": "advanced", "rules": [
+  {"when": "row.state == 'needs-you' && (change.kind == 'added' || 'state' in change.fields)",
+   "sound": "ping", "highlight": {"style": "pulse", "for": "2m"}}]}
+```
+
+Basic `on` compiles to these `when`s: `added` → `change.kind == 'added'`, `changed` →
+`change.kind == 'changed'`, `any` → `change.kind != 'removed'`. Switching the settings form
+from Basic to Advanced fills in that rule.
+
+**The diff.** Each new value is compared with the card's previous one:
+- **Rows** (a list, or `{items: [...]}`) are matched by key: the row's `id`, else its `key`,
+  else its index. Each row that is new, gone or different is one change. For an
+  `{items, total}` value only the rows are compared; other keys such as `total` never
+  cue (use a scalar source for a card that should cue on a number).
+- **Anything else** (a number, a string, an object such as a `kv` or `bignum` value) is one
+  row with key `""`; for an object the changed fields are its top-level keys, for a scalar
+  `["value"]`.
+- Fields starting with `_` (such as a merge's `_source` and `_label`) are ignored.
+  Nothing else is left out silently: to ignore a field that changes on every poll (a
+  timestamp), use `watch` or rule logic.
+
+**The rule context.** Each rule's `when` is evaluated once per changed row, with:
+
+| key | |
+|---|---|
+| `row` | the row as it is now (for a removed row, the old row) |
+| `old` | the row as it was (`null` for a new row) |
+| `change.kind` | `added`, `changed` or `removed` |
+| `change.key` | the row's key (`""` for a value without rows) |
+| `change.fields` | the fields that changed (all the row's fields for a new or removed row). Test one with `'state' in change.fields` |
+| `changes.added`, `changes.changed`, `changes.removed` | how many rows of this update are of each kind |
+| `data`, `card`, `source`, `time`, `ui`, … | the usual card context ([below](#rules-and-when)) |
+
+A rule with no `when` (or `""`) matches every change, removed rows included. A `when` that
+doesn't parse is rejected when the card is saved.
+
+**Effects of one update:**
+- **Sound:** at most one per card per update: of the rules that matched, the most urgent
+  sound wins (`alert` > `ping` > `chime` > `pop`). Updates from several cards within 1 s
+  play one sound, chosen the same way. After a sound, further sounds within
+  `settings.cues.cooldown` are skipped. Sounds play whichever dashboard is showing, and
+  with the screen off.
+- **Highlight:** on each matched row (or on the whole card, for a value without rows). The
+  first matching rule with a `highlight` decides a row's style. Removed rows are never
+  highlighted. A new update restarts a row's highlight.
+- **Toasts:** up to 3 per update, duplicates dropped.
+
+**Highlight styles** (the colour is the theme variable `--cue-tint`, the accent at low
+opacity; dots and rings use `--accent`):
+
+| style | looks like |
+|---|---|
+| `tint` | the row gets a wash that fades out over `for` (a whole-card highlight: a wash over the card) |
+| `badge` | an accent dot at the row's right end (on a whole-card highlight, in the card's top-left chip corner) that stays for `for`, or until the card is tapped |
+| `pulse` | the card's outline pulses three times (a steady ring under reduced motion); the changed rows keep a fading wash for `for` |
+| `field` | only the changed cells get the wash (table cells whose column key is a changed field); without such cells, the whole row |
+
+Highlights don't show on full-bleed opaque views (photo, image, html).
+
+**Off-screen and screen off.** A card that isn't showing (another dashboard, hidden by
+`visible`, or the screen off) still gets the sound and the toast; its highlights are
+**held** and run for their full `for` when the card next shows, if that is within
+`settings.cues.holdMax` of the latest held change. Held changes add up: every row changed
+while away is highlighted (the newest change wins per row).
+
+**No false cues.** No cue fires on a page load or reload, on reconnecting to the server, on
+a source's first value, or on the first value after the card's own config changes (the
+value is taken as the new baseline). Changing the *source*'s config (e.g. a `PUT` of a
+`static` value) does cue.
+
+While any screen is connected, the sources of cards with `cues` keep being polled, so
+off-screen cards can change ([sources](#sources)).
 
 ### Views
 
@@ -459,9 +558,9 @@ main ones:
 | Background | `--bg`, `--bg-image` (`url(...)`, a gradient or `none`), `--bg-size` (`cover`/`contain`/`auto`), `--bg-repeat`, `--bg-position`, `--bg-dim` (0–1), `--bg-blur`, `--letterbox-blur` (photo cards' [blurred letterbox](#photo-fit)) |
 | Cards | `--card-style` (`solid`, `tonal`, `outlined`, `glass`), `--card-bg`, `--card-fg`, `--chip-bg`, `--shadow`, `--surface-1..3`, `--outline` |
 | Text & fonts | `--fg`, `--muted`, `--font`, `--font-mono`, `--font-size-body/display/title/label`, `--title-size`, `--chip-size` |
-| Accent & status | `--accent`, `--ok`, `--warn`, `--bad` |
+| Accent & status | `--accent`, `--ok`, `--warn`, `--bad`, `--cue-tint` (the [update cue](#update-cues) wash) |
 | Shape & spacing | `--card-radius`, `--card-pad`, `--gap`, `--radius-s/m/l`, `--elevation-1..3`, `--auto-cols`, `--auto-row` |
-| Motion | `--transition`, `--motion-fast/medium/slow`, `--ease` (motion is off under `prefers-reduced-motion`) |
+| Motion | `--transition`, `--motion-fast/medium/slow`, `--ease` (motion is off under `prefers-reduced-motion`), `--cue-fade` (fallback fade time of a cue highlight; each cue sets its own `for`) |
 | Glass | `--glass-blur` (`0px` turns the blur off, for slow devices), `--glass-tint`, `--glass-border` |
 
 The background image sits in its own fixed layer, so `--bg-blur` never re-blurs the
@@ -646,6 +745,10 @@ where the default is an object means "use the default".
 | `links.openIn` | `"local"` | where external links (`open` actions, links in focused cards) open: `"local"` (`"home"` and this node's own name mean the same) = the viewer on this screen; a paired node's name = that node's desktop browser. An action's `in` overrides it |
 | `open.command` | `[]` | how this node opens a link sent to it (`POST /api/open`): an argv list, each `"{url}"` replaced by the link (appended when none has it), e.g. `["/path/to/deckwall/bin/deckwall-browser", "{url}"]` or `["setsid", "-f", "firefox", "{url}"]`; run directly, never through a shell, and waited for (up to 15 s): a non-zero exit fails the request (502 `could not open: <its last stderr line>`, or `exit status N`; `timed out after 15s`), so the command must detach any long-running child itself (a browser that stays open). On Linux, `bin/deckwall-browser` does that and finds the browser you can see. **Never put `{url}` inside a shell string** such as `["sh", "-c", "firefox {url}"]`: the URL would be parsed by the shell. URLs with whitespace, control characters, quotes or backticks are refused (400) before anything runs. `[]` = Python's `webbrowser` (the desktop default). For satellites whose service can't reach the desktop browser; see [satellites](satellites.md#opening-links-on-a-satellite) |
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
+| `cues.enabled` | `true` | rule spec (client): update cues on or off, e.g. quiet hours: `[true, {"when": "time.hour >= 22 \|\| time.hour < 7", "value": false}]`. While off, changes are still tracked, so nothing is cued later |
+| `cues.volume` | `0.6` | update sound volume, 0 (silent) to 1 |
+| `cues.cooldown` | `"5s"` | after a cue sound, further sounds within this time are skipped |
+| `cues.holdMax` | `"1h"` | how long a held (off-screen) highlight waits for its card to show |
 | `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 
 Lists replace; objects merge with the defaults. `PATCH /api/config/settings` deep-merges and a

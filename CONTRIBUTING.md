@@ -130,16 +130,17 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 4 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 5 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has four scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has five scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
   - `perf-glass.mjs` takes preset screenshots and measures fps.
+  - `cues.mjs` checks update cues: the highlight, the sound (a stubbed `AudioContext`), held highlights off-screen and with the screen off, and no cue on load or reload.
 
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
 - **On the device:** after `scripts/deploy --adb-termux --worktree`, the Python suite runs on the tablet's Python 3.8.0 through `k88-tablet/tablet/tx`.
@@ -284,7 +285,8 @@ Every product or design decision, and every non-obvious engineering choice, gets
 **Rationale rules:**
 - Quote Shaun **verbatim** (copy exactly; full sentences beat `[...]`), or write **TBD**.
 - Never paraphrase, infer or invent his reasons. Option texts that Claude wrote and he picked are not his rationale.
-- A decision made by the orchestrator or a reviewer is marked "**Decided by**: orchestrator (Claude) during <task> review". Its reason is given as the orchestrator's, with "user rationale: TBD".
+- A decision made by Claude (the orchestrator, or a reviewer) is marked "**Decided by**: orchestrator (Claude) during <task>", and its rationale is Claude's own, labelled as Claude's. Don't add "user rationale: TBD" to it. Shaun (2026-12-06): "i didn't make those decisions, so the rationale should be yours"
+- **TBD** is only for decisions Shaun made without giving a reason.
 - Superseded decisions stay in the file, marked as superseded.
 - Anything awaiting his rationale goes on the list at the end.
 

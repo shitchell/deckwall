@@ -1,7 +1,7 @@
 # End-to-end checks and screenshots
 
 ```sh
-tests/e2e/run-all.sh                 # all four scripts, on both Chromium builds
+tests/e2e/run-all.sh                 # all five scripts, on both Chromium builds
 tests/e2e/run-all.sh touch theme     # only scripts whose name contains a word
 CHROMIUM_PATH=/path/to/chrome tests/e2e/run-all.sh   # one build only
 ```
@@ -18,6 +18,7 @@ and exits non-zero if any run failed.
 | `screenshot.mjs` | the demo end to end (below) |
 | `chrome-touch.mjs` | the drawer, card sheet and Back gestures with real touch input emulated over CDP: edge-swipe unfocus, tap-outside unfocus, drawer open/close by swipe, theme quick-pick, hide until tomorrow |
 | `theme-editor.mjs` | the theme picker and editor: duplicate Midnight, edit `--card-bg`, `--card-style: glass` and an album background, save, and the dashboard follows within 2 s |
+| `cues.mjs` | update cues on a `static` source and a table card with `cues`, with `AudioContext` stubbed to record oscillator starts: no cue on load; a new row gets `.cue-tint` and one sound, and the highlight ends after its `for`; on another dashboard the sound plays and the highlight is held until the card shows again; the same with the screen off (`document.visibilityState` overridden to `hidden`, plus a `visibilitychange`); no cue after a reload |
 | `perf-glass.mjs` | the 4 presets at 1280×800 (`preset-<id>-<build>.png`), and `requestAnimationFrame` fps over 3 s during a slideshow crossfade for midnight, glass over a photo, and glass with `--glass-blur: 0px` |
 
 Every script fails on any console error and exits non-zero on a failed check. Each can

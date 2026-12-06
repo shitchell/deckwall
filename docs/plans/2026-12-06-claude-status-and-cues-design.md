@@ -49,10 +49,14 @@ The plugin counts a marker only if all three checks pass:
 
 1. `/proc/<pid>` exists.
 2. `/proc/<pid>/comm` is `claude` or `node` (the hook's own check).
-3. The process start time is no later than the marker's `started=`, plus a 1 s tolerance. The
-   start time is `/proc/<pid>/stat` field 22 divided by `CLK_TCK`, plus `btime` from
+3. The process start time is no later than the marker's `started=`, plus a 60 s tolerance.
+   The start time is `/proc/<pid>/stat` field 22 divided by `CLK_TCK`, plus `btime` from
    `/proc/stat`. A pid reused after a crash always started after its marker was written, even
    if the new process is also a `node`. No new marker field is needed, so existing markers work.
+   *(Changed in the A2 review from 1 s: `btime` is recomputed from the wall clock, so an NTP
+   step after a session started made a live session look newer than its marker and vanish;
+   `started=` is also truncated to the second. A pid reused within 60 s of a crash is
+   implausible. See DECISIONS.)*
 
 The plugin is **read-only**: it never deletes markers. The crashed ones are what
 `claude-session-recovery` relies on. A clean exit and `/clear` already remove the marker
@@ -64,7 +68,7 @@ It is one Python 3.8 file in the satellite's `DATA/plugins/`, with `KIND = "clau
 
 - **Options:**
   - `dir` (default `~/.claude/live`);
-  - `host` (a label; default the node name).
+  - `host` (a label; default the hostname, since plugins don't get the node name).
 - **Output** (the structure is the interface, so the card is tuned in JSON alone):
 
 ```json
@@ -136,8 +140,10 @@ that defines it.
 - **`dedupe`**: a dotted key. The first row wins, in input order.
 - **`sort`**: `{by, desc}`. Rows with no value go last.
 - **`limit`**: applied after the sort.
-- **Validation** rejects unknown input sources, self-references and cycles (a merge of merges
-  is allowed).
+- **Validation** rejects bad shapes and a merge that lists itself as an input. Unknown input
+  sources and cycles are **run-time errors** (validation sees one object at a time): only the
+  merges on a cycle fail; a merge that merely has one as an input shows it as a failed input.
+  A merge of merges is allowed.
 
 ### Output
 
@@ -187,7 +193,7 @@ value, coalesced to one run per tick. It also runs once at start from cached val
 
 ```json
 "cues": {"mode": "advanced", "rules": [
-  {"when": "change.kind == 'changed' && changed('state') && row.state == 'needs-you'",
+  {"when": "change.kind == 'changed' && 'state' in change.fields && row.state == 'needs-you'",
    "sound": "ping", "highlight": {"style": "pulse", "for": "2m"}}]}
 ```
 
@@ -205,11 +211,13 @@ The diff runs in the UI, in the store, whenever a source's value changes.
 - `watch` and the rules see only real changes. Fields that are timestamps, or change every
   poll, are excluded only through `watch` or rule logic; nothing is excluded silently.
 - **Rule scope:** each rule is evaluated per changed row, with:
-  - `row`, `old`, `change`, and `changed('field')`;
+  - `row`, `old`, and `change` (`{kind, key, fields}`);
   - the usual `data`, `card` and `time`;
   - `changes`, the card-level counts `{added, changed, removed}`.
-- `changed()` is a new function in the `expr` language. It needs Python and JS
-  implementations and vectors in `spec/`, or a documented exception if it stays client-side.
+- A field test is `'state' in change.fields`, with the existing `in` operator. (The draft
+  proposed a `changed('field')` function; the `expr` language has no function calls, so it
+  was dropped in planning and `expr` is unchanged.)
+- For an `{items, total}` value only the rows are compared.
 
 ### Effects
 
@@ -220,9 +228,10 @@ The diff runs in the UI, in the store, whenever a source's value changes.
     - `pulse`: the card outline pulses a few times, then the rows keep a faint tint for `for`;
     - `field`: only the changed cells flash. Table cells get `data-col` for this. A view
       without cells falls back to the whole row.
-  - **Off-screen:** if the card isn't on the visible dashboard, the highlight is **held** and
-    runs for its full `for` when that dashboard next opens, as long as it is within
-    `settings.cues.holdMax` (default `1h`).
+  - **Off-screen:** if the card isn't on the visible dashboard, or the screen is off, the
+    highlight is **held** and runs for its full `for` when the card next shows, as long as
+    that is within `settings.cues.holdMax` (default `1h`) of the latest held change. Held
+    changes merge: every row changed while away is highlighted.
   - **Tap:** tapping a card clears its badges.
   - **GPU:** highlight CSS must avoid 3-stop gradients (Adreno 405).
 - **Sound:**
@@ -289,7 +298,6 @@ browsers.
   - rule evaluation;
   - the sound burst and priority logic;
   - the hold queue.
-- **Shared vectors** for `changed()`, if it joins `expr`.
 - **E2E on Chromium 106 and the newest Chromium:** push a source update, then check the
   highlight class, the held highlight after a dashboard switch, and that a sound was played
   (with a stub `AudioContext`); confirm there's no cue on a reload.
@@ -346,14 +354,31 @@ is not his rationale, so the rationale is TBD.
 * **Status**: Accepted
 * **Rationale**: TBD.
 
-### Decided by the orchestrator (Claude) while drafting; user rationale TBD
-- The diff runs client-side, because highlights are visual and the store already holds the
-  previous value. A server-side diff, which webhooks could use, is deferred.
-- No new card view for the Claude card; it uses `table` plus templates.
-- The merge sums numeric fields and doesn't merge strings; `count`, `ok` and `failed` are
-  reserved.
-- A failed merge input keeps its last good rows.
-- A merge re-runs on input updates and doesn't poll.
-- Sound priority is `alert` > `ping` > `chime` > `pop`, with a global cooldown of 5 s.
-- `holdMax` defaults to 1 h.
-- The plugin never deletes markers.
+### Decided by the orchestrator (Claude) while drafting
+These were not Shaun's decisions, so the rationale is Claude's own (Shaun, 2026-12-06: "i
+didn't make those decisions, so the rationale should be yours"). Each is marked
+**Decided by**: orchestrator (Claude) during drafting. Later orchestrator decisions, from
+planning and the task reviews, are in `docs/DECISIONS.md`.
+
+- **The diff runs client-side.** Claude's rationale: highlights are visual, and the UI store
+  already holds the previous value, so no server state or protocol change is needed. A
+  server-side diff (which webhooks could use) is deferred until something needs it.
+- **No new card view for the Claude card**; it uses `table` plus templates. Claude's
+  rationale: `table` with typed columns, title and chip templates already shows counts and
+  rows, and keeping the card in JSON is what Shaun asked for ("readily available to tweak the
+  card easily via json"); a new view would be code to maintain for one card.
+- **The merge sums numeric fields and doesn't merge strings; `count`, `ok` and `failed` are
+  reserved.** Claude's rationale: there is no meaningful way to merge two strings, and titles
+  come from card templates; reserving the merge's own counters stops an input's same-named
+  field from overwriting them.
+- **A failed merge input keeps its last good rows.** Claude's rationale: one offline laptop
+  shouldn't blank a card that covers several; `groups[i].state` still tells the view.
+- **A merge re-runs on input updates and doesn't poll.** Claude's rationale: its value can
+  only change when an input changes, so polling would only add latency or repeat work.
+- **Sound priority is `alert` > `ping` > `chime` > `pop`, with a global cooldown of 5 s.**
+  Claude's rationale: the order follows how urgent each preset sounds; the cooldown keeps a
+  burst of updates from beeping repeatedly on a wall screen.
+- **`holdMax` defaults to 1 h.** Claude's rationale: long enough to cover stepping away from
+  the screen; a highlight for a change older than that is stale news. It is a setting.
+- **The plugin never deletes markers.** Claude's rationale: the markers of crashed sessions
+  are what `claude-session-recovery` relies on.

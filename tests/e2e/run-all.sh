@@ -13,7 +13,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LOGS="$HERE/out/logs"
 mkdir -p "$LOGS"
 
-SCRIPTS=(screenshot chrome-touch theme-editor perf-glass)
+SCRIPTS=(screenshot chrome-touch theme-editor perf-glass cues)
 if [ $# -gt 0 ]; then
     want=()
     for s in "${SCRIPTS[@]}"; do for p in "$@"; do [[ $s == *"$p"* ]] && want+=("$s"); done; done

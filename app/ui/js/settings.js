@@ -551,7 +551,7 @@ export function cuesForm(id, card, deps = {}) {
   const values = () => Object.fromEntries(Object.keys(ctl).map((k) => [k, ctl[k].get()]));
   const basicBox = h('div', { class: 'cues-basic' }, ctl.on.field, ctl.sound.field, ctl.style.field, ctl.for.field, ctl.toast.field);
   const advBox = h('div', { class: 'cues-advanced' },
-    h('p', { class: 'hint', text: "A JSON list of rules, each {when, sound, highlight, toast}. when can use row, old, change, changed('field') and changes." }),
+    h('p', { class: 'hint', text: "A JSON list of rules, each {when, sound, highlight, toast}. when can use row, old, change (kind, key, fields), changes and data, e.g. 'state' in change.fields." }),
     rulesTa);
   const modeBtns = ['basic', 'advanced'].map((m) => h('button', {
     type: 'button', class: 'cues-mode', 'data-mode': m, text: m === 'basic' ? 'Basic' : 'Advanced', onclick: () => setMode(m),

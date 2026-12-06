@@ -23,7 +23,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items}` (`all`: `{teams, mail, value, label}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
-| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, needs_you, host, items}`; items `{id, session, project, cwd, state, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
+| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, needs_you, host, items}`; items `{id, session, project, cwd, state, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
@@ -124,7 +124,7 @@ sessions are what session recovery (`session-live.sh list`) uses.
 **Output.** `needs_you` counts the `needs-you` items; `working` counts the rest. The items
 list the `needs-you` sessions first, then the `working` ones, oldest `since` first in each
 group. `since` is `state_at`, or `started` if there is none. `project` is the last part of
-`cwd`, `~` for the home directory, or `?` if the marker has no `cwd`. A missing markers dir gives zero counts, not an error.
+`cwd`, `~` for the home directory, or `?` if the marker has no `cwd`. `status` is `warn` for `needs-you` and `running` for `working`, so a `table` column of type `status` shows `!` or a spinner. A missing markers dir gives zero counts, not an error.
 
 **Known limitation:** no hook fires when a permission is *granted*. The state goes back to
 `working` only at the tool's `PostToolUse`. So after an approval, a long-running tool still
