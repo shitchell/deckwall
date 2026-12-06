@@ -497,6 +497,39 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (filter muted chats out); orchestrator (Claude) for a hand-kept list, as Graph can't detect mutes.
 * **Rationale**: "ah, i have those chats muted, so they don't typically show up. can we filter such chats out?"
 
+### Unread counters: a generic `counters` view, not an m365-specific card
+* **Status**: Accepted
+* **Context**: The Unread card was a markdown template (`Teams **n**` / `Outlook **n**`). Shaun asked that it stay aligned however large the counts get, spill into new rows as he resizes the card, and show icons instead of names (STATUS next-session item 5: "improve the unread counter to have less dead space and be more aligned").
+* **Decision**: A new `counters` view: `items: [{icon, value, label, when}]`, where `value` is a template over the card context, plus `labels`, `abbreviate` and `zero` options. Nothing in it knows about m365; the Unread card is one configuration of it.
+* **Decided by**: Shaun (the three asks); orchestrator (Claude) for a generic view.
+* **Rationale**: Shaun: "for the unread counter, can we use a flex / grid thing with icons instead of names such that: 1. it always stays aligned, even if counts increase to arbitrarily egregious amounts 2. as i change the box dimensions, it spills over into new rows". Orchestrator (Claude's): a generic view is reusable for any set of counts (Jira, builds, alerts, Claude sessions) with card JSON alone, where an m365 card would need code for each new source.
+* **Source**: this change (`app/ui/js/views/counters.js`)
+
+### Counters: generic line icons, not brand logos
+* **Status**: Accepted
+* **Context**: The tiles show icons instead of names. deckwall had no icon set: chips' `icon` only sets a `data-icon` attribute, and the chrome uses text glyphs (☰).
+* **Decision**: A small built-in set in `app/ui/js/icons.js` (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`): original 24×24 stroke icons in `currentColor`, built with `createElementNS`. An unknown name renders as text, so an emoji or a short word works. No Teams or Outlook logos.
+* **Decided by**: orchestrator (Claude) in the brief.
+* **Rationale** (Claude's): brand logos are trademarks with their own colours, which would clash with the theme; a stroke icon in `currentColor` follows `--accent` in every theme. One shared module lets chips or menus use the same icons later instead of growing a second set.
+* **Source**: this change
+
+### Counters layout: icon above the count, tiles sized by the card
+* **Status**: Accepted
+* **Decision**:
+  - Each tile stacks the icon over the count (and the label, with `labels: true`), centred.
+  - The grid is `repeat(auto-fit, minmax(min(var(--counter-min), 100%, 75cqh), 1fr))` with `grid-auto-rows: minmax(0, 1fr)`, inside a size container. `--counter-min` (5.5em) is a registered theme variable a card can override in its `style`.
+  - auto-fit rather than the brief's auto-fill.
+  - The icon box and the count's line box have fixed heights relative to the tile, so counts sit at the same height in every tile. Counts use `fitFontSize` (from a per-character width estimate: letters such as `k`/`M` count wider than digits), then ellipsize.
+  - Counts abbreviate by default (`1.2k`, `35M`, up to `T`), with the full, comma-grouped number in the tooltip.
+* **Decided by**: implementer (Claude) during the counters task, within the orchestrator's brief (grid, `fitFontSize`, abbreviation, the zero modes).
+* **Rationale** (Claude's):
+  - Icon above: the count is the part that grows, so it gets the tile's full width; stacked tiles also stay narrow, so more of them fit in a row of a small card. Beside the icon, a 1×1 card on a 1280×800 or 800×1280 screen leaves the count about half the tile.
+  - The 75cqh cap: at the K88's real Unread placement (portrait, 110×56 CSS px of body), a 5.5em minimum stacked the two tiles into 110×25 slivers with 8 px counts. With the cap, they sit side by side at 22 px. A tall, narrow card is unaffected.
+  - Rows down to 0: a kiosk has no one to scroll, so a short card shrinks its tiles rather than overflowing.
+  - auto-fit: with auto-fill, a wide card with six tiles left two empty tracks at the end; auto-fit widens the tiles to fill the row and wraps the same way.
+  - Fixed boxes: without them, a text icon or a smaller (longer) count moved its count up or down, which broke the alignment the change was for.
+* **Source**: this change; `tests/e2e/counters.mjs`
+
 ### UX pass 1: Jira total, no menu icon, right-edge and circle gestures open the menu
 * **Status**: Accepted
 * **Decision**:

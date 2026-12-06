@@ -54,6 +54,7 @@ never put a secret in argv). Config kinds: sources, cards, dashboards, themes, w
 | `list` | strings or `{text, sub, done, url}` (checklist if any `done`) |
 | `table` | array of objects; `options.columns = ["key" or {key,label}]` |
 | `kv` | object or `[[k, v]]` |
+| `counters` | anything; `options.items = [{"icon":"mail","value":"{{data.n}}","label":"Mail"}]` (icons: mail chat bell ticket build calendar alert check star, or any text) |
 | `sparkline` | numbers or `{t, v}` |
 | `logtail` | string or array of lines; `options.maxLines` |
 | `image` | URL or `{src, fit}` |

@@ -14,6 +14,7 @@ import * as sparkline from './sparkline.js';
 import * as html from './html.js';
 import * as template from './template.js';
 import * as clock from './clock.js';
+import * as counters from './counters.js';
 
-export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template, clock };
+export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template, clock, counters };
 export default views;

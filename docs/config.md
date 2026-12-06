@@ -446,12 +446,28 @@ off-screen cards can change ([sources](#sources)).
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text) |
 | `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials). Typed columns shrink to their content; `label: ""` gives a nameless header |
+| `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Counts shrink to fit their tile (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it), but never more than 75% of the card body's height, so a short card puts its tiles side by side. See the example below |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
 | `image` | a URL, or `{src, fit}` | `fit` (any CSS object-fit: `cover`, `contain`, `fill`, `none`, `scale-down`; `data.fit` wins; default `contain`), `letterbox` (`black`/`transparent`/`blur`; default: no fill). Not affected by the `photos.*` settings; see [photo fit](#photo-fit) |
 | `slideshow` | album items `[{url, ...}]` | `interval` (`20s`, min 1 s), `duration` (crossfade, `1.2s`), `transition` (`fade` or `none`), `fit` (`cover`/`contain`, default: setting `photos.fit`), `letterbox` (`black`/`transparent`/`blur`, default: setting `photos.letterbox`), `order` (`sequential`/`shuffle`/`random`), `caption` (template with `{item, data, card}`) |
 | `sparkline` | numbers, or `[{t, v}]` | `showValue` (true), `unit`, `strokeWidth` (2) |
 | `html` | an HTML string | shown in a sandboxed iframe (scripts allowed, no network, no access to the app); theme vars are injected into `:root` |
+
+A `counters` card for the `m365-unread` plugin with `what: all`, whose value is
+`{teams: {count, items}, mail: {count, items}, value, label}`:
+
+```json
+{"id": "m365", "source": "m365", "title": "Unread",
+ "view": "counters", "options": {"items": [
+   {"icon": "chat", "value": "{{data.teams.count}}", "label": "Teams"},
+   {"icon": "mail", "value": "{{data.mail.count}}", "label": "Outlook"}]}}
+```
+
+Tiles carry `data-item` (the index in `items`) and `data-key`, like list rows, so
+`items.on` gesture rules and update cues can target a tile. A gesture's `item` is
+`{index}`, or the source value's row at that index when the value is a list or has
+`items`.
 
 ### Photo fit
 

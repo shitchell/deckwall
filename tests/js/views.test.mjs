@@ -11,8 +11,10 @@ import { normalizeItems } from '../../app/ui/js/views/list.js';
 import { columnsFor, agoText, statusKind, initialsOf } from '../../app/ui/js/views/table.js';
 import { entriesOf, rowsOf } from '../../app/ui/js/views/kv.js';
 import { parseBignum } from '../../app/ui/js/views/bignum.js';
+import { abbreviateCount, countText } from '../../app/ui/js/views/counters.js';
+import { ICON_NAMES, iconElement } from '../../app/ui/js/icons.js';
 
-const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock'];
+const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock', 'counters'];
 const views = {};
 for (const n of NAMES) views[n] = (await import(`../../app/ui/js/views/${n}.js`)).default;
 
@@ -750,4 +752,192 @@ test('sparkPath handles 200k points (no spread stack overflow)', () => {
   const r = sparkPath(big, 100, 20, 0);
   assert.equal(r.min, 0);
   assert.equal(r.max, 6);
+});
+
+// ------------------------------------------------- counters view
+
+test('abbreviateCount: k/M/B/T with one decimal under 10, whole numbers above', () => {
+  const cases = [
+    [0, '0'], [7, '7'], [999, '999'], [1000, '1k'], [1049, '1k'], [1234, '1.2k'], [9949, '9.9k'],
+    [9950, '10k'], [12345, '12k'], [999499, '999k'], [999500, '1M'], [34567890, '35M'],
+    [1234567890, '1.2B'], [123456789012, '123B'], [4.2e12, '4.2T'], [987e12, '987T'], [5e15, '5000T'],
+    [-1234, '-1.2k'], [3.5, '3.5'],
+  ];
+  for (const [n, want] of cases) assert.equal(abbreviateCount(n), want, String(n));
+  // numeric strings too (templates render strings); anything else is left alone
+  assert.equal(abbreviateCount('1234'), '1.2k');
+  assert.equal(abbreviateCount(' 2048 '), '2k');
+  assert.equal(abbreviateCount('12 items'), '12 items');
+  assert.equal(abbreviateCount('n/a'), 'n/a');
+  assert.equal(abbreviateCount(''), '');
+});
+
+test('countText: dash when empty, abbreviation optional, full number for the tooltip, zero flag', () => {
+  assert.deepEqual(countText('1234', true), { text: '1.2k', full: '1,234', zero: false });
+  assert.deepEqual(countText('1234', false), { text: '1234', full: '1,234', zero: false });
+  assert.deepEqual(countText('123456789012', true), { text: '123B', full: '123,456,789,012', zero: false });
+  assert.deepEqual(countText('0', true), { text: '0', full: '0', zero: true });
+  assert.deepEqual(countText('', true), { text: '–', full: '', zero: false });
+  assert.deepEqual(countText('  ', true), { text: '–', full: '', zero: false });
+  assert.deepEqual(countText(null, true), { text: '–', full: '', zero: false });
+  assert.deepEqual(countText('busy', true), { text: 'busy', full: 'busy', zero: false });
+  assert.deepEqual(countText(5, true), { text: '5', full: '5', zero: false });
+});
+
+test('icons: a built-in SVG set (stroke, currentColor), unknown names render as text', () => {
+  assert.deepEqual(
+    [...ICON_NAMES].sort(),
+    ['alert', 'bell', 'build', 'calendar', 'chat', 'check', 'mail', 'star', 'ticket'],
+  );
+  const doc = installFakeDOM();
+  for (const name of ICON_NAMES) {
+    const svg = iconElement(name);
+    assert.equal(svg.tagName.toLowerCase(), 'svg', name);
+    assert.equal(svg.getAttribute('viewBox'), '0 0 24 24');
+    assert.equal(svg.getAttribute('stroke'), 'currentColor');
+    assert.equal(svg.getAttribute('fill'), 'none');
+    assert.equal(svg.getAttribute('aria-hidden'), 'true');
+    assert.equal(svg.getAttribute('data-icon'), name);
+    assert.ok(svg.children.length > 0, name);
+  }
+  const txt = iconElement('<b>🦄</b>');
+  assert.equal(txt.tagName.toLowerCase(), 'span');
+  assert.equal(txt.textContent, '<b>🦄</b>');
+  assert.ok(txt.classList.contains('icon-text'));
+  const el = doc.createElement('div');
+  el.appendChild(txt);
+  assert.ok(el.innerHTML.includes('&lt;b&gt;'));
+  assert.equal(iconElement(''), null);
+  assert.equal(iconElement(undefined), null);
+});
+
+const m365 = { teams: { count: 4, items: [] }, mail: { count: 1048, items: [] }, value: 1052, label: 'unread' };
+const unread = (extra = {}) =>
+  card('counters', {
+    items: [
+      { icon: 'chat', value: '{{data.teams.count}}', label: 'Teams' },
+      { icon: 'mail', value: '{{data.mail.count}}', label: 'Outlook' },
+    ],
+    ...extra,
+  });
+
+test('counters: one tile per item with icon, templated count, label as tooltip and data-item/key', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.counters.render(el, m365, unread(), {});
+  const root = el.querySelector('.view-counters');
+  assert.ok(root);
+  const tiles = el.querySelectorAll('.counter');
+  assert.equal(tiles.length, 2);
+  assert.deepEqual(tiles.map((t) => t.getAttribute('data-item')), ['0', '1']);
+  assert.deepEqual(tiles.map((t) => t.getAttribute('data-key')), ['Teams', 'Outlook']);
+  assert.deepEqual(tiles.map((t) => t.querySelector('.counter-value').textContent), ['4', '1k']);
+  assert.equal(tiles[1].getAttribute('title'), 'Outlook: 1,048');
+  assert.equal(tiles[1].getAttribute('aria-label'), 'Outlook: 1,048');
+  assert.equal(tiles[0].querySelector('.counter-icon').querySelector('svg').getAttribute('data-icon'), 'chat');
+  // labels are hidden unless asked for
+  assert.equal(el.querySelector('.counter-label'), null);
+  views.counters.update(el, m365, unread({ labels: true }), {});
+  assert.deepEqual(el.querySelectorAll('.counter-label').map((e) => e.textContent), ['Teams', 'Outlook']);
+});
+
+test('counters: the count is sized to its tile (fitFontSize) and capped by height', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.counters.render(el, { a: 7, b: 123456789012 }, card('counters', {
+    abbreviate: false,
+    items: [{ icon: 'bell', value: '{{data.a}}' }, { icon: 'bell', value: '{{data.b}}' }],
+  }), {});
+  const width = (e) => Number(/100cqw \/ ([\d.]+)/.exec(e.style.fontSize)[1]);
+  const [a, b] = el.querySelectorAll('.counter-value');
+  assert.ok(width(b) > width(a) * 6, `${width(b)} vs ${width(a)}`);
+  assert.match(a.style.fontSize, /cqh\)$/);
+  assert.equal(b.textContent, '123456789012');
+  assert.equal(b.parentNode.getAttribute('title'), '123,456,789,012');
+});
+
+test('counters: values are templates over the card context; plain values and missing data work', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const c = card('counters', {
+    items: [
+      { icon: 'star', value: '{{data.x}} of {{card.id}}' },
+      { icon: 'star', value: 12 },
+      { icon: 'star', value: '{{ui.n}}' },
+      { icon: 'star', value: '{{data.nope.count}}' },
+      { icon: 'star' },
+    ],
+  });
+  views.counters.render(el, { x: 3 }, c, { card: { id: 'c1' }, ui: { n: 2048 } });
+  assert.deepEqual(el.querySelectorAll('.counter-value').map((e) => e.textContent), ['3 of c1', '12', '2k', '–', '–']);
+  // no data yet: dashes, no throw
+  views.counters.render(el, null, c, {});
+  assert.equal(el.querySelectorAll('.counter-value')[0].textContent, 'of c1');
+  // keys fall back to the item's index when it has no label
+  assert.deepEqual(el.querySelectorAll('.counter').map((t) => t.getAttribute('data-key')), ['0', '1', '2', '3', '4']);
+});
+
+test('counters: `when` hides a tile (indices and keys stay the configured ones)', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const c = card('counters', {
+    items: [
+      { icon: 'chat', value: '{{data.teams.count}}', label: 'Teams', when: 'data.teams.count > 10' },
+      { icon: 'mail', value: '{{data.mail.count}}', label: 'Outlook', when: "source.state != 'error'" },
+    ],
+  });
+  views.counters.render(el, m365, c, { source: { state: 'ok' } });
+  const tiles = el.querySelectorAll('.counter');
+  assert.equal(tiles.length, 1);
+  assert.equal(tiles[0].getAttribute('data-item'), '1');
+  assert.equal(tiles[0].getAttribute('data-key'), 'Outlook');
+  views.counters.render(el, m365, c, { source: { state: 'error' } });
+  assert.equal(el.querySelectorAll('.counter').length, 0);
+});
+
+test('counters: zero tiles dim by default, hide or show as asked', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const data = { teams: { count: 0 }, mail: { count: 5 } };
+  views.counters.render(el, data, unread(), {});
+  let tiles = el.querySelectorAll('.counter');
+  assert.deepEqual(tiles.map((t) => t.classList.contains('zero')), [true, false]);
+  views.counters.render(el, data, unread({ zero: 'hide' }), {});
+  tiles = el.querySelectorAll('.counter');
+  assert.deepEqual(tiles.map((t) => t.getAttribute('data-key')), ['Outlook']);
+  views.counters.render(el, data, unread({ zero: 'show' }), {});
+  tiles = el.querySelectorAll('.counter');
+  assert.deepEqual(tiles.map((t) => t.classList.contains('zero')), [false, false]);
+  // an empty value is not zero
+  views.counters.render(el, {}, unread({ zero: 'hide' }), {});
+  assert.equal(el.querySelectorAll('.counter').length, 2);
+});
+
+test('counters: unknown icons render as text; no icon renders none; bad items are skipped', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.counters.render(el, null, card('counters', {
+    items: [{ icon: '🦊', value: '1' }, { icon: 'PRs', value: '2' }, { value: '3' }, null, 'x'],
+  }), {});
+  const tiles = el.querySelectorAll('.counter');
+  assert.equal(tiles.length, 3);
+  assert.equal(tiles[0].querySelector('.icon-text').textContent, '🦊');
+  assert.equal(tiles[1].querySelector('.icon-text').textContent, 'PRs');
+  assert.equal(tiles[2].querySelector('.counter-icon'), null);
+  assert.equal(el.querySelector('svg'), null);
+  // no items at all: an empty grid, no throw
+  views.counters.render(el, null, card('counters'), {});
+  assert.equal(el.querySelectorAll('.counter').length, 0);
+});
+
+test('views/index.js registers every view module, counters included', async () => {
+  const { views: registry } = await import('../../app/ui/js/views/index.js');
+  for (const n of NAMES) assert.ok(registry[n], n);
+  assert.equal(registry.counters.default, views.counters);
+});
+
+test('counters tick only when a value template renders `now`', () => {
+  assert.equal(views.counters.tick(unread()), 0);
+  assert.equal(views.counters.tick(card('counters')), 0);
+  assert.equal(views.counters.tick(card('counters', { items: [{ value: "{{ now | strftime:'%S' }}" }] })), 1000);
 });

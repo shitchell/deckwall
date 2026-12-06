@@ -48,6 +48,8 @@
   --cue-fade: 30s;
   /* Dashboard background: colour (--bg) under an optional image or gradient. */
   --bg-image: none;
+  /* counters view: the narrowest a tile gets before the tiles wrap into another row. */
+  --counter-min: 5.5em;
   --bg-size: cover;
   --bg-repeat: no-repeat;
   --bg-position: center;
@@ -405,6 +407,106 @@ body[data-focus-mode="fullscreen"] .card.focused {
 .bn-label,
 .sl-value,
 .view-list .sub {
+  color: var(--muted);
+}
+
+/* counters view (js/views/counters.js): equal tiles that wrap into new rows as the
+   card narrows.
+   - The view is a size container, so the grid can read the card body's height: a tile's
+     minimum width is --counter-min, but never more than 75% of the body's height, so a
+     short card puts its tiles side by side instead of stacking them into slivers.
+   - auto-fit, not auto-fill: with fewer tiles than would fit in a row, the tiles widen
+     to fill it (no empty tracks at the end).
+   - Rows share the height (down to 0, so a short card shrinks its tiles rather than
+     overflowing), so every tile has the same size.
+   - Each tile is a size container too, so its count shrinks to fit (fitFontSize) and
+     the icon scales with it. */
+.view-counters {
+  container-type: size;
+  height: 100%;
+}
+
+.counters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--counter-min), 100%, 75cqh), 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 0.4em;
+  height: 100%;
+}
+
+.counter {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1em;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0.25em;
+  border-radius: var(--radius-s);
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.counter-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  /* A fixed box (SVG and text icons alike), and a fixed line box for the count below,
+     so counts sit at the same height in every tile whatever their icon or length. */
+  height: min(34cqh, 40cqw, 2.4em);
+  max-width: 100%;
+  color: var(--accent);
+  line-height: 1;
+}
+
+.counter-icon .icon {
+  width: min(34cqh, 40cqw, 2.4em);
+  height: min(34cqh, 40cqw, 2.4em);
+}
+
+.counter-icon .icon-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: min(26cqh, 1.6em);
+}
+
+.counter-value,
+.counter-label {
+  display: block;
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.counter-value {
+  height: min(46cqh, calc(var(--font-size-display) * 1.15));
+  line-height: min(46cqh, calc(var(--font-size-display) * 1.15));
+  font-size: var(--font-size-display);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.with-labels .counter-value {
+  height: min(34cqh, calc(var(--font-size-display) * 1.15));
+  line-height: min(34cqh, calc(var(--font-size-display) * 1.15));
+}
+
+.counter-label {
+  font-size: min(0.8em, 16cqh);
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.counter.zero {
+  opacity: 0.45;
+}
+
+.counter.zero .counter-icon {
   color: var(--muted);
 }
 
