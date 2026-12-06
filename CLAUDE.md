@@ -19,7 +19,7 @@ First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/
 - Design history: `docs/plans/` (the v0 design, the v0 and v0.1 plans, the agent brief).
 
 ## Branches
-- Everything (v0 + v0.1, version 0.2.0) is on `main`; the `v0`/`v0.1` branches were
+- Everything (v0, v0.1 and later work; version 0.3.0) is on `main`; the `v0`/`v0.1` branches were
   fast-forwarded in and deleted on 2026-12-04. Start new work on a fresh branch off `main`.
 - There is no remote yet. If one is added, fetch and check which branch is newest before
   building on one.

@@ -302,6 +302,6 @@ Design-level decisions also go in the relevant plan's decision record (`docs/pla
    - health-checks for a fresh server.
 
    It never touches the data dir. Satellites deploy the same way: `scripts/deploy --ssh HOST --port 8090 --data-dir …`, or restart a local checkout.
-5. Merge the branch to `main` when a version is done, and bump `VERSION` in `app/__init__.py` (`/api/health` reports it: v0 was 0.1.0, v0.1 is 0.2.0).
+5. Merge the branch to `main` when a version is done, and bump `VERSION` in `app/__init__.py` (`/api/health` reports it: v0 was 0.1.0, v0.1 was 0.2.0, 2026-12-06 is 0.3.0).
 
 See [`docs/deploy.md`](docs/deploy.md) for the details.

@@ -1,6 +1,6 @@
 # deckwall status
 
-As of 2026-12-06. Everything is on `main` (version string still 0.2.0); there are no other branches or worktrees. Since v0.1, `main` gained: typed table columns, fit-to-width text, the World card, Outlook/Teams counters, LAN deploys, long-press edit mode, two-finger gestures and the dashboard pager, the circle gesture, row actions and menus, row details, Jira transitions, ADO failure details, and `links.openIn` with `bin/deckwall-browser`. See `DECISIONS.md`.
+As of 2026-12-06. Everything is on `main`, as **version 0.3.0**; there are no other branches or worktrees. Since v0.1, `main` gained: typed table columns, fit-to-width text, the World card, Outlook/Teams counters, LAN deploys, long-press edit mode, two-finger gestures and the dashboard pager, the circle gesture, row actions and menus, row details, Jira transitions, ADO failure details, and `links.openIn` with `bin/deckwall-browser`. See `DECISIONS.md`.
 
 Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 
@@ -19,8 +19,8 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 - *(Confirmed 2026-12-04)* Security posture: the home node with no PIN is open to the LAN by your choice; the Host and Origin checks block browser-based attacks, and satellites always require their token. Set a PIN in `/settings` → Security if the tablet's Wi-Fi isn't yours alone.
 
 **The tablet (Fully Kiosk)**
-- **Turn off Fully Kiosk's left-edge swipe menu.** Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. (Decided 2026-12-04: change the Fully setting rather than widen deckwall's edge zone.)
-- **Set Fully's Start URL** to `http://localhost:8088/` (Fully settings → Web Content Settings → Start URL). Deploy only opens the page once.
+- **Turn off Fully Kiosk's left-edge swipe menu** (deferred; Shaun couldn't find the setting and isn't worried for now, 2026-12-06). Fully takes left-edge swipes (at least 29 px in), so deckwall's left-edge drawer swipe and Back swipe never reach the page. The right-edge swipe, the ☰ icon and Android Back all work. (Decided 2026-12-04: change the Fully setting rather than widen deckwall's edge zone.)
+- *(Done 2026-12-06)* Fully's Start URL is `http://localhost:8088/`.
 
 **LAN-only operation of the K88** (done 2026-12-04)
 - Deploys, a shell and logs go over ssh (Termux sshd :8022, started at boot): `k88-tablet/tablet/deploy`, `tablet/tx`. Screens reload themselves after a deploy that changes the UI. Screenshots and starting Fully use adb over Wi-Fi (`tablet/shot`, `tablet/adbw`), which needs USB once after each reboot (`adb tcpip 5555`).
@@ -47,7 +47,7 @@ Shaun's list, verbatim, with notes on what already exists:
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.
 - Verified on the device's server: forwarded Jira transitions work from the kiosk (loopback); from the LAN without a login they get 403 (the new remote-write guard).
-- **Not yet checked by hand on the tablet:** the panels, the expand animation, and how Fully handles the viewer's iframe (Jira and ADO likely refuse framing, so use "Send to libre" or "Open in browser"). Also untested: whether `webbrowser.open` on libre reaches a browser from the satellite's systemd service (else set `open.command`).
+- **Not yet checked by hand on the tablet:** the panels, the expand animation, and how Fully handles the viewer's iframe (Jira and ADO likely refuse framing, so use "Send to libre" or "Open in browser"). Sending links to libre works (2026-12-06) through `bin/deckwall-browser` as the satellite's `open.command`.
 
 **Dashboard pager: optimise later** (Shaun, 2026-12-04: "a little noticeably laggy but acceptable. I'd like to play with more of this in the future and see what we can do to optimize it")
 - Measure first: log frame times during a drag (the fps overlay's data) to the server, with blur on/off and keep/solid, on the K88.

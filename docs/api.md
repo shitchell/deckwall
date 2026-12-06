@@ -41,7 +41,7 @@ Checked in this order:
 
 `GET /api/health`
 ```json
-{"ok": true, "version": "0.2.0", "role": "home", "node": "k88", "uptime": 12.3,
+{"ok": true, "version": "0.3.0", "role": "home", "node": "k88", "uptime": 12.3,
  "auth": {"pin": false, "authenticated": true}}
 ```
 

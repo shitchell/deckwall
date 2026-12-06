@@ -10,7 +10,7 @@ A small Python 3.8 server, written with the standard library only, runs on the s
 
 Each orientation gets its own card layout. `when` rules switch between dashboards and themes. An HTTP/SSE API controls everything, as does the `deckwall` CLI, so Claude can drive it too.
 
-**Status: v0.1** (version 0.2.0), merged to `main`. It runs on its first device, a ZTE K88 tablet on Android 6, behind the Fully Kiosk browser. It pulls live Jira and Azure DevOps data from a work-laptop satellite. Current state and open items are in [`docs/STATUS.md`](docs/STATUS.md).
+**Status: version 0.3.0** (v0.1 plus the work listed in `docs/STATUS.md`), on `main`. It runs on its first device, a ZTE K88 tablet on Android 6, behind the Fully Kiosk browser. It pulls live Jira and Azure DevOps data from a work-laptop satellite. Current state and open items are in [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Features
 
