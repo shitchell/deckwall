@@ -1,6 +1,6 @@
 # deckwall status
 
-As of 2026-12-04. **v0.1** (version 0.2.0) is merged to `main`; the `v0` and `v0.1` branches were fast-forwarded into it and deleted.
+As of 2026-12-06. Everything is on `main` (version string still 0.2.0); there are no other branches or worktrees. Since v0.1, `main` gained: typed table columns, fit-to-width text, the World card, Outlook/Teams counters, LAN deploys, long-press edit mode, two-finger gestures and the dashboard pager, the circle gesture, row actions and menus, row details, Jira transitions, ADO failure details, and `links.openIn` with `bin/deckwall-browser`. See `DECISIONS.md`.
 
 Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 
@@ -61,7 +61,7 @@ Shaun's list, verbatim, with notes on what already exists:
 
 **Laptop servers**
 - *(Done 2026-12-04)* The work satellite runs as the systemd user service `deckwall-satellite` (`~/.config/systemd/user/deckwall-satellite.service`, `Restart=on-failure`, linger enabled), from the repo checkout. It starts at boot without a login. After changing satellite code: `systemctl --user restart deckwall-satellite`. Logs: `journalctl --user -u deckwall-satellite`, plus `logs/` in the data dir.
-- The home stand-in (`127.0.0.1:8088`, `~/.local/share/deckwall-home`) still runs under `nohup` and won't survive a reboot. It is no longer needed now the tablet is live.
+- The old home stand-in (`127.0.0.1:8088`, `~/.local/share/deckwall-home`) is no longer running (gone by 2026-12-06) and isn't needed: the tablet is the home node. Its data dir is left in place.
 
 **Data**
 - **The ADO work items card is empty**, because nothing in ADO is assigned to you (you track work in Jira). To fill it, give the satellite's `ado-items` source a different `wiql`.
