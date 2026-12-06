@@ -356,6 +356,7 @@ class LoadTest(_Base):
             [
                 ("ado-pipelines", None),
                 ("ado-workitems", None),
+                ("claude-sessions", None),
                 ("jira-search", None),
                 ("m365-unread", None),
             ],

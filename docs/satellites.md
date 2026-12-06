@@ -15,7 +15,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 
 ## The work satellite example
 
-`examples/satellite-work/` is a ready-made satellite for Jira Cloud, Azure DevOps and Microsoft 365:
+`examples/satellite-work/` is a ready-made satellite for Jira Cloud, Azure DevOps and Microsoft 365, plus the satellite's own Claude Code sessions:
 
 | File | Kind | Returns |
 |---|---|---|
@@ -23,6 +23,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items}` (`all`: `{teams, mail, value, label}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
+| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, needs_you, host, items}`; items `{id, session, project, cwd, state, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
@@ -45,6 +46,8 @@ The plugins are read-only, except for the Jira transition actions (see [Plugin a
 | | `max` | 5 items (0–25); the count is always the full count |
 | | `ignore` | `[]`: Teams chats to skip, by name (topic, or the other members' names; any case) or chat id. Graph can't see muted chats, so list them here |
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
+| `claude-sessions` | `dir` | `~/.claude/live` (the live markers) |
+| | `host` | `""`: the machine's hostname; sets `host` in the output and in each item |
 
 ### Plugin actions
 
@@ -84,6 +87,48 @@ PAT goes only to a timeline URL on the org URL's own scheme and host; any other 
 `(details unavailable: the timeline is not on the ADO host)`. If the timeline can't be
 read, `text` is `(details unavailable: <error>)`, and the next fetch tries again. Other
 builds, and builds without a timeline link, get no `failure`.
+
+### Claude sessions
+
+`claude-sessions` counts and lists the Claude Code sessions running on the satellite. It
+needs no secrets and makes no network calls.
+
+**What it reads.** The live markers that the dotfiles hook `session-live.sh` writes, one per
+session process: `~/.claude/live/<session>.<pid>.live`, holding `key=value` lines
+(`session_id`, `claude_pid`, `started`, `cwd`, `model`, `tmux`, ...). It also needs the `state=`
+and `state_at=` lines that the hook's `state` subcommand writes:
+
+- `UserPromptSubmit` and `PostToolUse` set `working`.
+- `Stop` and `Notification` set `needs-you`.
+- `start` sets `needs-you`, so a fresh session waits for its first prompt.
+
+**Prerequisite:** the hook must have that `state` subcommand and those hook entries in
+`~/.claude/settings.json`. A marker written before the hook had them has no `state=`. It
+counts as `working`, with `since` = `started`.
+
+**Liveness.** A marker counts only if all three checks pass:
+
+1. `/proc/<pid>` exists;
+2. `/proc/<pid>/comm` is `claude` or `node`;
+3. the process started no later than the marker's `started=` (plus 60 s). A pid reused after
+   a crash always started later, so it doesn't count. The plugin reads the start time from
+   `/proc/<pid>/stat` field 22 and `btime` in `/proc/stat`. The 60 s allows for clock steps:
+   `btime` is recomputed from the wall clock, so an NTP correction after a session starts
+   can make a live process look like it started a few seconds after its marker, and
+   `started=` is truncated to the second. A pid reused within 60 s of a crash is
+   implausible.
+
+**Read-only.** The plugin never deletes or edits markers. The markers left by crashed
+sessions are what session recovery (`session-live.sh list`) uses.
+
+**Output.** `needs_you` counts the `needs-you` items; `working` counts the rest. The items
+list the `needs-you` sessions first, then the `working` ones, oldest `since` first in each
+group. `since` is `state_at`, or `started` if there is none. `project` is the last part of
+`cwd`, `~` for the home directory, or `?` if the marker has no `cwd`. A missing markers dir gives zero counts, not an error.
+
+**Known limitation:** no hook fires when a permission is *granted*. The state goes back to
+`working` only at the tool's `PostToolUse`. So after an approval, a long-running tool still
+shows `needs-you` until it finishes.
 
 ### Secrets
 
