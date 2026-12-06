@@ -21,12 +21,19 @@ import tempfile
 import threading
 import time
 
+from app import expr as _expr
 from app import pick as _pick
 from app import registry as _registry
 
 KINDS = ("sources", "cards", "dashboards", "themes", "webhooks", "menus")
 SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin", "merge")
 CARD_SIZES = ("s", "w", "t", "l")
+# Card update cues. These mirror SOUNDS and HIGHLIGHT_STYLES in app/ui/js/cues/rules.js
+# (tests/test_config.py checks they match).
+CUE_MODES = ("basic", "advanced")
+CUE_ON = ("added", "changed", "any")
+CUE_SOUNDS = ("chime", "ping", "pop", "alert")
+CUE_HIGHLIGHT_STYLES = ("tint", "badge", "pulse", "field")
 ORIENTATIONS = ("landscape", "portrait")
 MAX_BACKUPS = 100
 # Built-in theme presets: read-only, listed under the user's own themes.
@@ -144,6 +151,10 @@ DEFAULT_SETTINGS = {
     # webbrowser), waited for (15 s); non-zero exit = failure, last stderr line = reason.
     # For satellites whose service can't reach the desktop browser (bin/deckwall-browser).
     "open": {"command": []},
+    # Card update cues (sounds and highlights). enabled: rule spec (e.g. off at night);
+    # volume 0..1; cooldown: drop sounds this soon after one; holdMax: how long a change
+    # on an off-screen card stays highlighted for when it comes into view.
+    "cues": {"enabled": True, "volume": 0.6, "cooldown": "5s", "holdMax": "1h"},
     "debug": {"fpsOverlay": False},  # corner fps readout (also ?fps=1 in the URL)
 }
 
@@ -344,6 +355,67 @@ def _validate_source(obj, errors):
                 errors.append("actions.%s.refresh must be a boolean" % name)
 
 
+def _one_of(obj, key, allowed, where, errors):
+    if key in obj and obj[key] not in allowed:
+        errors.append("%s must be one of %s" % (where, ", ".join(allowed)))
+
+
+def _validate_cue_effects(obj, where, errors):
+    """``sound``, ``highlight`` and ``toast``, shared by Basic cues and Advanced rules.
+    null means none (as in cues/rules.js)."""
+    if obj.get("sound") is not None:
+        _one_of(obj, "sound", CUE_SOUNDS, where + "sound", errors)
+    hl = obj.get("highlight")
+    if hl is not None:
+        if not isinstance(hl, dict):
+            errors.append("%shighlight must be an object" % where)
+        else:
+            _one_of(
+                hl, "style", CUE_HIGHLIGHT_STYLES, where + "highlight.style", errors
+            )
+            sub = []
+            _check_duration_or_rule(hl, "for", sub, rule_ok=False)
+            errors.extend(where + "highlight." + e for e in sub)
+    if obj.get("toast") is not None and not isinstance(obj["toast"], str):
+        errors.append("%stoast must be a string" % where)
+
+
+def _validate_cues(cues, errors):
+    if not isinstance(cues, dict):
+        errors.append("cues must be an object")
+        return
+    _one_of(cues, "mode", CUE_MODES, "cues.mode", errors)
+    _one_of(cues, "on", CUE_ON, "cues.on", errors)
+    watch = cues.get("watch")
+    if "watch" in cues and not (
+        isinstance(watch, list) and all(isinstance(w, str) for w in watch)
+    ):
+        errors.append("cues.watch must be a list of strings")
+    _validate_cue_effects(cues, "cues.", errors)
+    rules = cues.get("rules")
+    if rules is None and cues.get("mode") != "advanced":
+        return
+    # Checked in Basic mode too: a mode switch can leave rules behind.
+    if not isinstance(rules, list):
+        errors.append("cues.rules must be a list (advanced mode)")
+        return
+    for i, rule in enumerate(rules):
+        where = "cues.rules[%d]" % i
+        if not isinstance(rule, dict):
+            errors.append("%s must be an object" % where)
+            continue
+        when = rule.get("when")
+        if when is not None:
+            if not isinstance(when, str):
+                errors.append("%s.when must be a string" % where)
+            elif when:
+                try:
+                    _expr.parse(when)
+                except _expr.ExprError as e:
+                    errors.append("%s.when: %s" % (where, e))
+        _validate_cue_effects(rule, where + ".", errors)
+
+
 def _validate_card(obj, errors):
     if not isinstance(obj.get("view"), str):
         errors.append("view must be a string")
@@ -366,6 +438,8 @@ def _validate_card(obj, errors):
                     errors.append("items.%s must be %s" % (key, label))
     if "size" in obj and obj["size"] not in CARD_SIZES:
         errors.append("size must be one of %s" % ", ".join(CARD_SIZES))
+    if "cues" in obj:
+        _validate_cues(obj["cues"], errors)
 
 
 def _validate_layout(name, lay, errors):

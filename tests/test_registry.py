@@ -170,6 +170,23 @@ class StructureTest(unittest.TestCase):
         lb = self.reg["themeVars"]["--letterbox-blur"]
         self.assertEqual((lb["type"], lb["level"]), ("blur", "advanced"))
 
+    def test_cues_entries(self):
+        s = self.reg["settings"]
+        want = {
+            "cues.enabled": ("rule", "basic"),
+            "cues.volume": ("number", "basic"),
+            "cues.cooldown": ("duration", "advanced"),
+            "cues.holdMax": ("duration", "advanced"),
+        }
+        for name, (typ, level) in want.items():
+            with self.subTest(name=name):
+                e = s[name]
+                self.assertEqual((e["type"], e["level"]), (typ, level))
+                self.assertEqual(e["group"], "Dashboards")
+                self.assertTrue(e["help"])
+        self.assertEqual((s["cues.volume"]["min"], s["cues.volume"]["max"]), (0, 1))
+        self.assertIn("at night", s["cues.enabled"]["help"])
+
 
 class CompletenessTest(unittest.TestCase):
     def setUp(self):
@@ -352,6 +369,33 @@ class SettingsTest(unittest.TestCase):
             ({"server": {"allowedHosts": "k88.lan"}}, "server.allowedHosts"),
         ]
         for obj, name in cases:
+            with self.subTest(obj=obj):
+                w = registry.validate_settings(obj)
+                self.assertEqual(len(w), 1, w)
+                self.assertIn(name, w[0])
+
+    def test_cues_settings(self):
+        self.assertEqual(
+            registry.validate_settings(
+                {
+                    "cues": {
+                        "enabled": [True, {"when": "time.hour >= 22", "value": False}],
+                        "volume": 0,
+                        "cooldown": "0s",
+                        "holdMax": "30m",
+                    }
+                }
+            ),
+            [],
+        )
+        self.assertEqual(registry.validate_settings({"cues": {"volume": 1}}), [])
+        for obj, name in [
+            ({"cues": {"volume": 1.5}}, "cues.volume"),
+            ({"cues": {"volume": -0.1}}, "cues.volume"),
+            ({"cues": {"volume": "loud"}}, "cues.volume"),
+            ({"cues": {"cooldown": "soon"}}, "cues.cooldown"),
+            ({"cues": {"holdMax": "forever"}}, "cues.holdMax"),
+        ]:
             with self.subTest(obj=obj):
                 w = registry.validate_settings(obj)
                 self.assertEqual(len(w), 1, w)

@@ -80,6 +80,10 @@ class TestDefaults(unittest.TestCase):
         self.assertEqual(d["layoutEdit"], {"enabled": True, "collision": "swap"})
         self.assertEqual(d["links"], {"openIn": "local"})
         self.assertEqual(d["open"], {"command": []})
+        self.assertEqual(
+            d["cues"],
+            {"enabled": True, "volume": 0.6, "cooldown": "5s", "holdMax": "1h"},
+        )
         # dashboards switch with two fingers, so one-finger drags stay free to scroll
         for dir, which in (("left", "next"), ("right", "prev")):
             self.assertIn(
@@ -634,6 +638,136 @@ class TestValidateCard(TmpStoreCase):
         self.store.put("sources", "real", {"kind": "static", "value": 1})
         out = self.store.put("cards", "d", {"view": "bignum", "source": "real"})
         self.assertEqual(out["warnings"], [])
+
+
+class TestValidateCardCues(unittest.TestCase):
+    def card(self, cues):
+        return errs("cards", {"id": "c", "view": "list", "source": "s", "cues": cues})
+
+    def test_basic_valid(self):
+        for cues in [
+            {},
+            {"on": "added", "sound": "ping"},
+            {
+                "mode": "basic",
+                "on": "changed",
+                "watch": ["state", "title"],
+                "sound": "alert",
+                "highlight": {"style": "field", "for": "45s"},
+                "toast": "{{row.title}} needs you",
+            },
+            {"on": "any", "highlight": {}},
+            {"sound": None, "highlight": None},
+        ]:
+            self.assertEqual(self.card(cues), [], cues)
+
+    def test_cues_must_be_an_object(self):
+        self.assertEqual(self.card([]), ["cues must be an object"])
+        self.assertEqual(self.card("ping"), ["cues must be an object"])
+
+    def test_basic_invalid(self):
+        cases = [
+            ({"mode": "fancy"}, "cues.mode must be one of basic, advanced"),
+            ({"on": "removed"}, "cues.on must be one of added, changed, any"),
+            ({"watch": "state"}, "cues.watch must be a list of strings"),
+            ({"watch": ["state", 3]}, "cues.watch must be a list of strings"),
+            ({"sound": "boom"}, "cues.sound must be one of chime, ping, pop, alert"),
+            ({"highlight": "tint"}, "cues.highlight must be an object"),
+            (
+                {"highlight": {"style": "glow"}},
+                "cues.highlight.style must be one of tint, badge, pulse, field",
+            ),
+            (
+                {"highlight": {"for": "soon"}},
+                "cues.highlight.for: invalid duration 'soon' (must be > 0)",
+            ),
+            (
+                {"highlight": {"for": 0}},
+                "cues.highlight.for: invalid duration 0 (must be > 0)",
+            ),
+            ({"toast": 3}, "cues.toast must be a string"),
+        ]
+        for cues, msg in cases:
+            self.assertEqual(self.card(cues), [msg], cues)
+
+    def test_advanced_valid(self):
+        cues = {
+            "mode": "advanced",
+            "rules": [
+                {
+                    "when": "row.state == 'needs-you' && 'state' in change.fields",
+                    "sound": "alert",
+                    "highlight": {"style": "pulse", "for": "1m"},
+                    "toast": "{{row.title}}",
+                },
+                {"sound": "pop"},
+                {},
+            ],
+        }
+        self.assertEqual(self.card(cues), [])
+        self.assertEqual(self.card({"mode": "advanced", "rules": []}), [])
+
+    def test_advanced_invalid(self):
+        cases = [
+            ({"mode": "advanced"}, "cues.rules must be a list (advanced mode)"),
+            (
+                {"mode": "advanced", "rules": {}},
+                "cues.rules must be a list (advanced mode)",
+            ),
+            ({"mode": "advanced", "rules": ["x"]}, "cues.rules[0] must be an object"),
+            (
+                {"mode": "advanced", "rules": [{"when": 3}]},
+                "cues.rules[0].when must be a string",
+            ),
+            (
+                {"mode": "advanced", "rules": [{}, {"sound": "boom"}]},
+                "cues.rules[1].sound must be one of chime, ping, pop, alert",
+            ),
+            (
+                {"mode": "advanced", "rules": [{"highlight": {"style": "x"}}]},
+                "cues.rules[0].highlight.style must be one of tint, badge, pulse, field",
+            ),
+            (
+                {"mode": "advanced", "rules": [{"toast": []}]},
+                "cues.rules[0].toast must be a string",
+            ),
+        ]
+        for cues, msg in cases:
+            self.assertEqual(self.card(cues), [msg], cues)
+
+    def test_advanced_when_must_parse(self):
+        out = self.card({"mode": "advanced", "rules": [{"when": "row.state =="}]})
+        self.assertEqual(len(out), 1, out)
+        self.assertTrue(out[0].startswith("cues.rules[0].when: "), out)
+
+    def test_rules_checked_even_in_basic_mode(self):
+        # A Basic/Advanced switch can leave rules behind; they must still be sound.
+        out = self.card({"mode": "basic", "rules": [{"sound": "boom"}]})
+        self.assertEqual(
+            out, ["cues.rules[0].sound must be one of chime, ping, pop, alert"]
+        )
+
+    def test_vocabulary_mirrors_rules_js(self):
+        import re
+
+        path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "app",
+            "ui",
+            "js",
+            "cues",
+            "rules.js",
+        )
+        with open(path, encoding="utf-8") as f:
+            js = f.read()
+
+        def js_list(name):
+            m = re.search(r"export const %s = \[([^\]]*)\]" % name, js)
+            self.assertIsNotNone(m, name)
+            return tuple(re.findall(r"'([^']*)'", m.group(1)))
+
+        self.assertEqual(config.CUE_SOUNDS, js_list("SOUNDS"))
+        self.assertEqual(config.CUE_HIGHLIGHT_STYLES, js_list("HIGHLIGHT_STYLES"))
 
 
 class TestValidateDashboard(unittest.TestCase):

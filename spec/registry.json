@@ -91,6 +91,10 @@
     "screen.manualHold": {"label": "Keep a manual choice for", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "30m", "help": "After you switch dashboards by hand, how long before the rules take over again"},
     "show.defaultTtl": {"label": "Message overlay time", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "15m", "help": "How long a shown message stays up unless it says otherwise"},
     "show.history": {"label": "Message history length", "group": "Dashboards", "type": "number", "level": "advanced", "default": 20, "min": 0, "max": 200, "step": 1, "help": "How many past shown messages to keep"},
+    "cues.enabled": {"label": "Update cues", "group": "Dashboards", "type": "rule", "level": "basic", "default": true, "help": "Update sounds and highlights; rules can turn them off, for example at night"},
+    "cues.volume": {"label": "Cue volume", "group": "Dashboards", "type": "number", "level": "basic", "default": 0.6, "min": 0, "max": 1, "step": 0.05, "help": "How loud update sounds are (0 is silent, 1 is full volume)"},
+    "cues.cooldown": {"label": "Quiet time after a cue sound", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "5s", "help": "After an update sound plays, further sounds within this time are skipped"},
+    "cues.holdMax": {"label": "Keep off-screen highlights for", "group": "Dashboards", "type": "duration", "level": "advanced", "default": "1h", "help": "How long a change on another dashboard stays highlighted for when you open it"},
 
     "focus.mode": {"label": "Focused card size", "group": "Cards", "type": "select", "level": "basic", "default": "zoom", "options": [{"value": "zoom", "label": "Zoom (with a margin)"}, {"value": "fullscreen", "label": "Full screen"}], "help": "How big a card gets when you tap it"},
     "focus.margin": {"label": "Zoomed card margin", "group": "Cards", "type": "number", "level": "advanced", "default": 48, "min": 48, "max": 240, "step": 4, "unit": "px", "help": "Space around a zoomed card, so there is always somewhere to tap to close it"},
