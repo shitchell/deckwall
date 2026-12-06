@@ -412,40 +412,46 @@ body[data-focus-mode="fullscreen"] .card.focused {
 
 /* counters view (js/views/counters.js): equal tiles that wrap into new rows as the
    card narrows.
-   - The view is a size container, so the grid can read the card body's height: a tile's
-     minimum width is --counter-min, but never more than 75% of the body's height, so a
-     short card puts its tiles side by side instead of stacking them into slivers.
    - auto-fit, not auto-fill: with fewer tiles than would fit in a row, the tiles widen
      to fill it (no empty tracks at the end).
    - Rows share the height (down to 0, so a short card shrinks its tiles rather than
      overflowing), so every tile has the same size.
-   - Each tile is a size container too, so its count shrinks to fit (fitFontSize) and
-     the icon scales with it. */
+   - Each tile is a size container, and its shape picks the layout: a tall or square tile
+     stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the
+     count, which then fills the tile's height.
+   - The count sits in its own size container (.counter-num) sized by the layout, and
+     fits it (fitFontSize: width per character, 92% of its height), then ellipsizes.
+     The icon box and the count box have fixed sizes, so icons and counts line up across
+     tiles whatever the icon or the count's length. */
 .view-counters {
-  container-type: size;
   height: 100%;
 }
 
 .counters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(var(--counter-min), 100%, 75cqh), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--counter-min), 100%), 1fr));
   grid-auto-rows: minmax(0, 1fr);
   gap: 0.4em;
   height: 100%;
 }
 
 .counter {
-  container-type: size;
+  container: counter / size;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--radius-s);
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.counter-body {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 0.1em;
-  min-width: 0;
-  overflow: hidden;
+  height: 100%;
   padding: 0.25em;
-  border-radius: var(--radius-s);
-  background: rgba(127, 127, 127, 0.08);
 }
 
 .counter-icon {
@@ -453,8 +459,6 @@ body[data-focus-mode="fullscreen"] .card.focused {
   flex: none;
   align-items: center;
   justify-content: center;
-  /* A fixed box (SVG and text icons alike), and a fixed line box for the count below,
-     so counts sit at the same height in every tile whatever their icon or length. */
   height: min(34cqh, 40cqw, 2.4em);
   max-width: 100%;
   color: var(--accent);
@@ -466,40 +470,86 @@ body[data-focus-mode="fullscreen"] .card.focused {
   height: min(34cqh, 40cqw, 2.4em);
 }
 
-.counter-icon .icon-text {
+.counter-icon .icon-text,
+.counter-value,
+.counter-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.counter-icon .icon-text {
   font-size: min(26cqh, 1.6em);
 }
 
-.counter-value,
-.counter-label {
-  display: block;
+.counter-num {
+  container-type: size;
   flex: none;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  width: 100%;
+  height: min(46cqh, calc(var(--font-size-display) * 1.15));
+}
+
+.with-labels .counter-num {
+  height: min(34cqh, calc(var(--font-size-display) * 1.15));
 }
 
 .counter-value {
-  height: min(46cqh, calc(var(--font-size-display) * 1.15));
-  line-height: min(46cqh, calc(var(--font-size-display) * 1.15));
+  display: block;
+  height: 100cqh;
+  line-height: 100cqh;
+  text-align: center;
   font-size: var(--font-size-display);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.with-labels .counter-value {
-  height: min(34cqh, calc(var(--font-size-display) * 1.15));
-  line-height: min(34cqh, calc(var(--font-size-display) * 1.15));
-}
-
 .counter-label {
+  display: block;
+  flex: none;
+  max-width: 100%;
   font-size: min(0.8em, 16cqh);
   line-height: 1.2;
   color: var(--muted);
+}
+
+/* Named: the count's own container (.counter-num) is nearer, and wide. */
+@container counter (min-aspect-ratio: 3/2) {
+  .counter-body {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 0.3em;
+    padding: 0 0.4em;
+  }
+
+  .counter-icon,
+  .counter-icon .icon {
+    height: min(70cqh, 30cqw, 2.4em);
+  }
+
+  .counter-icon .icon {
+    width: min(70cqh, 30cqw, 2.4em);
+  }
+
+  .counter-icon .icon-text {
+    font-size: min(50cqh, 1.6em);
+  }
+
+  .counter-num,
+  .with-labels .counter-num {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    height: min(100cqh, calc(var(--font-size-display) * 1.15));
+  }
+
+  .counter-value {
+    text-align: left;
+  }
+
+  .counter-label {
+    max-width: 40%;
+    font-size: min(0.8em, 40cqh);
+  }
 }
 
 .counter.zero {

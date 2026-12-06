@@ -10,14 +10,16 @@
 // On each Chromium build (newest, plus Chromium 106 when present), in landscape (1280×800)
 // and portrait (800×1280):
 //   1. narrow has one column of tiles, stacked; wide has several (they wrap with the card)
-//      and fills the width; unread puts its two side by side;
+//      and fills the width;
 //   2. in every card the tiles are equal in size and inside the card body;
 //   3. no count overflows its tile (scrollWidth <= clientWidth on the count and the tile);
 //   4. the expected texts: 1k / 123B abbreviated, the full number unabbreviated, a dash;
-//   5. the K88's real Unread placement (601×961 at DPR 1.33): tiles side by side, fitting
-//      (portrait; the landscape placement has no body height left, so only a screenshot);
-//   6. no console errors.
-// Card screenshots: counters-<card>-<orientation>-<build>.png in $COUNTERS_SHOTS (default
+//   5. each tile's layout follows its shape: icon beside the count from 3:2, else stacked;
+//   6. the K88's real Unread placement (601×961 at DPR 1.33, [0,29,4,3] of [8,32]): both
+//      tiles in one row, icon beside count, counts >= 24 px and lined up across the
+//      tiles, nothing overflowing, also with 123456789012 (as 123B);
+//   7. no console errors.
+// Card screenshots: counters-<card>-<orientation>-<build>-v2.png in $COUNTERS_SHOTS (default
 // tests/e2e/out). Env: CHROMIUM_PATH (only that build), SHOT_TAG, PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -133,16 +135,23 @@ function makeData() {
   c('settings.json', { discovery: { enabled: false }, dashboard: 'main' });
   c('sources/counts.json', SRC);
   for (const card of CARDS) c(`cards/${card.id}.json`, card);
-  // The K88's work dashboard (2026-12-06): Unread at 2/8 × 4/32 (portrait) and 3/20 × 1/12
-  // (landscape), at the tablet's CSS viewport (601×961, DPR 1.33). The card is short, so
-  // its tiles go side by side (the 75cqh cap on the tile width) rather than stacking.
+  // The K88's work dashboard, at the tablet's CSS viewport (601×961, DPR 1.33):
+  // - k88-live: Unread where it is now (2026-12-06, v2), [0,29,4,3] of [8,32] in portrait:
+  //   a short, wide card, so its tiles are wider than tall and lay out icon-beside-count;
+  // - k88-big: the same size, with 123456789012 (abbreviated) as one count;
+  // - k88: the earlier placement, [0,8,2,4] (portrait) and [0,0,3,1] of [20,12] (landscape,
+  //   which leaves no body height: a screenshot only).
   c('cards/k88.json', counters('k88', 'Unread', { items: UNREAD }));
+  c('cards/k88-live.json', counters('k88-live', 'Unread', { items: UNREAD }));
+  c('cards/k88-big.json', counters('k88-big', 'Unread', {
+    items: [{ icon: 'chat', value: '{{data.big}}', label: 'Teams' }, UNREAD[1]],
+  }));
   c('dashboards/k88.json', {
     id: 'k88',
-    cards: ['k88'],
+    cards: ['k88', 'k88-live', 'k88-big'],
     layouts: {
-      portrait: { grid: [8, 32], place: { k88: [0, 8, 2, 4] } },
-      landscape: { grid: [20, 12], place: { k88: [0, 0, 3, 1] } },
+      portrait: { grid: [8, 32], place: { k88: [0, 8, 2, 4], 'k88-live': [0, 29, 4, 3], 'k88-big': [4, 29, 4, 3] } },
+      landscape: { grid: [20, 12], place: { k88: [0, 0, 3, 1], 'k88-live': [0, 4, 3, 2], 'k88-big': [3, 4, 3, 2] } },
     },
   });
   c('dashboards/main.json', {
@@ -200,6 +209,10 @@ const probe = (page) => page.evaluate(() => {
           valueFits: v.scrollWidth <= v.clientWidth,
           tileFits: t.scrollWidth <= t.clientWidth,
           fontPx: parseFloat(getComputedStyle(v).fontSize),
+          valueTop: Math.round(v.getBoundingClientRect().top - r.top),
+          iconTop: t.querySelector('.counter-icon') ? Math.round(t.querySelector('.counter-icon').getBoundingClientRect().top - r.top) : null,
+          row: getComputedStyle(t.querySelector('.counter-body') || t).flexDirection === 'row',
+          align: getComputedStyle(v).textAlign,
         };
       }),
     };
@@ -250,7 +263,6 @@ async function main() {
 
         // 1. wrapping
         const n = g.narrow.tiles;
-        check(columns(g.unread.tiles) === 2, `${tag}: unread (${g.unread.body.w}×${g.unread.body.h}) puts both tiles side by side`);
         check(columns(n) === 1 && n[1].y > n[0].y, `${tag}: narrow (${g.narrow.body.w}px) has 1 column, tiles stacked (${JSON.stringify(n.map((t) => [t.x, t.y]))})`);
         check(columns(g.wide.tiles) >= 3, `${tag}: wide (${g.wide.body.w}px) wraps into ${columns(g.wide.tiles)} columns (>= 3)`);
         // auto-fit: a row that isn't full still spans the card (no empty tracks at the end)
@@ -267,6 +279,9 @@ async function main() {
           // 3. no overflow
           const bad = c.tiles.filter((t) => !t.valueFits || !t.tileFits);
           check(!bad.length, `${tag}: ${id} counts fit their tiles${bad.length ? ` (overflow: ${JSON.stringify(bad)})` : ''}`);
+          // the tile's shape picks its layout: icon beside the count from 3:2, else stacked
+          const wrong = c.tiles.filter((t) => t.row !== (t.w >= 1.5 * t.h) || t.align !== (t.row ? 'left' : 'center'));
+          check(!wrong.length, `${tag}: ${id} tiles ${c.tiles[0].w}×${c.tiles[0].h} are ${c.tiles[0].row ? 'icon-beside' : 'stacked'}${wrong.length ? ` (wrong: ${JSON.stringify(wrong)})` : ''}`);
         }
 
         // 4. texts
@@ -279,7 +294,7 @@ async function main() {
 
         await page.screenshot({ path: path.join(OUT, `counters-${orient}-${name}.png`) });
         for (const id of ['narrow', 'unread', 'wide', 'huge']) {
-          await page.locator(`#grid > [data-card="${id}"]`).screenshot({ path: path.join(SHOTS, `counters-${id}-${orient}-${name}.png`) });
+          await page.locator(`#grid > [data-card="${id}"]`).screenshot({ path: path.join(SHOTS, `counters-${id}-${orient}-${name}-v2.png`) });
         }
         console.log(`  sizes (${tag}): ${Object.entries(g).map(([id, c]) => `${id} ${c.body.w}×${c.body.h} cols=${columns(c.tiles)}`).join(', ')}`);
         await ctx.close();
@@ -292,18 +307,32 @@ async function main() {
         page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
         page.on('pageerror', (e) => errors.push(String(e)));
         await page.goto(`${base}/`);
-        await waitFor('the k88 cards', async () => (await probe(page)).k88?.tiles.length === 2);
+        await waitFor('the k88 cards', async () => {
+          const q = await probe(page);
+          return ['k88', 'k88-live', 'k88-big'].every((id) => q[id]?.tiles.length === 2);
+        });
         await sleep(300);
+        // The dashboard-switch toast covers the Unread slot; it isn't what is being shot.
+        await page.addStyleTag({ content: '.chrome-toasts { display: none !important; }' });
         const g = await probe(page);
-        for (const id of ['k88']) {
+        for (const id of ['k88', 'k88-live', 'k88-big']) {
           const c = g[id];
-          console.log(`  k88 ${orient} ${id}: body ${c.body.w}×${c.body.h}, cols=${columns(c.tiles)}, tiles ${c.tiles[0].w}×${c.tiles[0].h}, font ${c.tiles.map((t) => t.fontPx.toFixed(1))}px`);
+          console.log(`  k88 ${orient} ${id}: body ${c.body.w}×${c.body.h}, cols=${columns(c.tiles)}, tiles ${c.tiles[0].w}×${c.tiles[0].h}, ${c.tiles[0].row ? 'row' : 'stack'}, font ${c.tiles.map((t) => t.fontPx.toFixed(1))}px`);
           if (orient === 'portrait') {
             check(c.tiles.every((t) => t.inside && t.valueFits && t.tileFits), `k88 portrait ${name}: ${id} tiles fit inside the card`);
           }
-          await page.locator(`#grid > [data-card="${id}"]`).screenshot({ path: path.join(SHOTS, `counters-${id}-${orient}-${name}.png`) });
+          await page.locator(`#grid > [data-card="${id}"]`).screenshot({ path: path.join(SHOTS, `counters-${id}-${orient}-${name}-v2.png`) });
         }
-        if (orient === 'portrait') check(columns(g.k88.tiles) === 2, `k88 portrait ${name}: the short card puts both tiles in one row`);
+        if (orient === 'portrait') {
+          for (const id of ['k88-live', 'k88-big']) {
+            const t = g[id].tiles;
+            check(columns(t) === 2, `k88 portrait ${name}: ${id} puts both tiles in one row`);
+            check(t.every((x) => x.row), `k88 portrait ${name}: ${id} tiles (${t[0].w}×${t[0].h}) put the icon beside the count`);
+            check(t.every((x) => x.fontPx >= 24), `k88 portrait ${name}: ${id} counts are at least 24 px (${t.map((x) => x.fontPx.toFixed(1))})`);
+            check(t[0].iconTop === t[1].iconTop && t[0].valueTop === t[1].valueTop, `k88 portrait ${name}: ${id} icons and counts line up across tiles (${t.map((x) => `${x.iconTop}/${x.valueTop}`)})`);
+          }
+          check(g['k88-big'].tiles[0].text === '123B', `k88 portrait ${name}: the big count shows as 123B`);
+        }
         await ctx.close();
       }
       await fetch(`${base}/api/screen`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dashboard: 'main' }) });

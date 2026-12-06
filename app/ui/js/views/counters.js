@@ -121,16 +121,24 @@ function render(el, data, card, ctx) {
       tile.setAttribute('aria-label', tip);
       tile.setAttribute('role', 'img');
     }
+    // tile (size container: its shape picks the layout) > body (flex: a column when the
+    // tile is tall or square, a row when it is wider than tall) > icon, num, label. num is
+    // a size container too, so the count fits its own box whichever way the body runs.
+    const body = h('div', 'counter-body');
     const icon = iconElement(it.icon);
     if (icon) {
       const box = h('span', 'counter-icon');
       box.appendChild(icon);
-      tile.appendChild(box);
+      body.appendChild(box);
     }
+    const num = h('span', 'counter-num');
+    if (tip) num.setAttribute('title', tip);
     const value = h('span', 'counter-value', c.text);
-    value.style.fontSize = fitFontSize(digitWidths(c.text), 'var(--font-size-display)', labels ? '34cqh' : '46cqh');
-    tile.appendChild(value);
-    if (labels && label) tile.appendChild(h('span', 'counter-label', label));
+    value.style.fontSize = fitFontSize(digitWidths(c.text), 'var(--font-size-display)', '92cqh');
+    num.appendChild(value);
+    body.appendChild(num);
+    if (labels && label) body.appendChild(h('span', 'counter-label', label));
+    tile.appendChild(body);
     grid.appendChild(tile);
   });
   el.replaceChildren(root);
