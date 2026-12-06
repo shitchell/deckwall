@@ -138,6 +138,17 @@ test('cues helpers: Basic values round-trip a cues object, omitting empty keys',
     { mode: 'basic', on: 'any', watch: ['a', 'b'], highlight: { style: 'tint' } });
 });
 
+test('cues helpers: a numeric highlight.for (seconds, as on the server) survives the Basic form', () => {
+  const v = basicValues({ on: 'added', highlight: { style: 'tint', for: 90 } });
+  assert.equal(v.for, '90s');
+  assert.equal(basicValues({ highlight: { style: 'tint', for: 0.5 } }).for, '0.5s');
+  assert.deepEqual(cuesFromBasic(v).highlight, { style: 'tint', for: '90s' });
+  assert.deepEqual(basicFromRules([{ when: "change.kind == 'added'", highlight: { style: 'pulse', for: 120 } }]),
+    { on: 'added', sound: '', style: 'pulse', for: '120s', toast: '' });
+  // Not a valid duration: nothing to show (as before).
+  assert.equal(basicValues({ highlight: { style: 'tint', for: -1 } }).for, '');
+});
+
 test('basicFromRules: one standard rule fits Basic; anything else does not', () => {
   assert.deepEqual(basicFromRules([{ when: "change.kind == 'changed'", sound: 'ping', highlight: { style: 'badge' } }]),
     { on: 'changed', sound: 'ping', style: 'badge', for: '', toast: '' });

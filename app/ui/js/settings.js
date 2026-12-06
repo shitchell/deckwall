@@ -411,6 +411,16 @@ const CUE_STYLE_LABELS = { tint: 'Tint', badge: 'Dot', pulse: 'Pulse', field: 'C
 const WHEN_ON = new Map(CUE_ON.map(([on]) => [compileBasic({ on })[0].when, on]));
 const BASIC_RULE_KEYS = ['when', 'sound', 'highlight', 'toast'];
 
+/**
+ * highlight.for -> the form's text. A number is seconds on both sides (parse_duration /
+ * parseDuration), so it shows as "<n>s"; anything else that isn't a string shows as ''.
+ */
+function forText(v) {
+  if (typeof v === 'string') return v;
+  const n = typeof v === 'number' && Number.isFinite(v) && v >= 0 ? String(v) : '';
+  return /^\d+(\.\d+)?$/.test(n) ? `${n}s` : ''; // not 1e-7: the unit regex wants digits
+}
+
 /** A card's `cues` -> the Basic form's values (all strings; '' = none). */
 export function basicValues(cues) {
   const c = isObj(cues) ? cues : {};
@@ -420,7 +430,7 @@ export function basicValues(cues) {
     watch: Array.isArray(c.watch) ? c.watch.join(', ') : '',
     sound: SOUNDS.includes(c.sound) ? c.sound : '',
     style: hl ? (HIGHLIGHT_STYLES.includes(hl.style) ? hl.style : DEFAULT_HIGHLIGHT_STYLE) : '',
-    for: hl && typeof hl.for === 'string' ? hl.for : '',
+    for: hl ? forText(hl.for) : '',
     toast: typeof c.toast === 'string' ? c.toast : '',
   };
 }
@@ -458,12 +468,12 @@ export function basicFromRules(rules) {
   if (!none(hl) && !(isObj(hl)
     && Object.keys(hl).every((k) => k === 'style' || k === 'for')
     && (none(hl.style) || HIGHLIGHT_STYLES.includes(hl.style))
-    && (none(hl.for) || typeof hl.for === 'string'))) return null;
+    && (none(hl.for) || typeof hl.for === 'string' || forText(hl.for)))) return null;
   return {
     on: WHEN_ON.get(r.when),
     sound: r.sound || '',
     style: none(hl) ? '' : hl.style || DEFAULT_HIGHLIGHT_STYLE,
-    for: none(hl) || none(hl.for) ? '' : hl.for,
+    for: none(hl) || none(hl.for) ? '' : forText(hl.for),
     toast: r.toast || '',
   };
 }

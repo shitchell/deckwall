@@ -136,7 +136,8 @@ The output:
 - `items`: every input's rows, flattened, then deduped, sorted and limited. Object rows get
   `_source` and `_label`; a merge of merges keeps the innermost ones. Row ids are untouched.
 - `groups`: one per input, in order: its `state` (`ok`, `error`, or `pending` before its
-  first run), `error` and `at` (its last good value's time), its rows (before dedupe and
+  first run; a merge normally waits for every input's first run, so `pending` shows only
+  when a refresh can't wait), `error` and `at` (its last good value's time), its rows (before dedupe and
   `limit`) and `data` (its value without `items`; `null` for a list). `state`, `error`
   and `at` are as of the merge's last run; they are not refreshed when an input
   re-fetches an unchanged value.
@@ -153,7 +154,8 @@ Only the merges on the cycle fail: a merge that merely has one of them as an inp
 normally and shows that input as a failed group.
 
 A merge doesn't poll. It runs each time it comes into use (including after being paused),
-then whenever an input's value, state or error changes, or the merge itself is edited
+but publishes nothing until every input has run once (ok or failed), so its first value
+already has every input's rows. It then runs whenever an input's value, state or error changes, or the merge itself is edited
 (several changes at once give one run). Refreshing a merge refreshes its
 inputs first. When a merge is in use, so are its inputs, recursively.
 
@@ -172,7 +174,9 @@ Examples for the common cases:
             {"source": "ado-builds", "label": "ADO",
              "pick": "$.failed[*].{id: id, title: name}"}]}
 
-// Grouped display: the same merge; a view or template walks `groups` for subheaders
+// Grouped display: the per-input data is in `groups`, for templates and chips
+// (e.g. `{{data.groups[0].state}}`) and a future grouped view; no current view
+// renders subheaders
 
 // Scalars: {"value": 3} + {"value": 4}, or bare numbers 3 + 4, give "value": 7
 {"id": "unread", "kind": "merge",

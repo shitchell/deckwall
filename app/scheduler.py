@@ -43,6 +43,9 @@ def _to_json(value):
         return repr(value)
 
 
+_NOT_READY = object()  # a merge run that found an input without a cache entry
+
+
 def _is_merge(src):
     return isinstance(src, dict) and src.get("kind") == "merge"
 
@@ -130,6 +133,8 @@ class Scheduler:
         self._fails = {}  # id -> consecutive failed runs
         self._cache = {}
         self._fp = {}  # id -> (sha1 of value JSON, state) last announced
+        # merge ids whose next run publishes even with inputs still missing (refresh)
+        self._force = set()
         store.on_change(self._on_config_change)
 
     # --- public API -----------------------------------------------------
@@ -171,7 +176,8 @@ class Scheduler:
 
         Joins the in-flight run instead of starting a second one, and counts as a
         run for the next interval. A merge refreshes its inputs first (each once,
-        cycles cut). Raises ``KeyError`` for an unknown source and
+        cycles cut); an input still missing then is waited for if it is running,
+        else shown as a ``pending`` group. Raises ``KeyError`` for an unknown source and
         ``RuntimeError`` once stopped. Call on the scheduler's loop thread."""
         return await self._refresh(id, set())
 
@@ -191,8 +197,19 @@ class Scheduler:
                 raise KeyError("source %r not found" % id)
             task = self._trigger(id)
             await asyncio.wait({task})
-            if not task.cancelled():  # cancelled = abandoned by a config change
-                return dict(self._cache[id])
+            if task.cancelled():  # abandoned by a config change
+                continue
+            if task.result() is _NOT_READY:
+                # A merge with an input still missing (e.g. a shared input another
+                # branch of this refresh is running): wait for those runs, or, when
+                # none is running, publish it with the missing groups pending.
+                running = [self._running[i] for i in _inputs(src) if i in self._running]
+                if running:
+                    await asyncio.wait(running)
+                else:
+                    self._force.add(id)
+                continue
+            return dict(self._cache[id])
 
     def snapshot(self):
         """``{id: {value, at, checked, state, error, ms}}``. Loop thread only."""
@@ -277,7 +294,8 @@ class Scheduler:
                 h.cancel()
             for d in (self._cache, self._fp, self._last_start, self._fails):
                 d.pop(id, None)
-            self._wake_merges(id)  # its group goes pending
+            self._force.discard(id)
+            self._wake_merges(id)  # it reruns: unknown input
             return
         if id in self._tasks:
             # Abandon the run using the old config and fetch with the new one now.
@@ -401,9 +419,13 @@ class Scheduler:
                 return
             merge = _is_merge(src)
             if merge:
-                value = self._run_merge(id, src)
+                force = id in self._force
+                self._force.discard(id)
+                value = self._run_merge(id, src, force)
+                if value is _NOT_READY:
+                    return _NOT_READY
                 self._record_ok(id, value, t0, merge=True)
-                return
+                return None
             settings = self._settings()
             timeout = self._timeout(src, settings)
             node = src.get("node")
@@ -436,8 +458,16 @@ class Scheduler:
             if self._running.get(id) is asyncio.current_task():
                 del self._running[id]
 
-    def _run_merge(self, id, src):
-        """Combine the inputs' cache entries (raises ``SourceError``)."""
+    def _run_merge(self, id, src, force=False):
+        """Combine the inputs' cache entries (raises ``SourceError``).
+
+        ``_NOT_READY`` while any input has no cache entry yet (unless ``force``):
+        nothing is published then. A merge task runs as soon as it starts, before
+        its inputs' first runs; publishing ``{items: [], pending: N}`` there made
+        every row look new to update cues after each restart. Each input's first
+        run, ok or failed, creates its entry, and that announce wakes the merge
+        again. An input that never runs (not in use: the server always adds a
+        merge's inputs to the in-use set) leaves the merge unpublished."""
         for i in _inputs(src):
             if self._get_source(i) is None:
                 raise SourceError("unknown input source: %s" % i)
@@ -445,6 +475,8 @@ class Scheduler:
         if cycle:
             raise SourceError("merge cycle: %s" % " -> ".join(cycle))
         entries = {i: self._cache.get(i) for i in _inputs(src)}
+        if not force and any(e is None for e in entries.values()):
+            return _NOT_READY
         return _apply_pick(src, combine(src, entries))
 
     def _find_cycle(self, start):

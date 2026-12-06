@@ -1150,19 +1150,27 @@ drafting the design are in its decision record.
   - A bare numeric input sums into `value`.
   - The innermost `_source` / `_label` are kept on rows of a merge of merges.
   - `groups[i].data` omits the rows already in `groups[i].items`.
-  - The merge has a `pending` counter (inputs with no value yet).
+  - The merge has a `pending` counter (inputs with no value yet; normally 0, since a merge waits for every input's first run, below).
   - The source-level `pick` applies to the merged output.
 * **Decided by**: orchestrator (Claude) during the B1 review.
 * **Rationale** (Claude's): there is no meaningful string merge, and titles come from templates. Summing bare numbers into `value` makes "Outlook + Teams" work with sources that return a number. Keeping the innermost tags means a merge of merges still knows each row's origin. Omitting rows from `groups[i].data` avoids three copies of every row. A source-level `pick` on the output is consistent with every other kind.
 * **Source**: commit 0ebd409
 
-### The merge fingerprint ignores `groups[].at` and includes the error text
+### The source fingerprint includes the error text; a merge's ignores `groups[].at`
 * **Status**: Accepted
-* **Context**: A merge publishes a new value only when its fingerprint changes.
-* **Decision**: The fingerprint leaves out each group's `at` and includes each input's error message.
-* **Decided by**: orchestrator (Claude) during the B3 review.
-* **Rationale** (Claude's): re-polling unchanged inputs must not emit a change, which would cause spurious cues and wake parent merges. A changed error message should reach the UI.
+* **Context**: A source publishes a new value (`source.changed`, which also reaches webhooks) only when its fingerprint changes.
+* **Decision**: For every source kind, the fingerprint covers the value, the state and the error message, so a source whose error message changes emits `source.changed` even when its value and state don't. A merge's fingerprint also leaves out each group's `at`.
+* **Decided by**: orchestrator (Claude) during the B3 review; reworded in the final review.
+* **Rationale** (Claude's): a changed error message should reach the UI. A source whose error text changes on every run (a timestamp or request id in it) therefore announces on every run; that is accepted. Re-polling unchanged merge inputs must not emit a change, which would cause spurious cues and wake parent merges.
 * **Source**: commit f2f60f1
+
+### A merge publishes only once every input has a cache entry
+* **Status**: Accepted
+* **Context**: Final review. A merge task runs as soon as it starts, before its inputs' first runs. After a server restart it published `{items: [], pending: N}`, the client took that as the cue baseline, and every row then cued as `added` on each deploy.
+* **Decision**: A merge run with an input that has no cache entry yet publishes nothing. Each input's first run (ok or failed) creates its entry and wakes the merge. A merge whose inputs all failed still publishes. `refresh` of a merge refreshes its inputs first; if an input is still missing and not running, it publishes with that group `pending`. An input that never runs (not in use) leaves the merge unpublished; the server always puts a merge's inputs in use.
+* **Decided by**: orchestrator (Claude) during the final review.
+* **Rationale** (Claude's): an empty first value is indistinguishable from "every row is new" to the cue diff; waiting for the inputs costs at most one input run of latency.
+* **Source**: final review of feat/claude-status-cues
 
 ### Cue cards' sources stay in use while any client is connected
 * **Status**: Accepted

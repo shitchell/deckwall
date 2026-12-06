@@ -252,16 +252,60 @@ test('screen off counts as off-screen: held, then shown when the page is visible
   assert.equal(rowEl(el, 'b').style['--cue-fade'], '30000ms', 'full duration');
 });
 
-test('onCardConfig: the next value records silently, the one after cues', () => {
+test('a settings refetch (every card object replaced, same JSON) keeps the baseline', () => {
+  const t = setup();
+  const el = cardEl('c1', [{ id: 'a' }, { id: 'b' }]);
+  t.root.append(el);
+  t.push('s1', [{ id: 'a' }]);
+  t.store.set('config.cards', JSON.parse(JSON.stringify({ c1: CARD })));
+  t.push('s1', [{ id: 'a' }, { id: 'b' }]);
+  assert.equal(t.sounds.length, 1, 'an unchanged card still cues');
+  // The store's structural sharing keeps equal cards' identity; the manager must not
+  // rely on it: here every read of config.cards is a fresh copy.
+  const get = t.store.get;
+  t.store.get = (path) => {
+    const v = get(path);
+    return path === 'config.cards' ? JSON.parse(JSON.stringify(v)) : v;
+  };
+  t.push('s1', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  assert.deepEqual(t.toasts, ['new b', 'new c']);
+  assert.equal(t.sounds.length, 2);
+});
+
+test('a changed card (same id) records its next value silently, the one after cues', () => {
   const t = setup();
   const el = cardEl('c1', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   t.root.append(el);
   t.push('s1', [{ id: 'a' }]);
-  t.cues.onCardConfig('c1');
+  t.store.set('config.cards', { c1: { ...CARD, title: 'renamed' } });
   t.push('s1', [{ id: 'a' }, { id: 'b' }]);
   assert.deepEqual(t.sounds, []);
   t.push('s1', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
   assert.equal(t.sounds.length, 1);
+});
+
+test('a merge source after a server restart: its first value never cues', () => {
+  // The snapshot after a restart has no value for the merge yet; the first one has the
+  // {items, groups, ...} shape and every row is new to the client.
+  const merged = (ids) => ({
+    items: ids.map((id) => ({ id, _source: 'in1', _label: 'in1' })),
+    groups: [{ source: 'in1', label: 'in1', state: 'ok', error: null, at: 1, count: ids.length,
+      items: ids.map((id) => ({ id, _source: 'in1', _label: 'in1' })), data: {} }],
+    count: ids.length, ok: 1, failed: 0, pending: 0,
+  });
+  const t = setup();
+  const el = cardEl('c1', [{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  t.root.append(el);
+  t.cues.onSnapshot();
+  t.store.set('values', {}); // the restarted server's snapshot: nothing for s1 yet
+  t.push('s1', merged(['a', 'b']));
+  t.cues.onRendered();
+  assert.deepEqual(t.sounds, []);
+  assert.deepEqual(t.toasts, []);
+  assert.equal(has(rowEl(el, 'a'), 'cue-tint'), false);
+  t.push('s1', merged(['a', 'b', 'c']));
+  assert.equal(t.sounds.length, 1, 'a later new row still cues');
+  assert.deepEqual(t.toasts, ['new c']);
 });
 
 test('a card config change between the snapshot and its first value: no cue', () => {
@@ -594,7 +638,6 @@ test('a bug inside the manager never throws into the caller', () => {
     bad.onRendered();
     bad.onSnapshot();
     bad.clearBadges('c1');
-    bad.onCardConfig('c1');
   } finally {
     console.error = orig;
   }

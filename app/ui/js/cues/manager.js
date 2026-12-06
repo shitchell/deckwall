@@ -11,9 +11,8 @@ import { evaluateCues } from './rules.js';
 import { resolve_value } from '../rules.js';
 import { truthy } from '../expr.js';
 import { parseDuration, isObj } from '../views/util.js';
+import { DEFAULT_VOLUME, DEFAULT_COOLDOWN_MS } from './sound.js';
 
-const DEFAULT_VOLUME = 0.6;
-const DEFAULT_COOLDOWN_MS = 5000;
 const DEFAULT_HOLD_MAX_MS = 3600000;
 const BADGE = 'cue-badge';
 const FADING = 'cue-fading';
@@ -24,8 +23,8 @@ const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
 /**
  * createCues({store, player, now, setTimeout, requestFrame, root, toast, visibleCardIds,
  *             pageVisible})
- * -> {onValue(sourceId, prevEntry, nextEntry), onSnapshot(), onCardConfig(cardId),
- *     onRendered(), clearBadges(cardId)}
+ * -> {onValue(sourceId, prevEntry, nextEntry), onSnapshot(), onRendered(),
+ *     clearBadges(cardId)}
  *
  * - root: the grid; cards are its children with data-card (never the pager's #peek).
  * - visibleCardIds(): ids of the cards currently rendered and visible.
@@ -50,7 +49,8 @@ export function createCues({
 }) {
   // card id -> {cardRef, value}: the diff baseline. value undefined = seeded by the
   // snapshot: diff against the store's previous value. A card with no baseline, or whose
-  // config object isn't cardRef, records its next value silently.
+  // config differs from cardRef (by value: a refetch may hand over equal copies), records
+  // its next value silently.
   const last = new Map();
   const held = new Map(); // card id -> {result, at}: off-screen highlights, merged
   const active = new Map(); // card id -> Map(row key -> entry): highlights still running
@@ -218,7 +218,7 @@ export function createCues({
     for (const card of cards) {
       const base = last.get(card.id);
       let prev;
-      if (base && base.cardRef === card) prev = base.value === undefined ? stored : base.value;
+      if (base && (base.cardRef === card || deepEqual(base.cardRef, card))) prev = base.value === undefined ? stored : base.value;
       last.set(card.id, { cardRef: card, value: next });
       // No baseline, a changed card config, or a source's first value: record only.
       if (prev === undefined || prev === next || deepEqual(prev, next)) continue;
@@ -258,12 +258,6 @@ export function createCues({
     sync();
     last.clear();
     for (const card of cueCards.byId.values()) last.set(card.id, { cardRef: card, value: undefined });
-  }
-
-  // A caller that knows a card changed: its next value records silently (identity alone
-  // does this too).
-  function onCardConfig(cardId) {
-    last.set(cardId, { cardRef: null, value: undefined });
   }
 
   // After renderAll/redraw: put running highlights back on rebuilt rows, and show held
@@ -326,7 +320,6 @@ export function createCues({
   return {
     onValue: wrap(onValue),
     onSnapshot: wrap(onSnapshot),
-    onCardConfig: wrap(onCardConfig),
     onRendered: wrap(onRendered),
     clearBadges: wrap(clearBadges),
   };

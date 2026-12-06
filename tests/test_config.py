@@ -768,6 +768,11 @@ class TestValidateCardCues(unittest.TestCase):
 
         self.assertEqual(config.CUE_SOUNDS, js_list("SOUNDS"))
         self.assertEqual(config.CUE_HIGHLIGHT_STYLES, js_list("HIGHLIGHT_STYLES"))
+        # Basic `on` values: the keys of rules.js BASIC_WHEN, in order.
+        m = re.search(r"const BASIC_WHEN = \{([^}]*)\}", js)
+        self.assertIsNotNone(m, "BASIC_WHEN")
+        keys = tuple(re.findall(r"^\s*(\w+):", m.group(1), re.M))
+        self.assertEqual(config.CUE_ON, keys)
 
 
 class TestValidateDashboard(unittest.TestCase):

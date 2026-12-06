@@ -50,8 +50,8 @@ export const PRESETS = {
 // Highest first; the one list lives in rules.js.
 export const PRIORITY = SOUND_PRIORITY;
 
-const DEFAULT_VOLUME = 0.6;
-const DEFAULT_COOLDOWN_MS = 5000;
+export const DEFAULT_VOLUME = 0.6;
+export const DEFAULT_COOLDOWN_MS = 5000;
 
 const clampVolume = (v) => {
   const n = typeof v === 'number' ? v : NaN;

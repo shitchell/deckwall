@@ -130,6 +130,42 @@ group. `since` is `state_at`, or `started` if there is none. `project` is the la
 `working` only at the tool's `PostToolUse`. So after an approval, a long-running tool still
 shows `needs-you` until it finishes.
 
+**Example** (as deployed: the K88 tablet showing the laptop `libre`). The source, on the
+tablet:
+
+```json
+{"id": "claude-libre", "kind": "plugin", "plugin": "claude-sessions", "node": "libre",
+ "every": "5s", "options": {"host": "libre"}}
+```
+
+and the same source on the satellite, without `node`:
+
+```json
+{"id": "claude-libre", "kind": "plugin", "plugin": "claude-sessions",
+ "every": "5s", "options": {"host": "libre"}}
+```
+
+A satellite-backed plugin source needs its copy on both nodes: the tablet calls the
+satellite's `/api/sources/{id}/run` by source id (sending its `options`), and the
+satellite runs its own copy.
+
+The card, on the tablet: a status table with a "need you" chip, a red background while the
+satellite is unreachable, and a ping plus a pulse when a session starts waiting for you:
+
+```json
+{"id": "claude-status", "source": "claude-libre", "view": "table",
+ "title": "Claude · {{data.total}}", "size": "t",
+ "options": {"columns": [{"key": "status", "type": "status", "label": ""},
+                         {"key": "project", "label": "Project"},
+                         {"key": "since", "type": "ago", "label": ""}]},
+ "chips": [{"corner": "tr", "when": "data.needs_you > 0",
+            "text": "{{data.needs_you}} need you", "style": {"--chip-bg": "var(--warn)"}}],
+ "style": [{"when": "source.state == 'error'", "--card-bg": "#4a1d1d"}],
+ "cues": {"mode": "advanced",
+          "rules": [{"when": "row.state == 'needs-you' && (change.kind == 'added' || 'state' in change.fields)",
+                     "sound": "ping", "highlight": {"style": "pulse", "for": "2m"}}]}}
+```
+
 ### Secrets
 
 Set these in the satellite's secrets store (`PUT /api/secrets/{name}` with `{"value": ...}`,

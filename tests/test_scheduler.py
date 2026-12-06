@@ -1064,6 +1064,64 @@ class TestMerge(SchedCase):
         self.assertEqual([r["id"] for r in value["items"]], [1, 2])
         self.assertEqual((value["ok"], value["pending"]), (2, 0))
 
+    def test_merge_waits_for_every_input_before_publishing(self):
+        # A merge task runs at once, before its inputs have entries; publishing then
+        # ({items: [], pending: N}) made every row look "added" to update cues.
+        self.store.put("sources", "a", static("a", delay=0.1))
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a", "b"])
+            await asyncio.sleep(0.3)
+            await s.stop()
+
+        self.run_async(go())
+        events = self.merge_events()
+        self.assertTrue(events)
+        first = events[0]["value"]
+        self.assertEqual([r["id"] for r in first["items"]], [1, 2])
+        self.assertEqual(first["pending"], 0)
+        self.assertFalse([e for e in events if e["value"]["pending"]])
+
+    def test_merge_of_failed_inputs_still_publishes(self):
+        self.runner.results["a"] = RuntimeError("down")
+        self.store.put("sources", "m", merge("m", "a"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a"])
+            await asyncio.sleep(0.15)
+            await s.stop()
+            return s.snapshot()
+
+        entry = self.run_async(go())["m"]
+        self.assertEqual(entry["state"], "ok")
+        self.assertEqual((entry["value"]["failed"], entry["value"]["pending"]), (1, 0))
+
+    def test_refresh_merge_with_a_shared_input_waits_for_it(self):
+        # m -> [inner, b], inner -> [b]: refresh(m) refreshes b once; inner's run
+        # must still see b's entry, not publish it as pending.
+        self.store.put("sources", "b", static("b", delay=0.05))
+        self.store.put("sources", "inner", merge("inner", "b"))
+        self.store.put("sources", "m", merge("m", "inner", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            entry = await s.refresh("m")
+            snap = s.snapshot()
+            await s.stop()
+            return entry, snap
+
+        entry, snap = self.run_async(go())
+        self.assertEqual(self.runner.calls["b"], 1)
+        self.assertEqual(snap["inner"]["value"]["pending"], 0)
+        self.assertEqual(entry["value"]["pending"], 0)
+        self.assertEqual(entry["value"]["n"], 4)
+
     def test_input_change_reruns_merge_without_waiting(self):
         self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
         self.store.put("sources", "m", merge("m", "a", "b"))
