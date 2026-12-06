@@ -565,9 +565,23 @@ class TestValidateMerge(unittest.TestCase):
         self.assertRejected({"dedupe": 3}, "dedupe must be a string")
 
     def test_sort(self):
-        msg = "sort must be {by: string, desc?: boolean}"
-        for bad in ("at", {}, {"by": 3}, {"by": "at", "desc": "yes"}, [], None):
+        for bad, msg in (
+            ("at", "sort must be a key {by, desc?, as?} or a non-empty list"),
+            ([], "sort must be a key {by, desc?, as?} or a non-empty list"),
+            (None, "sort must be a key {by, desc?, as?} or a non-empty list"),
+            ({}, "sort.by must be a non-empty string"),
+            ({"by": 3}, "sort.by must be a non-empty string"),
+            ({"by": "at", "desc": "yes"}, "sort.desc must be a boolean"),
+            ({"by": "at", "as": "date"}, 'sort.as must be "time"'),
+            ([{"by": "a"}, {"desc": True}], "sort[1].by must be a non-empty string"),
+        ):
             self.assertRejected({"sort": bad}, msg)
+
+    def test_sort_list_and_as_time(self):
+        sort = [{"by": "needs_you", "desc": True}, {"by": "at", "as": "time"}]
+        self.assertEqual(errs("sources", dict(self.BASE, sort=sort)), [])
+        one = {"by": "at", "desc": True, "as": "time"}
+        self.assertEqual(errs("sources", dict(self.BASE, sort=one)), [])
 
     def test_limit(self):
         for bad in (0, -1, 1.5, "3", True, False, None):

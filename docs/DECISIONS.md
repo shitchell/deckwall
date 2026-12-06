@@ -514,7 +514,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Source**: this change
 
 ### Counters layout: icon above the count, tiles sized by the card
-* **Status**: Accepted
+* **Status**: Partly superseded by "Counters layout v2: each tile's shape picks icon-above or icon-beside" (the icon-above-only layout and the 75cqh width cap)
 * **Decision**:
   - Each tile stacks the icon over the count (and the label, with `labels: true`), centred.
   - The grid is `repeat(auto-fit, minmax(min(var(--counter-min), 100%, 75cqh), 1fr))` with `grid-auto-rows: minmax(0, 1fr)`, inside a size container. `--counter-min` (5.5em) is a registered theme variable a card can override in its `style`.
@@ -529,6 +529,21 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - auto-fit: with auto-fill, a wide card with six tiles left two empty tracks at the end; auto-fit widens the tiles to fill the row and wraps the same way.
   - Fixed boxes: without them, a text icon or a smaller (longer) count moved its count up or down, which broke the alignment the change was for.
 * **Source**: this change; `tests/e2e/counters.mjs`
+
+### Counters layout v2: each tile's shape picks icon-above or icon-beside
+* **Status**: Accepted
+* **Context**: Live on the K88, the Unread card at `[0,29,4,3]` of `[8,32]` (portrait) has a body of about 258×27 CSS px. Its two tiles (126×27) stacked icon over count, which left the counts about 9 px tall, with most of the width empty.
+* **Decision**:
+  - Each tile is a named size container (`container: counter / size`). Under `@container counter (min-aspect-ratio: 3/2)` its body runs as a row: the icon beside a left-aligned count that fills the tile's height. Taller tiles keep the centred stack.
+  - The count sits in its own size container (`.counter-num`), sized by the layout. One inline `fitFontSize` rule (width per character, `92cqh`) fits it in either layout.
+  - The 75cqh width cap from v1 is removed.
+* **Decided by**: orchestrator (Claude) asked for shape-driven orientation and a reconsideration of the cap; implementer (Claude) for the 3:2 threshold, the nested container and removing the cap.
+* **Rationale** (Claude's):
+  - 3:2 threshold: with the icon beside it, a short count gets the tile's full height but loses width to the icon. For a 2–4 character count, that beats the stack from about 1.5:1 wide; a square tile is better stacked.
+  - Nested count container: the count's box differs between the layouts, and an inline style can't change with a container query. A container around the count lets one font rule fit both. The query is named because that inner container is nearer and always wide.
+  - Removing the cap: measured on both Chromium builds, it no longer helped. The old 110×56 K88 slot gets 23 px counts stacked in rows, against 22 px side by side with the cap; the 105×36 slot gets 13.6 px against 12.9 px. Without the cap, `--counter-min` works as its name says again.
+  - Result at the real slot: 24.6 px counts (the tile is 27 px tall, so about 28 px would need a taller card), lined up across both tiles, and `123B` fits.
+* **Source**: this change; `tests/e2e/counters.mjs`, `tests/js/counters.test.mjs`
 
 ### UX pass 1: Jira total, no menu icon, right-edge and circle gestures open the menu
 * **Status**: Accepted
@@ -1252,6 +1267,46 @@ drafting the design are in its decision record.
 * **Decided by**: orchestrator (Claude) during C5.
 * **Rationale** (Claude's): cards have themed `background` shorthands, which a `background-color` fade would replace. `::after` is already the tap ripple.
 * **Source**: commit b4e17b1
+
+### View-level `sort` on table and list cards; the Claude table newest first
+* **Status**: Accepted
+* **Context**: Tables and lists showed rows in source order; only the `merge` source could sort (`{by, desc}`).
+* **Decision**: `table` and `list` cards take `options.sort`, with the same rules as `merge`'s `sort` (`spec/sort.md`). The Claude table is to sort by its `since` column, newest first (the live config change is the orchestrator's).
+* **Decided by**: Shaun.
+* **Rationale**: the ask: "yeah, can you add a view level sort option? :) and then let's sort the claude table by the "since" column with the newest updates at the top". Rationale beyond the ask: TBD.
+* **Source**: feat/claude-status-cues (view sort)
+
+### `as: "time"` is explicit, and an offset is required
+* **Status**: Accepted
+* **Context**: Timestamps such as `since` arrive as ISO-8601 strings with different UTC offsets (`2026-12-06T15:59:42-05:00`, `2026-12-06T22:31:08.308Z`).
+* **Decision**: A sort key reads values as instants only with `"as": "time"`; otherwise strings compare as strings. Times are parsed by one strict pattern in both languages (not `fromisoformat` or `Date.parse`), with any length of fraction and `Z` accepted. A string without an offset is unparseable and sorts last.
+* **Decided by**: orchestrator (Claude) while building the view sort.
+* **Rationale** (Claude's): ISO strings with different offsets don't sort correctly as strings, and guessing which strings are times is fragile (a version number or an id can look like a date). Python 3.8's `fromisoformat` rejects `Z` and fractions that aren't 3 or 6 digits, and `Date.parse` accepts non-ISO text and reads an offset-less time as local time, so the two sides would disagree; one pattern gives one answer. Requiring the offset follows "No silent UTC": a wrong order that looks right is worse than putting the row last.
+* **Source**: `spec/sort.md`; `spec/sort-vectors.json`
+
+### A sort is a list of keys, for tie-breaks
+* **Status**: Accepted
+* **Context**: `sort` was one `{by, desc}` key.
+* **Decision**: `sort` is one key or a list of keys; each later key breaks ties left by the ones before. The sort is stable, so full ties keep source order. The single-key form is unchanged.
+* **Decided by**: orchestrator (Claude) while building the view sort.
+* **Rationale** (Claude's): a list gives tie-breaks such as "needs-you first, then newest", which one key can't express. Stability keeps a source's own order as the last tie-break, so rows don't shuffle between renders.
+* **Source**: `spec/sort.md`
+
+### One sort implementation, shared by views and merge through vectors
+* **Status**: Accepted
+* **Context**: The merge sort was Python-only (`merge.py` `_sort`); a view sort runs in the browser.
+* **Decision**: `app/sorting.py` and `app/ui/js/sorting.js` implement `spec/sort.md` and both pass `spec/sort-vectors.json`. `merge` uses the Python one. Two details of the old merge sort changed to make the rules one: objects and lists now sort last (they were compared as their Python `str()`), and non-finite numbers sort last.
+* **Decided by**: orchestrator (Claude) while building the view sort.
+* **Rationale** (Claude's): one set of rules tested in both languages means the view sort and the merge sort can't drift, the same as `expr`, `rules` and `template`. `str()` of an object has no JS equivalent, and ordering objects by their text was never meaningful.
+* **Source**: `spec/sort.md`; `app/sorting.py`; `app/ui/js/sorting.js`
+
+### A sorted view keeps each row's identity
+* **Status**: Accepted
+* **Context**: Gestures map a row's `data-item` back to the source value by index (`gestures.js` `itemFromElement`); `expand` and update cues key on `data-key`.
+* **Decision**: A view sorts only its display order. `data-item` stays the row's index in the source value and `data-key` its own `id`/`key`/source index, so taps, `expand`, details and cues act on the touched row. A malformed `options.sort` is ignored (source order); card options aren't validated per view anywhere, so it isn't validated in config either. A `merge`'s `sort` is validated (`sort_errors`).
+* **Decided by**: orchestrator (Claude) while building the view sort.
+* **Rationale** (Claude's): keeping the source index in `data-item` leaves the gesture lookup and the cue diff (which keys rows by source index) unchanged, so nothing that maps a row back needs to know about sorting. Ignoring a bad view sort matches how views treat other bad options: the card still renders.
+* **Source**: `app/ui/js/views/table.js`, `list.js`; `tests/js/views.test.mjs`; `tests/e2e/cues.mjs`
 
 ## Decisions confirmed by the user (2026-12-04)
 

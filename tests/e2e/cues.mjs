@@ -16,7 +16,10 @@
 //   4. screen off (visibilityState hidden + visibilitychange), PUT: sound, no highlight;
 //      screen on: the held highlight appears;
 //   5. reload: no cue;
-//   6. no console errors.
+//   6. view-level sort (spec/sort.md): dashboard `sorted` has a table sorted by `since` as
+//      time, newest first, across UTC offsets; rows render newest first with data-item still
+//      the source index, and tapping row 0 toasts that row's own item and expands it there;
+//   7. no console errors.
 // Env: CHROMIUM_PATH (only that build), SHOT_TAG, PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -107,6 +110,18 @@ const CARD = {
   cues: { on: 'added', sound: 'ping', highlight: { style: 'tint', for: `${HL_MS / 1000}s` } },
 };
 
+// Source order is not time order, and the offsets differ, so a string sort would be wrong.
+const SESSIONS = [
+  { id: 's-old', name: 'Old', since: '2026-12-06T15:59:42-05:00' }, // 20:59:42Z
+  { id: 's-new', name: 'Newest', since: '2026-12-06T22:31:08.308Z' },
+  { id: 's-mid', name: 'Middle', since: '2026-12-07T02:30:00+05:00' }, // 21:30Z
+];
+const SORTED_CARD = {
+  id: 'sorted', source: 'sessions', view: 'table', title: 'Sorted', size: 't',
+  options: { columns: ['name', 'since'], sort: { by: 'since', desc: true, as: 'time' } },
+  items: { detail: 'detail of {{item.name}}', on: [{ gesture: 'tap', do: [{ toast: 'tapped {{item.name}}' }, 'expand'] }] },
+};
+
 function makeData() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cues-'));
   const c = (p, obj) => writeJSON(path.join(dir, 'config', p), obj);
@@ -117,6 +132,9 @@ function makeData() {
   c('cards/note.json', { id: 'note', view: 'text', title: 'Note', options: { text: 'No cue card here.' } });
   c('dashboards/main.json', { id: 'main', cards: ['feed', 'note'] });
   c('dashboards/other.json', { id: 'other', cards: ['note'] });
+  c('sources/sessions.json', { id: 'sessions', kind: 'static', value: SESSIONS });
+  c('cards/sorted.json', SORTED_CARD);
+  c('dashboards/sorted.json', { id: 'sorted', cards: ['sorted'] });
   return dir;
 }
 
@@ -296,6 +314,30 @@ async function main() {
       await sleep(PLAY_MS / 2);
       p = await probe(page);
       check(p.sounds === 0 && p.tinted.length === 0, `reload: no sound, no highlight (${JSON.stringify(p)})`);
+
+      // 6. View-level sort: newest first; a tap on row 0 acts on that row's own item.
+      await showDashboard('sorted');
+      const sortedRows = () => page.evaluate(() => [...document.querySelectorAll('#grid .card[data-card="sorted"] tbody tr')]
+        .map((tr) => [tr.getAttribute('data-item'), tr.getAttribute('data-key'), tr.className, tr.textContent.trim()]));
+      const order = await waitFor('the sorted table', async () => {
+        const r = await sortedRows();
+        return r.length === 3 && r;
+      }).catch((e) => ({ error: e.message }));
+      check(!order.error && JSON.stringify(order.map((r) => r.slice(0, 2)))
+        === JSON.stringify([['1', 's-new'], ['2', 's-mid'], ['0', 's-old']]),
+      `sorted table: newest first across offsets, data-item = source index (${JSON.stringify(order)})`);
+      await page.click('#grid .card[data-card="sorted"] tbody tr:first-child'); // visual row 0
+      const tapped = await waitFor('the tap toast and detail', async () => {
+        const t = await page.evaluate(() => document.querySelector('.chrome-toasts')?.textContent || '');
+        const r = await sortedRows();
+        return t.includes('tapped') && r.length === 4 && { toast: t, rows: r };
+      }, 5000).catch((e) => ({ error: e.message }));
+      check(!tapped.error && tapped.toast.includes('tapped Newest') && !tapped.toast.includes('tapped Old'),
+        `tap on sorted row 0: the toast names its own item (${JSON.stringify(tapped)})`);
+      check(!tapped.error && tapped.rows[1][2].includes('row-detail') && tapped.rows[1][1] === 's-new'
+        && tapped.rows[1][3] === 'detail of Newest',
+      `tap on sorted row 0: its detail opens right under it (${JSON.stringify(tapped.rows || tapped)})`);
+      await showDashboard('main');
 
       check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
       await browser.close();

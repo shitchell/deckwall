@@ -110,7 +110,7 @@ from several sources. It fetches nothing itself.
 |---|---|
 | `inputs` | required, non-empty: `[{source, label?, pick?}]`. `label` defaults to the source id; `pick` reshapes that input's value before merging. |
 | `dedupe` | a dotted key; of rows with the same key, the first (in input order) wins |
-| `sort` | `{by: "<dotted key>", desc?: false}`; numbers, then strings; rows without the key go last |
+| `sort` | a sort key `{by: "<dotted key>", desc?: false, as?: "time"}`, or a list of them (later keys break ties). Numbers, then strings; rows without the key (or with null, a boolean, or with `as: "time"` an unparseable time) go last. The same rules as the table/list `sort` option: see [sorting rows](#sorting-rows) |
 | `limit` | a positive integer, applied after `sort` |
 
 `node` is not allowed (a merge runs where it is defined; its inputs may have a `node`).
@@ -444,9 +444,9 @@ off-screen cards can change ([sources](#sources)).
 | `template` | anything | `template` (rendered with `{data, card, now}`; re-renders by itself when it uses `now`, see [templates](#templates)), `format: "markdown"` |
 | `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). `extra` may also be a value rule spec over the card context, e.g. a °C/°F switch: `["…|round:0}}°F", {"when": "ui.celsius", "value": "…|celsius|round:0}}°C"}]`; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
-| `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text) |
-| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials). Typed columns shrink to their content; `label: ""` gives a nameless header |
-| `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Counts shrink to fit their tile (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it), but never more than 75% of the card body's height, so a short card puts its tiles side by side. See the example below |
+| `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text), `sort` (display order; see [sorting rows](#sorting-rows)) |
+| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials). Typed columns shrink to their content; `label: ""` gives a nameless header. `sort`: display order (see [sorting rows](#sorting-rows)) |
+| `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
 | `image` | a URL, or `{src, fit}` | `fit` (any CSS object-fit: `cover`, `contain`, `fill`, `none`, `scale-down`; `data.fit` wins; default `contain`), `letterbox` (`black`/`transparent`/`blur`; default: no fill). Not affected by the `photos.*` settings; see [photo fit](#photo-fit) |
@@ -468,6 +468,36 @@ Tiles carry `data-item` (the index in `items`) and `data-key`, like list rows, s
 `items.on` gesture rules and update cues can target a tile. A gesture's `item` is
 `{index}`, or the source value's row at that index when the value is a list or has
 `items`.
+
+#### Sorting rows
+
+`table` and `list` cards take `options.sort`; the [`merge`](#kinds) source takes `sort`.
+Both use the same rules ([`spec/sort.md`](../spec/sort.md)):
+
+- `sort` is one key, `{"by": "<dotted key>", "desc": false, "as": "time"}`, or a list of
+  keys. `desc` and `as` are optional. With a list, each later key breaks ties left by the
+  ones before it; rows that tie on every key keep their source order.
+- Per key, numbers come before strings (strings compare by code point, so `"B"` sorts
+  before `"a"` and `"10"` before `"9"`). Rows where the key is missing, `null`, a
+  boolean, an object or a list go last, whatever `desc` says.
+- `"as": "time"` reads the values as instants: ISO-8601 strings (`2026-12-06T15:59:42-05:00`,
+  `2026-12-06T22:31:08.308Z`; the offset is required, and is never guessed) or epoch seconds.
+  Use it for timestamps that may carry different UTC offsets, which don't sort correctly
+  as plain strings. Values that don't parse go last.
+- Dotted keys go through objects only (not list indexes).
+
+In a view, only the display order changes. Each row keeps its identity: `data-item` is
+still its index in the source value and `data-key` its own `id`/`key`/index, so gestures,
+`expand` and update cues act on the row that was touched. A malformed `options.sort` is
+ignored (source order); in a merge, it is a config error.
+
+Newest first, with sessions that need you on top:
+
+```json
+"options": {"columns": ["name", {"key": "since", "type": "ago"}],
+            "sort": [{"by": "needs_you", "desc": true},
+                     {"by": "since", "desc": true, "as": "time"}]}
+```
 
 ### Photo fit
 

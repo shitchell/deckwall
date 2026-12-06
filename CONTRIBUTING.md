@@ -43,6 +43,7 @@ Before you change any behaviour, read [`docs/DECISIONS.md`](docs/DECISIONS.md). 
 | `rules` | last-match, merge |
 | `template` | `{{ }}` and filters |
 | `pick` | JSON projection |
+| `sort` | row order (merge `sort`, table/list `options.sort`) |
 
 Each has a Python implementation and, where the browser needs it, a JS one. Both are tested against one vector file.
 
@@ -72,7 +73,7 @@ app/                      server package (neutral name; never "deckwall")
     js/views/             one module per view + index.js (the registry of views)
 bin/deckwall              CLI shim (PYTHONPATH=repo, exec python -m app)
 bin/deckwall-browser      standalone $BROWSER for satellites' open.command (stdlib python3, not part of app/)
-spec/                     expr.md, registry.json, *-vectors.json (shared py/js test vectors)
+spec/                     expr.md, sort.md, registry.json, *-vectors.json (shared py/js test vectors)
 examples/demo/            demo data dir; examples/satellite-work/ (Jira/ADO plugins)
 scripts/                  test, serve-demo, deploy
 tests/                    test_*.py (unittest), js/*.test.mjs (node --test, fakedom.mjs), e2e/*.mjs (playwright)
@@ -158,6 +159,7 @@ These keep the Python and JS implementations in step. Both test suites load the 
 | `spec/duration-vectors.json` | `test_duration_vectors.py` | `views.test.mjs` | `{"in", "seconds"}` |
 | `spec/registry-vectors.json` | `test_registry.py` | `registry.test.mjs` | `[kind, name, value, ok]`: the registry type checks must agree |
 | `spec/pick-vectors.json` | `test_pick.py` | (Python only; `pick` runs on the server) | |
+| `spec/sort-vectors.json` | `test_sort_vectors.py` | `sorting.test.mjs` | `{"fn": "sort", "rows", "sort", "order"}` (source indexes) or `{"fn": "time", "in", "seconds"}` (`null` = unparseable); rules in `spec/sort.md` |
 
 **To add a case**, append it to the JSON file and run both suites. A behaviour change needs a vector, and the vector must pass in both languages. Never add a vector to just one side unless it is one of the `py_only`/`js_only` exceptions above.
 

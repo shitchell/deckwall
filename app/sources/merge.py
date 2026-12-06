@@ -11,6 +11,7 @@ entries, so callers must not mutate the result (or the entries).
 import json
 
 from app.pick import PickError, pick
+from app.sorting import get_path, sort_rows
 from app.sources import SourceError
 
 RESERVED = ("items", "groups", "count", "ok", "failed", "pending")
@@ -37,15 +38,6 @@ def _is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def _get(obj, dotted):
-    cur = obj
-    for k in str(dotted).split("."):
-        if not isinstance(cur, dict) or k not in cur:
-            return None
-        cur = cur[k]
-    return cur
-
-
 def _tag(row, sid, label):
     if not isinstance(row, dict):
         return row
@@ -54,22 +46,6 @@ def _tag(row, sid, label):
     row.setdefault("_source", sid)
     row.setdefault("_label", label)
     return row
-
-
-def _sort(items, by, desc):
-    # numbers, then strings, then unsortable (missing or bool), whatever `desc`
-    nums, strs, rest = [], [], []
-    for r in items:
-        v = _get(r, by)
-        if v is None or isinstance(v, bool):
-            rest.append(r)
-        elif _is_num(v):
-            nums.append((v, r))
-        else:
-            strs.append((str(v), r))
-    nums.sort(key=lambda p: p[0], reverse=desc)
-    strs.sort(key=lambda p: p[0], reverse=desc)
-    return [r for _, r in nums] + [r for _, r in strs] + rest
 
 
 def combine(spec, entries):
@@ -116,7 +92,7 @@ def combine(spec, entries):
     if key:
         seen, kept = set(), []
         for r in items:
-            k = _get(r, key) if isinstance(r, dict) else None
+            k = get_path(r, key) if isinstance(r, dict) else None
             if k is not None:
                 h = json.dumps(k, sort_keys=True, default=str)
                 if h in seen:
@@ -124,9 +100,9 @@ def combine(spec, entries):
                 seen.add(h)
             kept.append(r)
         items = kept
-    sort = spec.get("sort")
-    if isinstance(sort, dict) and sort.get("by"):
-        items = _sort(items, sort["by"], bool(sort.get("desc")))
+    if spec.get("sort"):
+        # The shared sort (app/sorting.py, spec/sort.md), as table/list views use.
+        items = sort_rows(items, spec["sort"])
     limit = spec.get("limit")
     if isinstance(limit, int) and not isinstance(limit, bool):
         items = items[:limit]

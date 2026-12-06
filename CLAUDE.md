@@ -48,7 +48,7 @@ First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/
   - `toSorted`/`toReversed`/`with`, `Object.groupBy`.
 - **Registry rule:** every `--*` CSS variable and every `DEFAULT_SETTINGS` key needs an entry in `spec/registry.json`, with a human label, group, type, level and the same default as in `base.css` `:root` or `app/config.py`. The completeness tests fail otherwise. Edit the registry in small, targeted pieces.
 - **Naming rule:** "deckwall" appears only in human-facing strings, docs, `bin/deckwall`, `DECKWALL_*` env vars and config. Code identifiers, cookies, wire event names and file formats stay neutral. The one wire exception is `DISCOVERY_TAG = "deckwall-node"`.
-- **DRY:** the CLI and the settings UI are API clients. Shared languages (`expr`, `rules`, `template`, `duration`, `registry` checks) have Python and JS implementations that both pass one vector file in `spec/`.
+- **DRY:** the CLI and the settings UI are API clients. Shared languages (`expr`, `rules`, `template`, `duration`, `sort`, `registry` checks) have Python and JS implementations that both pass one vector file in `spec/`.
 - **Secrets:**
   - Never in logs, API responses or argv.
   - Inspect a secrets file only with a parser that prints names and lengths, never with cat, grep or sed.

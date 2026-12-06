@@ -13,6 +13,7 @@ import { entriesOf, rowsOf } from '../../app/ui/js/views/kv.js';
 import { parseBignum } from '../../app/ui/js/views/bignum.js';
 import { abbreviateCount, countText } from '../../app/ui/js/views/counters.js';
 import { ICON_NAMES, iconElement } from '../../app/ui/js/icons.js';
+import { itemFromElement } from '../../app/ui/js/gestures.js';
 
 const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock', 'counters'];
 const views = {};
@@ -940,4 +941,86 @@ test('counters tick only when a value template renders `now`', () => {
   assert.equal(views.counters.tick(unread()), 0);
   assert.equal(views.counters.tick(card('counters')), 0);
   assert.equal(views.counters.tick(card('counters', { items: [{ value: "{{ now | strftime:'%S' }}" }] })), 1000);
+});
+
+// ------------------------------------------------- options.sort (spec/sort.md)
+
+const SESSIONS = [
+  { id: 's1', name: 'old', since: '2026-12-06T15:59:42-05:00' }, // 20:59:42Z
+  { name: 'no id', since: '2026-12-06T22:31:08.308Z' },
+  { id: 's3', name: 'mid', since: '2026-12-06T21:00:00Z' },
+  { id: 's4', name: 'never' },
+];
+const NEWEST = { by: 'since', desc: true, as: 'time' };
+
+test('table options.sort: rows render sorted; data-item and data-key keep the source row', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const src = SESSIONS.slice();
+  views.table.render(el, src, card('table', { columns: ['name'], sort: NEWEST }), {});
+  const trs = el.querySelector('tbody').querySelectorAll('tr');
+  assert.deepEqual(
+    trs.map((tr) => [tr.textContent, tr.getAttribute('data-item'), tr.getAttribute('data-key')]),
+    [['no id', '1', '1'], ['mid', '2', 's3'], ['old', '0', 's1'], ['never', '3', 's4']],
+  );
+  assert.deepEqual(src, SESSIONS, 'the source value is not reordered');
+  assert.equal(src[0], SESSIONS[0]);
+});
+
+test('list options.sort: items render sorted; lead and data-item follow each row', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const rows = SESSIONS.map((r) => ({ ...r, text: r.name }));
+  views.list.render(el, rows, card('list', { sort: NEWEST, lead: '{{item.id}}' }), {});
+  const lis = el.querySelectorAll('li');
+  assert.deepEqual(
+    lis.map((li) => [li.querySelector('.text').textContent, li.getAttribute('data-item'), li.getAttribute('data-key')]),
+    [['no id', '1', '1'], ['s3 mid', '2', 's3'], ['s1 old', '0', 's1'], ['s4 never', '3', 's4']],
+  );
+  assert.deepEqual(rows.map((r) => r.name), ['old', 'no id', 'mid', 'never']);
+});
+
+test('a tapped sorted row resolves to its own source item (gestures itemFromElement)', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const data = { total: 4, items: SESSIONS };
+  views.table.render(el, data, card('table', { columns: ['name'], sort: NEWEST }), {});
+  const trs = el.querySelector('tbody').querySelectorAll('tr');
+  assert.equal(itemFromElement(trs[0], data), SESSIONS[1]);
+  assert.equal(itemFromElement(trs[2], data), SESSIONS[0]);
+  views.list.render(el, SESSIONS, card('list', { sort: NEWEST }), {});
+  assert.equal(itemFromElement(el.querySelectorAll('li')[1], SESSIONS), SESSIONS[2]);
+});
+
+test('sorted table: the detail row follows its own row', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const c = { ...detailCard('table'), options: { columns: ['title'], sort: { by: 'title' } } };
+  views.table.render(el, ROWS, c, expandedCtx(['b1']));
+  const trs = el.querySelector('tbody').children;
+  // one, three, two (by code point); b1's detail right after "one"
+  assert.deepEqual(trs.map((tr) => tr.getAttribute('data-key')), ['b1', 'b1', '2', 'K-2']);
+  assert.ok(trs[1].classList.contains('row-detail'));
+  assert.equal(trs[1].getAttribute('data-item'), '0');
+  assert.equal(trs[1].textContent.trim(), 'one boom');
+});
+
+test('sorted list: the detail sits in its own row', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const c = { ...detailCard('list'), options: { sort: { by: 'title', desc: true } } };
+  views.list.render(el, ROWS, c, expandedCtx(['K-2']));
+  const lis = el.querySelectorAll('li');
+  assert.deepEqual(lis.map((li) => li.getAttribute('data-key')), ['K-2', '2', 'b1']);
+  assert.equal(lis[0].querySelector('.item-detail').textContent.trim(), 'two');
+});
+
+test('no or malformed options.sort keeps source order', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  for (const sort of [undefined, 'since', { desc: true }, [], { by: 'since', as: 'date' }]) {
+    views.table.render(el, SESSIONS, card('table', { columns: ['name'], sort }), {});
+    const items = el.querySelector('tbody').querySelectorAll('tr').map((tr) => tr.getAttribute('data-item'));
+    assert.deepEqual(items, ['0', '1', '2', '3'], JSON.stringify(sort));
+  }
 });

@@ -142,6 +142,34 @@ class TestCombine(unittest.TestCase):
         out = combine(spec, {"a": entry({"items": rows})})
         self.assertEqual([r["t"] for r in out["items"]], [2, 1, "b", "a"])
 
+    def test_sort_list_form_and_as_time(self):
+        # The shared sort (app/sorting.py, spec/sort.md): tie-breaks and instants.
+        spec = {
+            "inputs": [{"source": "a"}],
+            "sort": [
+                {"by": "n", "desc": True},
+                {"by": "t", "desc": True, "as": "time"},
+            ],
+        }
+        rows = [
+            {"id": 1, "n": 0, "t": "2026-12-06T15:59:42-05:00"},
+            {"id": 2, "n": 1, "t": "2026-12-06T20:00:00Z"},
+            {"id": 3, "n": 0, "t": "2026-12-06T22:31:08.308Z"},
+            {"id": 4, "n": 1, "t": "2026-12-06T21:00:00Z"},
+        ]
+        out = combine(spec, {"a": entry({"items": rows})})
+        self.assertEqual([r["id"] for r in out["items"]], [4, 2, 3, 1])
+
+    def test_sort_before_limit_keeps_newest(self):
+        spec = {
+            "inputs": [{"source": "a"}],
+            "sort": {"by": "t", "desc": True, "as": "time"},
+            "limit": 1,
+        }
+        rows = [{"t": "2026-12-06T23:00:00+05:00"}, {"t": "2026-12-06T19:00:00Z"}]
+        out = combine(spec, {"a": entry({"items": rows})})
+        self.assertEqual(out["items"], [dict(rows[1], _source="a", _label="a")])
+
     def test_dedupe_dict_keys_ignore_key_order(self):
         spec = {"inputs": [{"source": "a"}], "dedupe": "k"}
         rows = [{"k": {"x": 1, "y": 2}, "n": 1}, {"k": {"y": 2, "x": 1}, "n": 2}]

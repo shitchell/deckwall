@@ -4,8 +4,12 @@
 //   options.lead: a template rendered per item with {item, data, card} and shown bold
 //   before the text, e.g. "{{item.key}}" for Jira. Plain text (no markdown); an empty
 //   result is left out.
+//   options.sort: {by, desc?, as?: "time"} or a list of them (spec/sort.md). Only the
+//   display order changes: data-item stays the item's index in the source value
+//   (gestures map it back) and data-key its own itemKey.
 import { h, toStr, opts, isObj, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 import { render as renderTemplate } from '../template.js';
+import { sortedIndices } from '../sorting.js';
 
 export function normalizeItems(data) {
   if (!Array.isArray(data)) return [];
@@ -24,7 +28,8 @@ function render(el, data, card, ctx) {
   const items = normalizeItems(rows);
   const checklist = !!o.checklist || items.some((it) => typeof it.done === 'boolean');
   const ul = h('ul', checklist ? 'view-list checklist' : 'view-list');
-  items.forEach((it, i) => {
+  for (const i of sortedIndices(rows, o.sort)) {
+    const it = items[i];
     const li = h('li', it.done ? 'item done' : 'item');
     const key = itemKey(rows[i], i);
     li.setAttribute('data-item', String(i));
@@ -50,7 +55,7 @@ function render(el, data, card, ctx) {
       details.push([key, box]);
     }
     ul.appendChild(li);
-  });
+  }
   if (!items.length && o.empty) ul.appendChild(h('li', 'empty', o.empty));
   const top = el.scrollTop;
   el.replaceChildren(ul);

@@ -2,11 +2,15 @@
 // Keys may be dotted paths. Rows carry data-item (index) and data-key (itemKey), body cells
 // data-col (the column key); the card's `items.detail` shows in a tr.row-detail (one td
 // spanning every column) after an expanded row.
+// options.sort: {by, desc?, as?: "time"} or a list of them (spec/sort.md). Only the
+// display order changes: data-item stays the row's index in the source value (gestures
+// map it back) and data-key its own itemKey, so expand, taps and cues hit the same row.
 // Column types (default: plain text):
 //   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
 import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
+import { sortedIndices } from '../sorting.js';
 
 export function columnsFor(rows, options) {
   if (Array.isArray(options && options.columns)) {
@@ -137,14 +141,16 @@ function render(el, data, card, ctx) {
   const rows = itemsOf(data);
   const expanded = expandedKeys(card, ctx);
   const details = [];
-  const cols = columnsFor(rows, opts(card));
+  const o = opts(card);
+  const cols = columnsFor(rows, o);
   const table = h('table', 'view-table');
   const thead = h('thead');
   const htr = h('tr');
   for (const c of cols) htr.appendChild(h('th', c.type ? `cell-${c.type}` : null, c.label));
   thead.appendChild(htr);
   const tbody = h('tbody');
-  rows.forEach((r, i) => {
+  for (const i of sortedIndices(rows, o.sort)) {
+    const r = rows[i];
     const tr = h('tr');
     const key = itemKey(r, i);
     tr.setAttribute('data-item', String(i));
@@ -170,7 +176,7 @@ function render(el, data, card, ctx) {
       tbody.appendChild(dtr);
       details.push([key, box]);
     }
-  });
+  }
   table.appendChild(thead);
   table.appendChild(tbody);
   const top = el.scrollTop;

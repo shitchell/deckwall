@@ -24,6 +24,7 @@ import time
 from app import expr as _expr
 from app import pick as _pick
 from app import registry as _registry
+from app.sorting import sort_errors
 
 KINDS = ("sources", "cards", "dashboards", "themes", "webhooks", "menus")
 SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin", "merge")
@@ -306,13 +307,7 @@ def _validate_merge(obj, errors):
         _validate_pick(inp.get("pick"), where + ".pick", errors)
     _opt_type(obj, "dedupe", str, "a string", errors)
     if "sort" in obj:
-        sort = obj["sort"]
-        if not (
-            isinstance(sort, dict)
-            and isinstance(sort.get("by"), str)
-            and isinstance(sort.get("desc", False), bool)
-        ):
-            errors.append("sort must be {by: string, desc?: boolean}")
+        errors.extend(sort_errors(obj["sort"]))
     if "limit" in obj and not (_is_int(obj["limit"]) and obj["limit"] > 0):
         errors.append("limit must be a positive integer")
     if "node" in obj:
