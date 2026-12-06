@@ -1,0 +1,565 @@
+#!/usr/bin/env python3
+"""deckwall-browser: open URLs in whichever browser the user can actually see.
+
+A drop-in ``$BROWSER``, and the recommended ``open.command`` for Linux satellites
+(``["<deckwall>/bin/deckwall-browser", "{url}"]``).
+
+Usage: deckwall-browser [--gui LIST] [--cli LIST] URL...
+
+- Called at a terminal (stdin and stdout are TTYs): a GUI browser when this
+  environment has WAYLAND_DISPLAY or DISPLAY, else a text browser in the foreground.
+- Called without a terminal (a service, a GUI app): looks at the active VT. A
+  graphical (wayland/x11) logind session of this user there gets a GUI browser with
+  that session's environment; else a tmux client of this user on that VT gets a new
+  tmux window running a text browser; else it fails (exit 1, reason on stderr).
+
+LIST is comma-separated program names (also $DECKWALL_GUI_BROWSERS /
+$DECKWALL_CLI_BROWSERS; flags win). The GUI candidates start with the xdg default
+browser. Anything launched gets no $BROWSER, and a candidate that resolves to this
+script is skipped, so it never calls itself. Python 3 stdlib only.
+"""
+
+import argparse
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+PROG = "deckwall-browser"
+DEFAULT_GUI = "brave-browser,firefox,chromium,chromium-browser,google-chrome"
+DEFAULT_CLI = "www-browser,w3m,elinks,lynx,links,carbonyl"
+GRAPHICAL = ("wayland", "x11")
+SESSION_KEYS = ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY")
+SESSION_PROPS = ("Id", "Name", "User", "TTY", "Type", "Display", "Leader", "VTNr")
+GUI_GRACE = 0.5  # seconds a GUI browser gets to fail before we call it launched
+
+
+class Failure(Exception):
+    """A reason to stop: printed as ``deckwall-browser: <message>``, exit 1."""
+
+
+# --- pure helpers -----------------------------------------------------------
+
+
+def clean_env(env):
+    """A copy of ``env`` for children: no BROWSER (it may point back at us)."""
+    out = dict(env)
+    out.pop("BROWSER", None)
+    return out
+
+
+def split_list(text):
+    return [p.strip() for p in (text or "").split(",") if p.strip()]
+
+
+def tty_nr(major, minor):
+    """Encode a device number the way /proc/<pid>/stat's tty_nr field does."""
+    return (minor & 0xFF) | (major << 8) | ((minor & ~0xFF) << 12)
+
+
+def vt_number(vt):
+    """``tty2`` -> 2; None for anything that isn't a virtual console."""
+    if vt and vt.startswith("tty") and vt[3:].isdigit():
+        return int(vt[3:])
+    return None
+
+
+def client_on_vt(pid, vt_dev, read_stat, max_depth=64):
+    """Whether process ``pid`` or one of its ancestors has controlling tty ``vt_dev``.
+
+    ``read_stat(pid)`` returns ``(ppid, tty_nr)`` or None (gone, unreadable). A tmux
+    client in fbterm has a pts of its own; fbterm, its ancestor, sits on the VT."""
+    seen = set()
+    while pid and pid > 0 and pid not in seen and len(seen) < max_depth:
+        seen.add(pid)
+        stat = read_stat(pid)
+        if stat is None:
+            return False
+        ppid, tty = stat
+        if tty == vt_dev:
+            return True
+        pid = ppid
+    return False
+
+
+def session_on_vt(facts):
+    """The current user's logind session on the active VT (graphical ones first)."""
+    vt = facts.get("active_vt")
+    n = vt_number(vt)
+    uid = str(facts["uid"])
+    mine = []
+    for s in facts.get("sessions") or []:
+        if s.get("User") != uid:
+            continue
+        on_vt = (vt and s.get("TTY") == vt) or (
+            n is not None and s.get("VTNr") == str(n)
+        )
+        if on_vt:
+            mine.append(s)
+    mine.sort(key=lambda s: s.get("Type") not in GRAPHICAL)
+    return mine[0] if mine else None
+
+
+def session_env(facts, session):
+    """The environment for a GUI browser in ``session`` (a graphical one)."""
+    uid = facts["uid"]
+    env = clean_env(facts["env"])
+    for k in SESSION_KEYS:
+        env.pop(k, None)
+    runtime = "/run/user/%d" % uid
+    env["XDG_RUNTIME_DIR"] = runtime
+    found = (facts.get("session_environ") or {}).get(session.get("Id"), {})
+    manager = facts.get("manager_env") or {}
+    for k in SESSION_KEYS:
+        if found.get(k):
+            env[k] = found[k]
+    if not (found.get("WAYLAND_DISPLAY") or found.get("DISPLAY")):
+        # GNOME's session processes lack them; the user manager has them all
+        for k in SESSION_KEYS:
+            if manager.get(k) and k not in env:
+                env[k] = manager[k]
+    sockets = facts.get("runtime_sockets") or []
+    if "WAYLAND_DISPLAY" not in env and "DISPLAY" not in env:
+        if session.get("Type") == "x11" and session.get("Display"):
+            env["DISPLAY"] = session["Display"]
+        elif session.get("Type") == "wayland":
+            way = [
+                s
+                for s in sockets
+                if s.startswith("wayland-") and not s.endswith(".lock")
+            ]
+            if len(way) == 1:
+                env["WAYLAND_DISPLAY"] = way[0]
+    if "WAYLAND_DISPLAY" not in env and "DISPLAY" not in env:
+        raise Failure(
+            "%s: %s session %s but no display found"
+            % (facts.get("active_vt"), session.get("Type"), session.get("Id"))
+        )
+    if "DBUS_SESSION_BUS_ADDRESS" not in env and "bus" in sockets:
+        env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=%s/bus" % runtime
+    return env
+
+
+def decide(facts):
+    """Where to open: a pure function of ``facts``. Returns one of
+    ``{"mode": "gui", "env": ...}``, ``{"mode": "foreground", "env": ...}``,
+    ``{"mode": "tmux", "session": NAME, "env": ...}``; raises Failure otherwise.
+
+    facts: ``env``, ``interactive`` and, when not interactive, ``uid``,
+    ``active_vt`` ("tty2"), ``vt_dev`` (its tty_nr), ``sessions`` (show-session
+    property dicts), ``session_environ`` ({session id: {KEY: value}}),
+    ``manager_env`` (``systemctl --user show-environment``), ``runtime_sockets``
+    (names in /run/user/<uid>), ``tmux_clients`` ([{pid, tty,
+    session, activity}]) and ``proc`` ({pid: (ppid, tty_nr)})."""
+    env = facts["env"]
+    if facts.get("interactive"):
+        if env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"):
+            return {"mode": "gui", "env": clean_env(env)}
+        return {"mode": "foreground", "env": clean_env(env)}
+    vt = facts.get("active_vt")
+    session = session_on_vt(facts)
+    if session is not None and session.get("Type") in GRAPHICAL:
+        return {"mode": "gui", "env": session_env(facts, session)}
+    vt_dev = facts.get("vt_dev")
+    proc = facts.get("proc") or {}
+    on_vt = [
+        c
+        for c in facts.get("tmux_clients") or []
+        if vt_dev is not None and client_on_vt(c["pid"], vt_dev, proc.get)
+    ]
+    if on_vt:
+        best = max(on_vt, key=lambda c: c.get("activity") or 0)
+        return {"mode": "tmux", "session": best["session"], "env": clean_env(env)}
+    raise Failure("%s: no graphical session or tmux client of yours" % (vt or "?"))
+
+
+def desktop_dirs(env):
+    home = env.get("HOME") or os.path.expanduser("~")
+    dirs = []
+    if env.get("XDG_DATA_HOME"):
+        dirs.append(os.path.join(env["XDG_DATA_HOME"], "applications"))
+    dirs.append(os.path.join(home, ".local", "share", "applications"))
+    for d in (env.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"):
+        if d:
+            dirs.append(os.path.join(d, "applications"))
+    return dirs
+
+
+def desktop_exec(desktop_id, env):
+    """The argv (field codes dropped; ``{url}`` where %u/%U/%f/%F was) of a desktop
+    entry's ``Exec=``, from the first applications dir that has it; None if none."""
+    if not desktop_id:
+        return None
+    for d in desktop_dirs(env):
+        path = os.path.join(d, desktop_id)
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        section = None
+        for line in lines:
+            line = line.strip()
+            if line.startswith("["):
+                section = line
+            elif section == "[Desktop Entry]" and line.startswith("Exec="):
+                try:
+                    tokens = shlex.split(line[5:])
+                except ValueError:
+                    return None
+                argv = []
+                for t in tokens:
+                    if t in ("%u", "%U", "%f", "%F"):
+                        argv.append("{url}")
+                    elif len(t) == 2 and t[0] == "%":
+                        continue  # %i %c %k ...
+                    else:
+                        argv.append(t.replace("%%", "%"))
+                return argv or None
+        return None
+    return None
+
+
+def program_of(argv):
+    """The program an Exec argv really runs (skips ``env`` and VAR=value)."""
+    i = 0
+    if argv and os.path.basename(argv[0]) == "env":
+        i = 1
+        while i < len(argv) and ("=" in argv[i] or argv[i].startswith("-")):
+            i += 1
+    return argv[i] if i < len(argv) else None
+
+
+def choose_browser(kind, names, env, self_path, xdg_argv=None):
+    """The argv prefix (URL goes at ``{url}``, else appended) of the first usable
+    candidate: ``xdg_argv`` (GUI only) then ``names``, each found on env's PATH and
+    not resolving to ``self_path``. Raises Failure when none is usable."""
+    me = os.path.realpath(self_path)
+    path = env.get("PATH", os.defpath)
+
+    def usable(prog):
+        if not prog:
+            return None
+        found = shutil.which(prog, path=path)
+        if found and os.path.realpath(found) != me:
+            return found
+        return None
+
+    prog = program_of(xdg_argv) if xdg_argv else None
+    if prog:
+        idx = xdg_argv.index(prog)
+        found = usable(prog)
+        if found:
+            argv = list(xdg_argv)
+            argv[idx] = found
+            return argv
+    for name in names:
+        found = usable(name)
+        if found:
+            return [found]
+    raise Failure(
+        "no %s browser found (tried: %s)"
+        % (kind, ", ".join(names) if names else "nothing")
+    )
+
+
+def with_url(prefix, url):
+    if "{url}" in prefix:
+        return [url if a == "{url}" else a for a in prefix]
+    return list(prefix) + [url]
+
+
+# --- gathering facts (the impure part) -------------------------------------
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def read_stat(pid):
+    """(ppid, tty_nr) from /proc/<pid>/stat, or None."""
+    text = read_text("/proc/%d/stat" % pid)
+    if not text or ")" not in text:
+        return None
+    fields = text.rsplit(")", 1)[1].split()
+    try:
+        return int(fields[1]), int(fields[4])
+    except (IndexError, ValueError):
+        return None
+
+
+def run_out(argv, env):
+    try:
+        done = subprocess.run(
+            argv,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8", "replace")
+
+
+def parse_props(text):
+    props = {}
+    for line in (text or "").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            props[k] = v
+    return props
+
+
+def gather_sessions(env):
+    listing = run_out(["loginctl", "list-sessions", "--no-legend"], env) or ""
+    sessions = []
+    for line in listing.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        argv = ["loginctl", "show-session", parts[0]]
+        for p in SESSION_PROPS:
+            argv += ["-p", p]
+        props = parse_props(run_out(argv, env))
+        if props:
+            props.setdefault("Id", parts[0])
+            sessions.append(props)
+    return sessions
+
+
+def gather_session_environ(uid):
+    """{XDG_SESSION_ID: {SESSION_KEYS...}} from this user's processes' environ,
+    preferring a process that has a display."""
+    out = {}
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            if os.stat("/proc/" + pid).st_uid != uid:
+                continue
+            with open("/proc/%s/environ" % pid, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        env = {}
+        for item in raw.split(b"\0"):
+            k, sep, v = item.partition(b"=")
+            if sep:
+                env[k.decode("utf-8", "replace")] = v.decode("utf-8", "replace")
+        sid = env.get("XDG_SESSION_ID")
+        if not sid:
+            continue
+        picked = {k: env[k] for k in SESSION_KEYS if env.get(k)}
+        has_display = "WAYLAND_DISPLAY" in picked or "DISPLAY" in picked
+        prev = out.get(sid)
+        if prev is None or (
+            has_display and "WAYLAND_DISPLAY" not in prev and "DISPLAY" not in prev
+        ):
+            out[sid] = picked
+    return out
+
+
+def gather_tmux_clients(env):
+    fmt = "#{client_pid}\t#{client_tty}\t#{session_name}\t#{client_activity}"
+    text = run_out(["tmux", "list-clients", "-F", fmt], env) or ""
+    clients = []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3 or not parts[0].isdigit():
+            continue
+        activity = parts[3] if len(parts) > 3 and parts[3].isdigit() else "0"
+        clients.append(
+            {
+                "pid": int(parts[0]),
+                "tty": parts[1],
+                "session": parts[2],
+                "activity": int(activity),
+            }
+        )
+    return clients
+
+
+def vt_device(vt):
+    n = vt_number(vt)
+    try:
+        rdev = os.stat("/dev/" + vt).st_rdev
+        return tty_nr(os.major(rdev), os.minor(rdev))
+    except (OSError, TypeError):
+        pass
+    return tty_nr(4, n) if n is not None else None
+
+
+def gather_facts(env):
+    """Everything decide() needs, read from this machine."""
+    facts = {"env": env, "uid": os.getuid()}
+    try:
+        facts["interactive"] = os.isatty(0) and os.isatty(1)
+    except (OSError, ValueError):
+        facts["interactive"] = False
+    if facts["interactive"]:
+        return facts
+    vt = (read_text("/sys/class/tty/tty0/active") or "").strip() or None
+    facts["active_vt"] = vt
+    facts["vt_dev"] = vt_device(vt) if vt else None
+    facts["sessions"] = gather_sessions(env)
+    facts["session_environ"] = gather_session_environ(facts["uid"])
+    try:
+        facts["runtime_sockets"] = os.listdir("/run/user/%d" % facts["uid"])
+    except OSError:
+        facts["runtime_sockets"] = []
+    facts["manager_env"] = gather_manager_env(env)
+    clients = gather_tmux_clients(env)
+    facts["tmux_clients"] = clients
+    proc = {}
+    for c in clients:
+        pid, depth = c["pid"], 0
+        while pid and pid > 0 and pid not in proc and depth < 64:
+            stat = read_stat(pid)
+            if stat is None:
+                break
+            proc[pid] = stat
+            pid, depth = stat[0], depth + 1
+    facts["proc"] = proc
+    return facts
+
+
+def gather_manager_env(env):
+    """SESSION_KEYS from the systemd user manager's environment (the graphical
+    session imports its display there, even when this service started earlier)."""
+    text = run_out(["systemctl", "--user", "show-environment"], env)
+    props = parse_props(text)
+    return {k: props[k] for k in SESSION_KEYS if props.get(k)}
+
+
+def xdg_default(env):
+    out = run_out(["xdg-settings", "get", "default-web-browser"], env)
+    return out.strip() if out and out.strip() else None
+
+
+# --- launching --------------------------------------------------------------
+
+
+class Runner:
+    """Process launching; tests replace it."""
+
+    def spawn(self, argv, env):
+        """Start a detached GUI browser; its exit status if it already exited after
+        GUI_GRACE seconds, else None (still running = launched)."""
+        p = subprocess.Popen(
+            argv,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            return p.wait(timeout=GUI_GRACE)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def run(self, argv, env):
+        """Run to completion: (exit status, stderr text)."""
+        done = subprocess.run(
+            argv,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=15,
+        )
+        return done.returncode, done.stderr.decode("utf-8", "replace")
+
+    def call(self, argv, env):
+        """Run in this terminal and wait."""
+        return subprocess.call(argv, env=env)
+
+    def execvpe(self, argv, env):
+        os.execvpe(argv[0], argv, env)
+
+
+def parse_args(argv, env):
+    p = argparse.ArgumentParser(
+        prog=PROG,
+        description="Open URLs in a browser the user can see (a drop-in $BROWSER).",
+    )
+    p.add_argument("--gui", help="comma-separated GUI browsers to try")
+    p.add_argument("--cli", help="comma-separated text browsers to try")
+    p.add_argument("urls", nargs="+", metavar="URL")
+    args = p.parse_args(argv)
+    gui = args.gui if args.gui is not None else env.get("DECKWALL_GUI_BROWSERS")
+    cli = args.cli if args.cli is not None else env.get("DECKWALL_CLI_BROWSERS")
+    args.gui_list = split_list(gui if gui else DEFAULT_GUI)
+    args.cli_list = split_list(cli if cli else DEFAULT_CLI)
+    return args
+
+
+def main(argv, env, facts=None, runner=None, self_path=None):
+    args = parse_args(argv, env)
+    runner = runner or Runner()
+    self_path = self_path or os.path.abspath(__file__)
+    try:
+        if facts is None:
+            facts = gather_facts(env)
+        plan = decide(facts)
+        child_env = plan["env"]
+        if plan["mode"] == "gui":
+            if "xdg_default" in facts:
+                desktop = facts["xdg_default"]
+            else:
+                desktop = xdg_default(child_env)
+            xdg_argv = desktop_exec(desktop, child_env)
+            prefix = choose_browser(
+                "GUI", args.gui_list, child_env, self_path, xdg_argv
+            )
+            for url in args.urls:
+                argv_ = with_url(prefix, url)
+                try:
+                    rc = runner.spawn(argv_, child_env)
+                except OSError as e:
+                    raise Failure("%s: %s" % (argv_[0], e))
+                if rc:
+                    raise Failure("%s exited with status %d" % (argv_[0], rc))
+            return 0
+        prefix = choose_browser("CLI", args.cli_list, child_env, self_path)
+        if plan["mode"] == "tmux":
+            for url in args.urls:
+                cmd = ["tmux", "new-window", "-t", plan["session"] + ":", "--"]
+                cmd += ["env", "-u", "BROWSER"] + with_url(prefix, url)
+                try:
+                    rc, err = runner.run(cmd, child_env)
+                except (OSError, subprocess.SubprocessError) as e:
+                    raise Failure("tmux: %s" % e)
+                if rc != 0:
+                    lines = [ln for ln in err.splitlines() if ln.strip()]
+                    raise Failure(
+                        "tmux: %s" % (lines[-1].strip() if lines else "exit %d" % rc)
+                    )
+            return 0
+        # foreground: every URL but the last waits; the last replaces us
+        for url in args.urls[:-1]:
+            runner.call(with_url(prefix, url), child_env)
+        try:
+            runner.execvpe(with_url(prefix, args.urls[-1]), child_env)
+        except OSError as e:
+            raise Failure("%s: %s" % (prefix[0], e))
+        return 0
+    except Failure as e:
+        sys.stderr.write("%s: %s\n" % (PROG, e))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:], dict(os.environ)))

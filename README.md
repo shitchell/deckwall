@@ -192,6 +192,7 @@ app/                 server (Python 3.8, stdlib only)
   themes/            built-in presets (midnight, daylight, glass, contrast)
   ui/                browser UI: index/settings/albums.html, css/, js/, js/views/
 bin/deckwall         CLI shim
+bin/deckwall-browser a $BROWSER that opens links where you are (satellite open.command)
 spec/                expr grammar, registry.json, shared test vectors (py + js)
 examples/demo/       demo data dir; examples/satellite-work/ Jira + ADO satellite
 scripts/             test, serve-demo, deploy

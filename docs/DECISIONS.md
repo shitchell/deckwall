@@ -569,6 +569,15 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decided by**: Shaun (the features and their shape, see the design doc); orchestrator (Claude) for the review fixes. User rationale for those: TBD.
 * **Rationale**: see the design doc's quotes.
 
+### Satellites open links on the active VT (`bin/deckwall-browser`); `open.command` waits
+* **Status**: Accepted
+* **Context**: "Send to libre" gave 502 "no usable browser": the satellite's systemd user service has no display in its environment, and Shaun moves between a Wayland VT and an fbterm/tmux VT.
+* **Decision**:
+  - `bin/deckwall-browser` is a drop-in `$BROWSER`. From a terminal it behaves like a normal browser: GUI in a graphical terminal, else a CLI browser in the foreground. With no terminal it looks at the active VT: your graphical session there → its GUI browser (xdg default, then a list), using that session's display; your tmux client there → a new tmux window with a CLI browser; else an error on stderr, exit 1. It never recurses through `$BROWSER`.
+  - `open.command` now waits (≤ 15 s) and reports a non-zero exit with its last stderr line, so the tablet shows why. Commands must detach long-running browsers (`deckwall-browser` does; or `setsid -f`).
+* **Decided by**: Shaun (the VT rules, a `$BROWSER` wrapper living in deckwall); orchestrator (Claude) for the detection mechanics.
+* **Rationale**: "if the current VT has a graphical session, connect to that and launch the default graphical browser || the first available from a fallback list; if the current VT is non-graphical and has tmux running, open a new window and launch the default CLI browser || the first available from a fallback list; else print an error on the tablet" / "for the tmux bit, we could write our own wrapper and set $BROWSER to that :) just make sure it works correctly whether called at the CLI inside tmux, at the CLI outside tmux, or from a service. i.e.: that it doesn't break anything which would use $BROWSER expecting it to be a normal browser executable." / "we could make that wrapper which we set $BROWSER to live in deckwall so it's reusable"
+
 ## Themes and visual
 
 ### Hand-rolled Material 3 on deckwall's own variables

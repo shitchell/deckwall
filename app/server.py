@@ -56,23 +56,33 @@ def open_command_argv(cmd, url):
     return argv
 
 
+OPEN_TIMEOUT = 15  # seconds an open.command may take before it counts as failed
+
+
 def open_url(url, settings):
     """Open ``url`` in this machine's desktop browser (``POST /api/open``): through
     ``settings.open.command`` when set (never a shell), else ``webbrowser.open``.
-    Blocking (webbrowser can wait on the browser); run it in the executor.
-    Raises ValueError for a URL that can't be passed safely (whitespace, controls,
-    quotes, backticks) and OSError when nothing could be launched."""
+    Blocking (it waits for the command, and webbrowser can wait on the browser); run
+    it in the executor. The command must detach any long-running child itself; its
+    exit status and stderr decide success. Raises ValueError for a URL that can't be
+    passed safely (whitespace, controls, quotes, backticks) and OSError when nothing
+    could be opened (the message is the command's last stderr line when it has one)."""
     if not api.url_passable(url):
         raise ValueError(api.UNSAFE_URL)
     argv = open_command_argv((settings.get("open") or {}).get("command"), url)
     if argv is not None:
-        subprocess.Popen(
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        try:
+            done = subprocess.run(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=OPEN_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            raise OSError("timed out after %ds" % OPEN_TIMEOUT)
+        if done.returncode != 0:
+            raise OSError(command_failure(done.returncode, done.stderr))
         return
     try:
         opened = webbrowser.open(url)
@@ -80,6 +90,17 @@ def open_url(url, settings):
         raise OSError(str(e))
     if not opened:
         raise OSError("no usable browser (see settings.open.command)")
+
+
+def command_failure(returncode, stderr, limit=200):
+    """The message for a failed command: its last non-empty stderr line (trimmed to
+    ``limit`` characters), else ``exit status N``."""
+    text = (stderr or b"").decode("utf-8", "replace")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return "exit status %d" % returncode
+    last = lines[-1]
+    return last if len(last) <= limit else last[: limit - 1] + "\u2026"
 
 
 def ui_revision(root=UI_DIR):

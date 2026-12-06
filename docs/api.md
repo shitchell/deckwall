@@ -354,8 +354,9 @@ token), else **403** `remote actions need the kiosk or a login`.
   error, or an unreachable node, is a **502** with the message.
 - Otherwise this node opens the URL in its own desktop browser: through
   `settings.open.command` (an argv, `"{url}"` substituted, never a shell) or, when that
-  is `[]`, Python's `webbrowser.open`. Nothing to launch (or the launcher failing) is a
-  **502** `could not open: …`.
+  is `[]`, Python's `webbrowser.open`. The command is waited for (15 s); nothing to
+  launch, a non-zero exit or a timeout is a **502** `could not open: …` with the
+  command's last stderr line (or `exit status N`, `timed out after 15s`).
 
 ## Plugins and logs
 

@@ -1314,39 +1314,86 @@ class OpenUrlTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 argv(bad, "https://x.test/")
 
-    def test_command_is_spawned_without_a_shell(self):
+    def test_command_runs_without_a_shell(self):
         settings = {"open": {"command": ["firefox", "{url}"]}}
+        done = server_mod.subprocess.CompletedProcess([], 0, stderr=b"")
         with mock.patch.object(
-            server_mod.subprocess, "Popen"
-        ) as popen, mock.patch.object(server_mod.webbrowser, "open") as wb:
+            server_mod.subprocess, "run", return_value=done
+        ) as run, mock.patch.object(server_mod.webbrowser, "open") as wb:
             server_mod.open_url("https://x.test/", settings)
         wb.assert_not_called()
-        popen.assert_called_once()
-        args, kwargs = popen.call_args
+        run.assert_called_once()
+        args, kwargs = run.call_args
         self.assertEqual(args[0], ["firefox", "https://x.test/"])
-        self.assertTrue(kwargs["start_new_session"])
         self.assertNotIn("shell", kwargs)
-        for k in ("stdin", "stdout", "stderr"):
-            self.assertEqual(kwargs[k], server_mod.subprocess.DEVNULL)
+        self.assertEqual(kwargs["stdin"], server_mod.subprocess.DEVNULL)
+        self.assertEqual(kwargs["stdout"], server_mod.subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], server_mod.subprocess.PIPE)
+        self.assertEqual(kwargs["timeout"], 15)
+
+    def test_command_failure_reports_last_stderr_line(self):
+        settings = {"open": {"command": ["opener", "{url}"]}}
+        err = b"warming up\nopener: tty3: no graphical session\n\n  \n"
+        done = server_mod.subprocess.CompletedProcess([], 1, stderr=err)
+        with mock.patch.object(server_mod.subprocess, "run", return_value=done):
+            with self.assertRaises(OSError) as cm:
+                server_mod.open_url("https://x.test/", settings)
+        self.assertEqual(str(cm.exception), "opener: tty3: no graphical session")
+
+    def test_command_failure_long_stderr_is_trimmed(self):
+        settings = {"open": {"command": ["opener"]}}
+        done = server_mod.subprocess.CompletedProcess([], 2, stderr=b"x" * 500)
+        with mock.patch.object(server_mod.subprocess, "run", return_value=done):
+            with self.assertRaises(OSError) as cm:
+                server_mod.open_url("https://x.test/", settings)
+        self.assertLessEqual(len(str(cm.exception)), 201)
+        self.assertTrue(str(cm.exception).startswith("xxx"))
+
+    def test_command_failure_without_stderr_reports_exit_status(self):
+        settings = {"open": {"command": ["opener"]}}
+        for err in (b"", None, b"\n  \n"):
+            done = server_mod.subprocess.CompletedProcess([], 3, stderr=err)
+            with mock.patch.object(server_mod.subprocess, "run", return_value=done):
+                with self.assertRaisesRegex(OSError, "^exit status 3$"):
+                    server_mod.open_url("https://x.test/", settings)
+
+    def test_command_timeout(self):
+        settings = {"open": {"command": ["opener"]}}
+        boom = server_mod.subprocess.TimeoutExpired(["opener"], 15)
+        with mock.patch.object(server_mod.subprocess, "run", side_effect=boom):
+            with self.assertRaisesRegex(OSError, "^timed out after 15s$"):
+                server_mod.open_url("https://x.test/", settings)
+
+    def test_command_failure_reaches_the_api_as_502(self):
+        srv = TestServer()
+        self.addCleanup(srv.close)
+        srv.request("PATCH", "/api/config/settings", {"open": {"command": ["opener"]}})
+        done = server_mod.subprocess.CompletedProcess([], 1, stderr=b"no display\n")
+        with mock.patch.object(server_mod.subprocess, "run", return_value=done):
+            status, _, body = srv.request(
+                "POST", "/api/open", {"url": "https://x.test/"}
+            )
+        self.assertEqual(status, 502, body)
+        self.assertIn("could not open: no display", str(body))
 
     def test_unsafe_url_is_refused_before_launching(self):
         settings = {"open": {"command": ["firefox", "{url}"]}}
         for url in ("https://x.test/ a", "https://x.test/`x`", "https://x.test/'"):
             with mock.patch.object(
-                server_mod.subprocess, "Popen"
-            ) as popen, mock.patch.object(server_mod.webbrowser, "open") as wb:
+                server_mod.subprocess, "run"
+            ) as run, mock.patch.object(server_mod.webbrowser, "open") as wb:
                 with self.assertRaisesRegex(ValueError, "passed safely"):
                     server_mod.open_url(url, settings)
                 with self.assertRaisesRegex(ValueError, "passed safely"):
                     server_mod.open_url(url, {})
-            popen.assert_not_called()
+            run.assert_not_called()
             wb.assert_not_called()
 
     def test_spawn_failure_raises_oserror(self):
         settings = {"open": {"command": ["nope-browser", "{url}"]}}
         with mock.patch.object(
             server_mod.subprocess,
-            "Popen",
+            "run",
             side_effect=FileNotFoundError("nope-browser"),
         ):
             with self.assertRaises(OSError):
@@ -1355,12 +1402,12 @@ class OpenUrlTest(unittest.TestCase):
     def test_webbrowser_when_no_command(self):
         for settings in ({}, {"open": {"command": []}}):
             with mock.patch.object(
-                server_mod.subprocess, "Popen"
-            ) as popen, mock.patch.object(
+                server_mod.subprocess, "run"
+            ) as run, mock.patch.object(
                 server_mod.webbrowser, "open", return_value=True
             ) as wb:
                 server_mod.open_url("https://x.test/", settings)
-            popen.assert_not_called()
+            run.assert_not_called()
             wb.assert_called_once_with("https://x.test/")
         with mock.patch.object(server_mod.webbrowser, "open", return_value=False):
             with self.assertRaisesRegex(OSError, "browser"):

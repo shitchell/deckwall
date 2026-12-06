@@ -212,17 +212,65 @@ default) or on a satellite: set `links.openIn` to the satellite's name (or give 
 `POST /api/open`, which opens it in the laptop's desktop browser. The viewer's bar also
 has a "Send to <name>" button for each online satellite.
 
-The satellite opens links with Python's `webbrowser` (the desktop's default browser).
-That needs the satellite to see the desktop session: a systemd **user** service usually
-lacks `DISPLAY` / `WAYLAND_DISPLAY` (and a lingering one started before login never has
-them), so `webbrowser` finds no browser and the home gets a 502 `could not open: …`, or
-it silently picks a text browser. Either import the session's environment
-(`systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY` from the
-desktop session, e.g. in its autostart) or set the satellite's `open.command` to an
-explicit argv, e.g. `["firefox", "{url}"]`, or one that sets the display, e.g.
-`["env", "DISPLAY=:0", "xdg-open", "{url}"]`. The command runs directly (never through a
-shell), detached, with its output discarded. **Never put `{url}` inside a shell string**,
-e.g. `["sh", "-c", "firefox {url}"]`: the shell would parse the URL. URLs with whitespace,
+With `open.command` unset (`[]`), the satellite opens links with Python's `webbrowser`
+(the desktop's default browser). That needs the satellite to see the desktop session: a
+systemd **user** service usually lacks `DISPLAY` / `WAYLAND_DISPLAY` (and a lingering
+one started before login never has them), so `webbrowser` finds no browser and the home
+gets a 502 `could not open: …`, or it silently picks a text browser.
+
+### On Linux: `bin/deckwall-browser`
+
+Set the satellite's `open.command` (in its `config/settings.json`, or
+`PATCH /api/config/settings` with its node token) to the bundled wrapper, using the
+satellite's own checkout path:
+
+```json
+{"open": {"command": ["/home/guy/projects/deckwall/bin/deckwall-browser", "{url}"]}}
+```
+
+It is a standalone stdlib Python 3 script that opens the link wherever you are looking
+at the moment:
+
+- **Without a terminal** (the satellite service, a GUI app), it reads the active VT
+  (`/sys/class/tty/tty0/active`):
+  - your logind session on that VT is graphical (`wayland` / `x11`): it starts a GUI
+    browser in that session's environment (`XDG_RUNTIME_DIR=/run/user/<uid>`, the
+    display and D-Bus address from the session's processes or the systemd user manager,
+    falling back to the session's `Display` or the single `wayland-*` socket);
+  - else, one of your tmux clients is on that VT (e.g. fbterm + tmux on tty6): it opens
+    a text browser in a new window of that client's session (`tmux new-window`), the
+    most recently active client if several are;
+  - else it fails: `deckwall-browser: tty3: no graphical session or tmux client of
+    yours`, which the screen shows as the toast. Another user's session on the active
+    VT is never used.
+- **At a terminal** (stdin and stdout are TTYs): a GUI browser when the shell has
+  `WAYLAND_DISPLAY` or `DISPLAY`, else a text browser in the foreground, in or out of
+  tmux. So it also works as `$BROWSER` in your shells: `export
+  BROWSER=/path/to/deckwall/bin/deckwall-browser`.
+
+GUI browsers tried: the xdg default (`xdg-settings get default-web-browser`, its desktop
+file's `Exec=`), then `brave-browser,firefox,chromium,chromium-browser,google-chrome`.
+Text browsers: `www-browser,w3m,elinks,lynx,links,carbonyl`. Override the lists with
+`--gui LIST` / `--cli LIST` (comma-separated) or `DECKWALL_GUI_BROWSERS` /
+`DECKWALL_CLI_BROWSERS`; flags win. The first on `PATH` is used. It never calls itself:
+anything it starts gets no `$BROWSER`, and a candidate that resolves to the script
+(e.g. `www-browser` pointing back at it) is skipped. A GUI browser that exits non-zero
+within half a second counts as a failure; otherwise it is left running, detached. Several
+URLs open one after another.
+
+### Any other command
+
+`open.command` is an argv, e.g. `["setsid", "-f", "firefox", "{url}"]` or
+`["env", "DISPLAY=:0", "setsid", "-f", "xdg-open", "{url}"]` (or import the session's
+environment instead: `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY
+XAUTHORITY` from the desktop session, e.g. in its autostart, and leave `open.command`
+empty). The command runs directly (never through a shell), with its output discarded,
+and the satellite **waits for it** (up to 15 s): a non-zero exit fails the request with
+the command's last stderr line (or `exit status N`), and so does running longer
+(`timed out after 15s`; the command is killed). So the command must detach any
+long-running child itself and exit: a plain `["firefox", "{url}"]` blocks when Firefox
+isn't already running. **Never put `{url}` inside a shell string**, e.g.
+`["sh", "-c", "firefox {url}"]`: the shell would parse the URL. URLs with whitespace,
 control characters, quotes or backticks are refused before anything runs.
 
 If sending fails (satellite offline, no browser), the screen toasts the error and shows

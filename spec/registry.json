@@ -118,7 +118,7 @@
     "discovery.port": {"label": "Discovery port", "group": "Nodes", "type": "number", "level": "advanced", "default": 8089, "min": 1024, "max": 65535, "step": 1, "help": "UDP port used to find other devices"},
     "discovery.every": {"label": "Announce every", "group": "Nodes", "type": "duration", "level": "advanced", "default": "10s", "help": "How often this device announces itself"},
     "links.openIn": {"label": "Open links on", "group": "Nodes", "type": "string", "level": "basic", "default": "local", "help": "Where links outside deckwall open: local (a viewer on this screen) or the name of a paired satellite, which opens them in its desktop browser"},
-    "open.command": {"label": "Browser command", "group": "Nodes", "type": "json", "level": "advanced", "default": [], "help": "How this device opens links sent to it: a command as a list, with \"{url}\" for the link, e.g. [\"firefox\", \"{url}\"]. Empty uses the system default browser. For satellites whose service can't reach the desktop browser"},
+    "open.command": {"label": "Browser command", "group": "Nodes", "type": "json", "level": "advanced", "default": [], "help": "How this device opens links sent to it: a command as a list, with \"{url}\" for the link, e.g. [\"/path/to/deckwall/bin/deckwall-browser\", \"{url}\"]. It must exit once the browser is open (a failing exit is reported). Empty uses the system default browser. For satellites whose service can't reach the desktop browser"},
 
     "auth.sessionDays": {"label": "Stay logged in for", "group": "Security", "type": "number", "level": "advanced", "default": 365, "min": 1, "max": 3650, "step": 1, "unit": "days", "help": "How long a PIN login lasts"},
 

@@ -141,7 +141,8 @@ DEFAULT_SETTINGS = {
     # paired node's name (its desktop browser, via POST /api/open).
     "links": {"openIn": "local"},
     # How this node opens a link for POST /api/open: an argv with "{url}" ([] = Python's
-    # webbrowser). For satellites whose service can't reach the desktop browser.
+    # webbrowser), waited for (15 s); non-zero exit = failure, last stderr line = reason.
+    # For satellites whose service can't reach the desktop browser (bin/deckwall-browser).
     "open": {"command": []},
     "debug": {"fpsOverlay": False},  # corner fps readout (also ?fps=1 in the URL)
 }

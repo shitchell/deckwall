@@ -71,6 +71,7 @@ app/                      server package (neutral name; never "deckwall")
     js/                   app store api layout card gestures actions chrome markdown registry settings theme-editor ticker fps …
     js/views/             one module per view + index.js (the registry of views)
 bin/deckwall              CLI shim (PYTHONPATH=repo, exec python -m app)
+bin/deckwall-browser      standalone $BROWSER for satellites' open.command (stdlib python3, not part of app/)
 spec/                     expr.md, registry.json, *-vectors.json (shared py/js test vectors)
 examples/demo/            demo data dir; examples/satellite-work/ (Jira/ADO plugins)
 scripts/                  test, serve-demo, deploy
