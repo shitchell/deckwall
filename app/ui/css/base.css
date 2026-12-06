@@ -41,6 +41,11 @@
   --motion-medium: 250ms;
   --motion-slow: 400ms;
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Update cues (js/cues/): the highlight wash, the accent at low alpha (no color-mix()
+     on Chromium 106, so themes with another accent set their own), and its fade time
+     (each cue sets --cue-fade inline; this is the fallback). */
+  --cue-tint: rgba(90, 169, 255, 0.22);
+  --cue-fade: 30s;
   /* Dashboard background: colour (--bg) under an optional image or gradient. */
   --bg-image: none;
   --bg-size: cover;
@@ -726,4 +731,118 @@ canvas.sparkles {
   display: none;
   pointer-events: none;
   z-index: 1000;
+}
+
+/* ---- update cues (js/cues/manager.js; plan 2026-12-06-claude-status-and-cues C5/C6) ----
+   Class contract. The manager puts `cue-<style>` on a target and takes it off again after
+   the highlight's `for`:
+     target    a row ([data-key]: tr in a table, li.item in a list), a table cell
+               (td[data-col], `field` style only), or the .card for a whole-card highlight.
+     .cue-tint     a wash in var(--cue-tint).
+     .cue-field    the same wash on one cell (falls back to the row: same look there).
+     .cue-pulse    on the .card: an accent ring, 3 x 0.8s. On a row: the wash, so a
+                   row-level pulse = .cue-pulse on the card AND on each changed row.
+     .cue-badge    an 8px accent dot: at a row's right end; on a card, first in its
+                   top-left chip row (so it sits beside any tl chips, never on them).
+     .cue-fading   added one frame after .cue-tint/.cue-field/.cue-pulse, with
+                   --cue-fade (the `for`) set inline on the same element: the wash fades
+                   out over --cue-fade. Only the fading phase transitions, so the wash
+                   appears at once. It must be added after a style flush (next frame),
+                   or there is nothing to fade from. Rings and dots ignore it.
+   Rows and cells have no background of their own, so the wash is their background-color.
+   A card's background is themed (solid/tonal/outlined/glass, or background shorthands
+   from card styles), so a card's wash is a ::before overlay instead: it never replaces
+   or wipes that background, and it fades by opacity (composited, no repaint per frame).
+   ::after is the card's tap ripple (m3.css), hence ::before here. The overlay and the
+   ring paint under the card body, so on full-bleed opaque views (photo, image, html)
+   they are hidden: those don't cue in practice.
+   Chromium 106 / Adreno 405: no gradients, no color-mix(); opacity, background-color
+   and box-shadow only. */
+
+.cue-tint:not(.card),
+.cue-field:not(.card),
+.cue-pulse:not(.card) {
+  background-color: var(--cue-tint);
+}
+
+.cue-tint.cue-fading:not(.card),
+.cue-field.cue-fading:not(.card),
+.cue-pulse.cue-fading:not(.card) {
+  background-color: transparent;
+  transition: background-color var(--cue-fade) linear;
+}
+
+.card.cue-tint::before,
+.card.cue-field::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: inherit;
+  background-color: var(--cue-tint);
+  pointer-events: none;
+}
+
+.card.cue-tint.cue-fading::before,
+.card.cue-field.cue-fading::before {
+  opacity: 0;
+  transition: opacity var(--cue-fade) linear;
+}
+
+/* Inset, so neither the grid's edge nor a neighbour clips or overlaps the ring. */
+.card.cue-pulse {
+  animation: cue-pulse 0.8s ease-in-out 3;
+}
+
+@keyframes cue-pulse {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 0 var(--accent);
+  }
+
+  50% {
+    box-shadow: inset 0 0 0 3px var(--accent);
+  }
+}
+
+.cue-badge:not(.card) {
+  position: relative;
+}
+
+.cue-badge:not(.card)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background-color: var(--accent);
+  pointer-events: none;
+}
+
+/* Shown even when the corner has no chips (.chips:empty hides it otherwise). */
+.card.cue-badge > .chips-tl {
+  display: flex;
+  align-items: center;
+}
+
+.card.cue-badge > .chips-tl::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--accent);
+}
+
+/* Reduced motion (m3.css cuts every animation to ~0): a steady ring instead of pulses. */
+@media (prefers-reduced-motion: reduce) {
+  .card.cue-pulse {
+    animation: none;
+    box-shadow: inset 0 0 0 3px var(--accent);
+  }
 }

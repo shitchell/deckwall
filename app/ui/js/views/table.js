@@ -1,6 +1,7 @@
 // table view: an array of objects; options.columns = ["key" | {key, label, type}].
-// Keys may be dotted paths. Rows carry data-item (index) and data-key (itemKey); the card's
-// `items.detail` shows in a tr.row-detail (one td spanning every column) after an expanded row.
+// Keys may be dotted paths. Rows carry data-item (index) and data-key (itemKey), body cells
+// data-col (the column key); the card's `items.detail` shows in a tr.row-detail (one td
+// spanning every column) after an expanded row.
 // Column types (default: plain text):
 //   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
@@ -148,7 +149,12 @@ function render(el, data, card, ctx) {
     const key = itemKey(r, i);
     tr.setAttribute('data-item', String(i));
     tr.setAttribute('data-key', key);
-    for (const c of cols) tr.appendChild(cell(c, r));
+    for (const c of cols) {
+      // data-col: the column key, verbatim (dotted too), so a `field` cue can find the cell.
+      const td = cell(c, r);
+      td.setAttribute('data-col', c.key);
+      tr.appendChild(td);
+    }
     tbody.appendChild(tr);
     if (expanded && expanded.includes(key)) {
       // Same data-item/data-key as its row, so a tap on the detail acts on that row

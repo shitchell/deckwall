@@ -8,6 +8,7 @@
     "--fg": "#f4f6fb",
     "--muted": "#c3c9d8",
     "--accent": "#8fd3ff",
+    "--cue-tint": "rgba(143, 211, 255, 0.2)",
     "--card-bg": "#1f2438",
     "--chip-bg": "rgba(0, 0, 0, 0.25)",
     "--card-style": "glass",

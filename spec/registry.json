@@ -50,6 +50,7 @@
     "--ok": {"label": "Good colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "#4cc38a", "help": "Used for success and healthy states"},
     "--warn": {"label": "Warning colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "#f2b84b", "help": "Used for warnings"},
     "--bad": {"label": "Error colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "#ef5b5b", "help": "Used for errors and failures"},
+    "--cue-tint": {"label": "Update highlight colour", "group": "Accent & status", "type": "color", "level": "advanced", "default": "rgba(90, 169, 255, 0.22)", "help": "The see-through wash on a row, cell or card that just changed (update cues); usually the accent colour, faint"},
 
     "--card-radius": {"label": "Card corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "14px", "units": ["px", "rem"], "min": 0, "max": 40, "step": 1, "help": "How rounded card corners are (0 = square)"},
     "--card-pad": {"label": "Card padding", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "14px", "units": ["px", "rem"], "min": 0, "max": 48, "step": 1, "help": "Space between a card's edge and its contents"},
@@ -68,6 +69,7 @@
     "--motion-medium": {"label": "Animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "250ms", "help": "Menus, sheets and focusing a card"},
     "--motion-slow": {"label": "Slow animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "400ms", "help": "The drawer and large transitions"},
     "--ease": {"label": "Animation easing", "group": "Motion", "type": "select", "level": "advanced", "default": "cubic-bezier(0.2, 0, 0, 1)", "options": [{"value": "cubic-bezier(0.2, 0, 0, 1)", "label": "Smooth"}, {"value": "ease", "label": "Ease"}, {"value": "ease-in-out", "label": "Ease in and out"}, {"value": "linear", "label": "Linear"}], "help": "How animations speed up and slow down"},
+    "--cue-fade": {"label": "Update highlight fade time", "group": "Motion", "type": "duration", "level": "advanced", "default": "30s", "help": "How long an update highlight takes to fade; each cue sets its own time, so this is only the fallback"},
 
     "--glass-blur": {"label": "Glass blur", "group": "Glass", "type": "blur", "level": "basic", "default": "12px", "help": "Blur behind glass cards. Set 0 if animations stutter on this device"},
     "--glass-tint": {"label": "Glass tint", "group": "Glass", "type": "color", "level": "basic", "default": "rgba(26, 33, 48, 0.55)", "help": "Colour and see-through amount of glass cards"},

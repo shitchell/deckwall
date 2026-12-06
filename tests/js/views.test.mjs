@@ -195,6 +195,21 @@ test('table rows carry data-item and dotted column keys', () => {
   assert.deepEqual(rows.map((r) => [r.getAttribute('data-item'), r.textContent]), [['0', '1'], ['1', '2']]);
 });
 
+test('table body cells carry data-col = the column key (dotted keys verbatim)', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const columns = [{ key: 'a.b', label: 'AB' }, 'name', { key: 'state', type: 'status' }, { key: 'who', type: 'avatar' }, { key: 'when', type: 'ago' }];
+  views.table.render(el, [{ a: { b: 1 }, name: 'x', state: 'ok', who: 'Ada', when: null }], card('table', { columns }), {});
+  const tds = el.querySelector('tbody').querySelector('tr').querySelectorAll('td');
+  assert.deepEqual(tds.map((td) => td.getAttribute('data-col')), ['a.b', 'name', 'state', 'who', 'when']);
+  // header cells don't carry it (cues target body cells only)
+  assert.deepEqual(el.querySelectorAll('th').map((th) => th.getAttribute('data-col')), [null, null, null, null, null]);
+  // columns inferred from the rows: the inferred keys
+  views.table.render(el, [{ p: 1, q: 2 }], card('table'), {});
+  const auto = el.querySelector('tbody').querySelector('tr').querySelectorAll('td');
+  assert.deepEqual(auto.map((td) => td.getAttribute('data-col')), ['p', 'q']);
+});
+
 test('agoText: compact relative time, dropping zero parts', () => {
   const now = Date.parse('2026-12-04T18:00:00Z') / 1000;
   const iso = (s) => new Date((now - s) * 1000).toISOString();
@@ -430,6 +445,8 @@ test('table detail: a row-detail tr right after its row, one td spanning every c
   const tds = trs[2].children;
   assert.equal(tds.length, 1);
   assert.equal(tds[0].getAttribute('colspan'), '2');
+  // the detail's spanning td is no column: a field cue never lands on it
+  assert.equal(tds[0].getAttribute('data-col'), null);
   assert.equal(tds[0].textContent.trim(), 'two');
   assert.equal(trs[3].getAttribute('data-key'), '2');
 });

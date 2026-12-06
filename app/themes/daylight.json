@@ -9,6 +9,7 @@
     "--ok": "#1e8a56",
     "--warn": "#b7790f",
     "--bad": "#c93636",
+    "--cue-tint": "rgba(31, 111, 209, 0.16)",
     "--card-bg": "#ffffff",
     "--chip-bg": "rgba(0, 0, 0, 0.08)",
     "--shadow": "0 1px 6px rgba(0, 0, 0, 0.12)",
