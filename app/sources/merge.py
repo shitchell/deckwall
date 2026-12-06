@@ -127,8 +127,9 @@ def combine(spec, entries):
     sort = spec.get("sort")
     if isinstance(sort, dict) and sort.get("by"):
         items = _sort(items, sort["by"], bool(sort.get("desc")))
-    if isinstance(spec.get("limit"), int):
-        items = items[: spec["limit"]]
+    limit = spec.get("limit")
+    if isinstance(limit, int) and not isinstance(limit, bool):
+        items = items[:limit]
     out = dict(sums)
     out.update(
         items=items,

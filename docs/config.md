@@ -56,7 +56,7 @@ A source fetches a value on a schedule; cards display it. Common fields:
 
 | field | meaning |
 |---|---|
-| `kind` | `http`, `command`, `file`, `static`, `album`, `plugin` (required) |
+| `kind` | `http`, `command`, `file`, `static`, `album`, `plugin`, `merge` (required) |
 | `every` | poll interval, a duration or a rule spec (server context). Default `60s`. `settings.sourceEvery` overrides it when it resolves to a value. |
 | `timeout` | a duration; default `settings.sourceTimeout` / 20 s |
 | `pick` | reshape the raw value (below); empty means the raw value |
@@ -64,6 +64,8 @@ A source fetches a value on a schedule; cards display it. Common fields:
 | `actions` | named actions cards can invoke (below) |
 
 Only sources shown on a connected screen are polled (an unused source stops after 30 s).
+While any screen is connected, the source of every card with `cues` is polled too (an
+off-screen card must still change to cue), and so are the inputs of every in-use `merge`.
 Each value is kept as `{value, state: "ok"|"error", error, at}`; on an error the last good
 value stays and `state`/`error` change.
 
@@ -100,6 +102,90 @@ name, or on the path within the album when it contains `/`), `recursive` (bool),
 
 **`plugin`**: `plugin` = a plugin's `KIND`, `options` = its options (see
 [plugins](#plugins)).
+
+**`merge`**: combines other sources' current values into one, so one card can show data
+from several sources. It fetches nothing itself.
+
+| field | meaning |
+|---|---|
+| `inputs` | required, non-empty: `[{source, label?, pick?}]`. `label` defaults to the source id; `pick` reshapes that input's value before merging. |
+| `dedupe` | a dotted key; of rows with the same key, the first (in input order) wins |
+| `sort` | `{by: "<dotted key>", desc?: false}`; numbers, then strings; rows without the key go last |
+| `limit` | a positive integer, applied after `sort` |
+
+`node` is not allowed (a merge runs where it is defined; its inputs may have a `node`).
+`every` and `timeout` are ignored. The source-level `pick` applies to the merged output.
+
+Each input's value (after its `pick`) contributes:
+- a list: its elements are rows;
+- an object with an `items` list: those rows. Its other numeric fields are summed;
+- any other object: no rows; its numeric fields are summed;
+- a bare number: summed into `value`.
+
+The output:
+
+```json
+{"items": [{"id": "x", "_source": "claude-libre", "_label": "libre"}],
+ "groups": [{"source": "claude-libre", "label": "libre", "state": "ok", "error": null,
+             "at": 1765000000.0, "count": 1, "items": ["...the input's rows..."],
+             "data": {"total": 1, "needs_you": 0}}],
+ "total": 3, "needs_you": 1,
+ "count": 3, "ok": 2, "failed": 0, "pending": 0}
+```
+
+- `items`: every input's rows, flattened, then deduped, sorted and limited. Object rows get
+  `_source` and `_label`; a merge of merges keeps the innermost ones. Row ids are untouched.
+- `groups`: one per input, in order: its `state` (`ok`, `error`, or `pending` before its
+  first run), `error` and `at` (its last good value's time), its rows (before dedupe and
+  `limit`) and `data` (its value without `items`; `null` for a list). `state`, `error`
+  and `at` are as of the merge's last run; they are not refreshed when an input
+  re-fetches an unchanged value.
+- Summed counters: every numeric top-level field of the inputs (booleans excluded; a missing
+  one counts as 0). Strings are not merged; take titles from card templates.
+- `count` (rows in `items`) and `ok`/`failed`/`pending` (inputs in each state) are the
+  merge's own and never summed from inputs.
+
+A failed input keeps its last good rows, so one offline input never empties the merge; the
+merge itself stays `ok` even when every input failed (see `groups` / `failed`). It is
+`error` only for a bad `pick`, an input source that doesn't exist (`unknown input source:
+x`) or when it is on a cycle (`merge cycle: a -> b -> a`); these are found at run time.
+Only the merges on the cycle fail: a merge that merely has one of them as an input runs
+normally and shows that input as a failed group.
+
+A merge doesn't poll. It runs each time it comes into use (including after being paused),
+then whenever an input's value, state or error changes, or the merge itself is edited
+(several changes at once give one run). Refreshing a merge refreshes its
+inputs first. When a merge is in use, so are its inputs, recursively.
+
+Examples for the common cases:
+
+```jsonc
+// Same shape on several nodes: concatenated rows, summed counters, a tag per row
+{"id": "claude-all", "kind": "merge",
+ "inputs": [{"source": "claude-libre", "label": "libre"},
+            {"source": "claude-work2", "label": "work2"}]}
+
+// Different shapes in one view: a per-input pick to a common row shape
+{"id": "needs-me", "kind": "merge",
+ "inputs": [{"source": "jira-mine", "label": "Jira",
+             "pick": "$.issues[*].{id: key, title: fields.summary}"},
+            {"source": "ado-builds", "label": "ADO",
+             "pick": "$.failed[*].{id: id, title: name}"}]}
+
+// Grouped display: the same merge; a view or template walks `groups` for subheaders
+
+// Scalars: {"value": 3} + {"value": 4}, or bare numbers 3 + 4, give "value": 7
+{"id": "unread", "kind": "merge",
+ "inputs": [{"source": "outlook-unread"}, {"source": "teams-unread"}]}
+
+// Overlap and ordering: the same ticket from two sources; newest first, 20 at most
+{"id": "tickets", "kind": "merge",
+ "inputs": [{"source": "jira-mine"}, {"source": "jira-watched"}],
+ "dedupe": "id", "sort": {"by": "updated", "desc": true}, "limit": 20}
+```
+
+Partial failure needs no config: with `libre` offline its group shows `state: "error"` and
+its last rows stay; a card can show `{{ failed }}` or each group's `error`.
 
 ### Templated fields
 

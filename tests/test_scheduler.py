@@ -5,10 +5,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from app.config import Store
 from app.events import Bus
 from app.scheduler import MAX_EVENT_VALUE, Scheduler
+from app.sources.merge import combine
 
 FAST = "50ms"
 
@@ -1024,6 +1026,357 @@ class TestEventPayloadAndEntries(SchedCase):
 
         self.run_async(go())
         self.assertGreaterEqual(self.runner.calls["a"], 3)
+
+
+def merge(id, *inputs, **extra):
+    src = {"id": id, "kind": "merge", "inputs": [{"source": i} for i in inputs]}
+    src.update(extra)
+    return src
+
+
+class TestMerge(SchedCase):
+    def setUp(self):
+        super().setUp()
+        self.store.put("sources", "a", static("a"))
+        self.store.put("sources", "b", static("b"))
+        self.runner.results["a"] = {"n": 1, "items": [{"id": 1}]}
+        self.runner.results["b"] = {"n": 2, "items": [{"id": 2}]}
+
+    def merge_events(self, id="m"):
+        return [e for e in self.events("source.changed") if e["source"] == id]
+
+    def test_merge_combines_inputs_without_the_runner(self):
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a", "b"])
+            await asyncio.sleep(0.2)
+            await s.stop()
+            return s.snapshot()
+
+        snap = self.run_async(go())
+        self.assertNotIn("m", self.runner.calls)
+        value = snap["m"]["value"]
+        self.assertEqual(snap["m"]["state"], "ok")
+        self.assertEqual(value["n"], 3)
+        self.assertEqual([r["id"] for r in value["items"]], [1, 2])
+        self.assertEqual((value["ok"], value["pending"]), (2, 0))
+
+    def test_input_change_reruns_merge_without_waiting(self):
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a", "b"])
+            await asyncio.sleep(0.1)
+            self.runner.results["a"] = {"n": 40}
+            await s.refresh("a")
+            await asyncio.sleep(0.05)
+            snap = s.snapshot()
+            await s.stop()
+            return snap
+
+        snap = self.run_async(go())
+        self.assertEqual(snap["m"]["value"]["n"], 42)
+
+    def test_merge_does_not_poll(self):
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            with mock.patch("app.scheduler.combine", wraps=combine) as spy:
+                s = self.make()
+                s.start()
+                s.set_in_use(["m", "a", "b"])
+                await asyncio.sleep(0.2)
+                before = spy.call_count
+                await asyncio.sleep(0.4)  # many input intervals, no changes
+                after = spy.call_count
+                await s.stop()
+            return before, after
+
+        before, after = self.run_async(go())
+        self.assertGreaterEqual(self.runner.calls["a"], 5)
+        self.assertGreaterEqual(before, 1)
+        self.assertEqual(after, before)
+
+    def test_unchanged_inputs_do_not_change_the_merge(self):
+        # refresh(m) re-runs both inputs (new `at`, same values) and the merge
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            first = await s.refresh("m")
+            n = len(self.merge_events())
+            await asyncio.sleep(0.02)
+            again = await s.refresh("m")
+            await s.stop()
+            return first, again, n
+
+        first, again, n = self.run_async(go())
+        self.assertEqual(self.runner.calls["a"], 2)
+        self.assertNotEqual(first["value"]["groups"][0]["at"], None)
+        self.assertNotEqual(
+            first["value"]["groups"][0]["at"], again["value"]["groups"][0]["at"]
+        )  # the cached value keeps `at`
+        self.assertEqual(len(self.merge_events()), n)
+
+    def test_refresh_merge_refreshes_inputs_first(self):
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            entry = await s.refresh("m")
+            await s.stop()
+            return entry
+
+        entry = self.run_async(go())
+        self.assertEqual((self.runner.calls["a"], self.runner.calls["b"]), (1, 1))
+        self.assertEqual(entry["value"]["n"], 3)
+        self.assertEqual(entry["value"]["pending"], 0)
+
+    def test_cycle_is_an_error(self):
+        self.store.put("sources", "m1", merge("m1", "a", "m2"))
+        self.store.put("sources", "m2", merge("m2", "m1"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            entry = await s.refresh("m1")
+            await s.stop()
+            return entry
+
+        entry = self.run_async(go())
+        self.assertEqual(entry["state"], "error")
+        self.assertIn("cycle", entry["error"])
+        self.assertIn("m1 -> m2 -> m1", entry["error"])
+
+    def test_unknown_input_is_an_error(self):
+        self.store.put("sources", "m", merge("m", "a", "ghost"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            entry = await s.refresh("m")
+            await s.stop()
+            return entry
+
+        entry = self.run_async(go())
+        self.assertEqual(entry["state"], "error")
+        self.assertIn("unknown input source: ghost", entry["error"])
+
+    def test_all_inputs_failed_is_still_ok(self):
+        self.runner.results["a"] = RuntimeError("down")
+        self.store.put("sources", "m", merge("m", "a"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            entry = await s.refresh("m")
+            await s.stop()
+            return entry
+
+        entry = self.run_async(go())
+        self.assertEqual(entry["state"], "ok")
+        self.assertEqual(entry["value"]["failed"], 1)
+        self.assertEqual(entry["value"]["groups"][0]["state"], "error")
+
+    def test_merge_of_merges(self):
+        self.store.put("sources", "inner", merge("inner", "a"))
+        self.store.put("sources", "m", merge("m", "inner", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "inner", "a", "b"])
+            await asyncio.sleep(0.2)
+            await s.stop()
+            return s.snapshot()
+
+        value = self.run_async(go())["m"]["value"]
+        self.assertEqual(value["n"], 3)
+        self.assertEqual(value["items"][0]["_source"], "a")  # innermost kept
+
+    def test_unused_merge_is_not_started_by_an_input(self):
+        self.store.put("sources", "m", merge("m", "a"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            await s.refresh("a")
+            await asyncio.sleep(0.05)
+            await s.stop()
+            return s.snapshot()
+
+        self.assertNotIn("m", self.run_async(go()))
+
+    def test_merge_pick_applies_to_output(self):
+        self.store.put("sources", "m", merge("m", "a", "b", pick="$.n"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            entry = await s.refresh("m")
+            await s.stop()
+            return entry
+
+        self.assertEqual(self.run_async(go())["value"], 3)
+
+    def test_restarted_merge_task_reruns(self):
+        # m paused while its input changed: its new task must run, not just wait
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "m", merge("m", "a"))
+        self.runner.results["a"] = {"n": 1}
+
+        async def go():
+            s = self.make(pause_after=0.02)
+            s.start()
+            s.set_in_use(["m", "a"])
+            await asyncio.sleep(0.1)
+            s.set_in_use(["a"])
+            await asyncio.sleep(0.1)
+            self.assertNotIn("m", s._tasks)
+            self.runner.results["a"] = {"n": 7}
+            await s.refresh("a")
+            s.set_in_use(["m", "a"])
+            await asyncio.sleep(0.1)
+            snap = s.snapshot()
+            await s.stop()
+            return snap
+
+        self.assertEqual(self.run_async(go())["m"]["value"]["n"], 7)
+
+    def test_input_error_text_change_announces_and_refreshes_merge(self):
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "m", merge("m", "a"))
+        self.runner.results["a"] = RuntimeError("one")
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a"])
+            await asyncio.sleep(0.1)
+            self.runner.results["a"] = RuntimeError("two")
+            await s.refresh("a")
+            await asyncio.sleep(0.05)
+            snap = s.snapshot()
+            await s.stop()
+            return snap
+
+        snap = self.run_async(go())
+        self.assertIn("two", snap["m"]["value"]["groups"][0]["error"])
+        a_events = [e for e in self.events("source.changed") if e["source"] == "a"]
+        self.assertEqual(len(a_events), 2)
+
+    def test_merge_reaching_a_cycle_runs_normally(self):
+        self.store.put("sources", "m1", merge("m1", "m2"))
+        self.store.put("sources", "m2", merge("m2", "m1"))
+        self.store.put("sources", "m", merge("m", "a", "m1"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "m1", "m2", "a"])
+            await asyncio.sleep(0.2)
+            await s.stop()
+            return s.snapshot()
+
+        snap = self.run_async(go())
+        self.assertEqual(snap["m1"]["state"], "error")
+        self.assertIn("merge cycle: m1 -> m2 -> m1", snap["m1"]["error"])
+        self.assertEqual(snap["m2"]["state"], "error")
+        self.assertEqual(snap["m"]["state"], "ok")
+        g = snap["m"]["value"]["groups"]
+        self.assertEqual(g[1]["state"], "error")
+        self.assertEqual(
+            (snap["m"]["value"]["ok"], snap["m"]["value"]["failed"]), (1, 1)
+        )
+
+    def test_cycle_with_running_tasks_settles(self):
+        self.store.put("sources", "m1", merge("m1", "a", "m2"))
+        self.store.put("sources", "m2", merge("m2", "m1"))
+
+        async def go():
+            with mock.patch("app.scheduler.combine", wraps=combine) as spy:
+                s = self.make()
+                s.start()
+                s.set_in_use(["m1", "m2", "a"])
+                await asyncio.sleep(0.2)
+                n = len(self.events("source.changed"))
+                await asyncio.sleep(0.3)
+                snap = s.snapshot()
+                await s.stop()
+            return snap, n, spy.call_count
+
+        snap, n, combined = self.run_async(go())
+        self.assertEqual((snap["m1"]["state"], snap["m2"]["state"]), ("error",) * 2)
+        self.assertEqual(combined, 0)  # never combined
+        self.assertEqual(len(self.events("source.changed")), n)  # no storm
+        self.assertLessEqual(len(self.merge_events("m1")), 1)
+
+    def test_merge_of_merge_propagates_changes(self):
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "inner", merge("inner", "a"))
+        self.store.put("sources", "m", merge("m", "inner", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "inner", "a", "b"])
+            await asyncio.sleep(0.15)
+            self.assertEqual(s.snapshot()["m"]["value"]["n"], 3)
+            self.runner.results["a"] = {"n": 10}
+            await s.refresh("a")
+            await asyncio.sleep(0.05)
+            snap = s.snapshot()
+            await s.stop()
+            return snap
+
+        self.assertEqual(self.run_async(go())["m"]["value"]["n"], 12)
+
+    def test_editing_a_running_merge_reruns_it(self):
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "m", merge("m", "a"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a", "b"])
+            await asyncio.sleep(0.15)
+            self.assertEqual(s.snapshot()["m"]["value"]["n"], 1)
+            self.store.put("sources", "m", merge("m", "a", "b"))
+            await asyncio.sleep(0.05)
+            snap = s.snapshot()
+            await s.stop()
+            return snap
+
+        self.assertEqual(self.run_async(go())["m"]["value"]["n"], 3)
+
+    def test_deleting_an_input_reruns_merge_to_unknown(self):
+        self.store.put_settings({"sourceEvery": "10s", "sourceTimeout": "1s"})
+        self.store.put("sources", "m", merge("m", "a", "b"))
+
+        async def go():
+            s = self.make()
+            s.start()
+            s.set_in_use(["m", "a", "b"])
+            await asyncio.sleep(0.15)
+            self.assertEqual(s.snapshot()["m"]["state"], "ok")
+            self.store.delete("sources", "b")
+            await asyncio.sleep(0.05)
+            snap = s.snapshot()
+            await s.stop()
+            return snap
+
+        entry = self.run_async(go())["m"]
+        self.assertEqual(entry["state"], "error")
+        self.assertIn("unknown input source: b", entry["error"])
 
 
 if __name__ == "__main__":

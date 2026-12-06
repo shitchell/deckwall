@@ -3,6 +3,10 @@
 Each run's result is cached as ``{value, at, checked, state, error, ms}``.
 ``value``/``at`` are the last *successful* value and its time (stale data survives
 errors); ``checked``/``state``/``error``/``ms`` describe the newest run.
+
+``merge`` sources (design 2026-12-06 §B) never call the runner and never poll:
+they combine their inputs' cache entries when their task starts, when an input's
+announced value changes, and on ``refresh``.
 """
 
 import asyncio
@@ -14,6 +18,8 @@ import time
 
 from app import rules
 from app.config import DEFAULT_SETTINGS, parse_duration
+from app.sources import SourceError, _apply_pick
+from app.sources.merge import combine
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +41,31 @@ def _to_json(value):
         return json.dumps(value, sort_keys=True, default=str)
     except (TypeError, ValueError):
         return repr(value)
+
+
+def _is_merge(src):
+    return isinstance(src, dict) and src.get("kind") == "merge"
+
+
+def _inputs(src):
+    """A merge source's input ids (validated shapes; tolerate bad ones)."""
+    out = []
+    for inp in src.get("inputs") or []:
+        if isinstance(inp, dict) and isinstance(inp.get("source"), str):
+            out.append(inp["source"])
+    return out
+
+
+def _without_group_at(value):
+    """A merge value for fingerprinting: ``groups[i].at`` changes on every input
+    run even when nothing else does. Copies; never mutates the cached value."""
+    if not isinstance(value, dict) or not isinstance(value.get("groups"), list):
+        return value
+    groups = [
+        {k: v for k, v in g.items() if k != "at"} if isinstance(g, dict) else g
+        for g in value["groups"]
+    ]
+    return dict(value, groups=groups)
 
 
 def _error_text(exc, timeout):
@@ -93,6 +124,9 @@ class Scheduler:
         self._running = {}  # id -> in-flight run task
         self._pausing = {}  # id -> TimerHandle that pauses an unused source
         self._last_start = {}  # id -> monotonic start time of the newest run
+        # merge id -> frozenset of input ids, for merges with a polling task; kept
+        # by _poll so announces never read the store (slow flash, event loop)
+        self._merge_inputs = {}
         self._fails = {}  # id -> consecutive failed runs
         self._cache = {}
         self._fp = {}  # id -> (sha1 of value JSON, state) last announced
@@ -136,8 +170,20 @@ class Scheduler:
         """Run a source now (in use or not) and return its cache entry.
 
         Joins the in-flight run instead of starting a second one, and counts as a
-        run for the next interval. Raises ``KeyError`` for an unknown source and
+        run for the next interval. A merge refreshes its inputs first (each once,
+        cycles cut). Raises ``KeyError`` for an unknown source and
         ``RuntimeError`` once stopped. Call on the scheduler's loop thread."""
+        return await self._refresh(id, set())
+
+    async def _refresh(self, id, seen):
+        seen.add(id)
+        src = self._get_source(id)
+        if _is_merge(src):
+            todo = [i for i in _inputs(src) if i not in seen]
+            seen.update(todo)
+            await asyncio.gather(
+                *(self._refresh(i, seen) for i in todo), return_exceptions=True
+            )
         while True:
             if self._stopped:
                 raise RuntimeError("scheduler stopped")
@@ -202,6 +248,7 @@ class Scheduler:
     def _cancel_task(self, id):
         task = self._tasks.pop(id, None)
         self._wakes.pop(id, None)
+        self._merge_inputs.pop(id, None)
         if task:
             task.cancel()
 
@@ -230,6 +277,7 @@ class Scheduler:
                 h.cancel()
             for d in (self._cache, self._fp, self._last_start, self._fails):
                 d.pop(id, None)
+            self._wake_merges(id)  # its group goes pending
             return
         if id in self._tasks:
             # Abandon the run using the old config and fetch with the new one now.
@@ -291,6 +339,7 @@ class Scheduler:
 
     async def _poll(self, id):
         wake = self._wakes[id]
+        ran = False  # a fresh task always runs a merge once (inputs may have changed)
         try:
             while True:
                 try:
@@ -298,6 +347,17 @@ class Scheduler:
                     src = self._get_source(id)
                     if src is None:
                         return
+                    if _is_merge(src):
+                        # No polling: run once, then only when woken with
+                        # _last_start cleared (an input changed, a config edit).
+                        self._merge_inputs[id] = frozenset(_inputs(src))
+                        if not ran or self._last_start.get(id) is None:
+                            ran = True
+                            await asyncio.wait({self._trigger(id)})
+                        else:
+                            await wake.wait()
+                        continue
+                    self._merge_inputs.pop(id, None)
                     delay = self._delay(id, self._interval(src, self._settings()))
                     last = self._last_start.get(id)
                     wait = 0.0 if last is None else last + delay - time.monotonic()
@@ -317,6 +377,7 @@ class Scheduler:
             if self._tasks.get(id) is asyncio.current_task():
                 del self._tasks[id]
                 self._wakes.pop(id, None)
+                self._merge_inputs.pop(id, None)
 
     def _trigger(self, id):
         """The in-flight run for ``id``, or a newly started one."""
@@ -333,9 +394,15 @@ class Scheduler:
         self._last_start[id] = t0
         timeout = MIN_TIMEOUT
         fut = None
+        merge = False
         try:
             src = self._get_source(id)
             if src is None:
+                return
+            merge = _is_merge(src)
+            if merge:
+                value = self._run_merge(id, src)
+                self._record_ok(id, value, t0, merge=True)
                 return
             settings = self._settings()
             timeout = self._timeout(src, settings)
@@ -362,12 +429,53 @@ class Scheduler:
             raise
         except Exception as e:
             self._abandon(fut)
-            self._record_error(id, _error_text(e, timeout), t0)
+            self._record_error(id, _error_text(e, timeout), t0, merge=merge)
         else:
             self._record_ok(id, value, t0)
         finally:
             if self._running.get(id) is asyncio.current_task():
                 del self._running[id]
+
+    def _run_merge(self, id, src):
+        """Combine the inputs' cache entries (raises ``SourceError``)."""
+        for i in _inputs(src):
+            if self._get_source(i) is None:
+                raise SourceError("unknown input source: %s" % i)
+        cycle = self._find_cycle(id)
+        if cycle:
+            raise SourceError("merge cycle: %s" % " -> ".join(cycle))
+        entries = {i: self._cache.get(i) for i in _inputs(src)}
+        return _apply_pick(src, combine(src, entries))
+
+    def _find_cycle(self, start):
+        """A cycle through merge ``start`` as a path (``[start, b, start]``), or
+        None. A merge that only reaches some other cycle is not on one: it runs,
+        and the cyclic input shows as a failed group."""
+        seen = set()
+
+        def walk(id, path):
+            src = self._get_source(id)
+            if not _is_merge(src):
+                return None
+            for i in _inputs(src):
+                if i == start:
+                    return path + [i]
+                if i not in seen:
+                    seen.add(i)
+                    found = walk(i, path + [i])
+                    if found:
+                        return found
+            return None
+
+        return walk(start, [start])
+
+    def _wake_merges(self, id):
+        """Re-run each running merge task that lists ``id`` as an input. Merges
+        without a task (not in use) stay idle; the wake event coalesces."""
+        for mid, inputs in list(self._merge_inputs.items()):
+            if id in inputs and mid in self._tasks:
+                self._last_start.pop(mid, None)
+                self._wake(mid)
 
     @staticmethod
     def _abandon(fut):
@@ -376,7 +484,7 @@ class Scheduler:
             fut.cancel()
             fut.add_done_callback(_reap)
 
-    def _record_ok(self, id, value, t0):
+    def _record_ok(self, id, value, t0, merge=False):
         now = time.time()
         self._fails[id] = 0
         self._cache[id] = {
@@ -387,9 +495,9 @@ class Scheduler:
             "error": None,
             "ms": round((time.monotonic() - t0) * 1000, 1),
         }
-        self._announce(id)
+        self._announce(id, merge)
 
-    def _record_error(self, id, error, t0):
+    def _record_error(self, id, error, t0, merge=False):
         prev = self._cache.get(id) or {"value": None, "at": None}
         self._fails[id] = self._fails.get(id, 0) + 1
         self._cache[id] = {
@@ -402,12 +510,15 @@ class Scheduler:
         }
         log.warning("source %s failed: %s", id, error)
         self._bus.emit("source.error", source=id, error=error)
-        self._announce(id)
+        self._announce(id, merge)
 
-    def _announce(self, id):
+    def _announce(self, id, merge=False):
         entry = self._cache[id]
         raw = _to_json(entry["value"]).encode("utf-8")
-        fp = (hashlib.sha1(raw).hexdigest(), entry["state"])
+        hashed = raw
+        if merge:
+            hashed = _to_json(_without_group_at(entry["value"])).encode("utf-8")
+        fp = (hashlib.sha1(hashed).hexdigest(), entry["state"], entry["error"])
         if self._fp.get(id) == fp:
             return
         self._fp[id] = fp
@@ -418,3 +529,4 @@ class Scheduler:
         else:
             data.update(value_omitted=True, size=size)
         self._bus.emit("source.changed", **data)
+        self._wake_merges(id)

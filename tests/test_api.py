@@ -624,6 +624,78 @@ class EventsAndActionsTest(ApiTestBase):
         )
 
 
+class InUseExpansionTest(ApiTestBase):
+    """in_use_sources adds merge inputs and cue cards' sources (plan 2026-12-06,
+    change 3)."""
+
+    def setUp(self):
+        super().setUp()
+        for id in ("a", "b", "c", "lone"):
+            self.put("sources", id, {"id": id, "kind": "static", "value": 1})
+        self.put(
+            "sources",
+            "inner",
+            {"id": "inner", "kind": "merge", "inputs": [{"source": "b"}]},
+        )
+        self.put(
+            "sources",
+            "m",
+            {
+                "id": "m",
+                "kind": "merge",
+                "inputs": [{"source": "a"}, {"source": "inner"}],
+            },
+        )
+        self.put("cards", "mcard", {"id": "mcard", "view": "list", "source": "m"})
+        self.put(
+            "cards",
+            "cued",
+            {"id": "cued", "view": "text", "source": "c", "cues": {"mode": "basic"}},
+        )
+        self.app = self.srv.app
+
+    def report(self, visible):
+        self.app.clients.report("t", {"visible_cards": visible})
+
+    def test_visible_merge_card_uses_merge_and_its_inputs(self):
+        self.report(["mcard"])
+        self.assertEqual(
+            self.app.in_use_sources(), {"m", "a", "inner", "b", "c"}
+        )  # c: the cued card, a client is connected
+
+    def test_cue_card_in_use_while_a_client_is_connected(self):
+        self.report(["lone"])
+        self.assertEqual(self.app.in_use_sources(), {"lone", "c"})
+
+    def test_no_clients_no_expansion(self):
+        self.assertEqual(self.app.in_use_sources(), set())
+
+    def test_config_change_updates_in_use(self):
+        status, _, body = self.req("POST", "/api/client/state", {"visible_cards": []})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["in_use"], ["c"])
+        self.put(
+            "cards",
+            "cued2",
+            {"id": "cued2", "view": "text", "source": "lone", "cues": {"x": 1}},
+        )
+        self.assertTrue(self.wait(lambda: "lone" in self.req("GET", "/api/values")[2]))
+
+    def test_merge_cycle_terminates(self):
+        self.put(
+            "sources",
+            "x",
+            {"id": "x", "kind": "merge", "inputs": [{"source": "y"}]},
+        )
+        self.put(
+            "sources",
+            "y",
+            {"id": "y", "kind": "merge", "inputs": [{"source": "x"}]},
+        )
+        self.report(["x"])
+        self.assertEqual(self.app.in_use_sources(), {"x", "y", "c"})
+
+
 class AlbumsTest(ApiTestBase):
     def test_upload_media_zip(self):
         self.assertEqual(self.req("POST", "/api/albums", {"name": "trip"})[0], 201)

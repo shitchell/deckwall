@@ -25,7 +25,7 @@ Each orientation gets its own card layout. `when` rules switch between dashboard
 - `when` rules (last match wins) apply throughout: which dashboard or theme shows, card styles and visibility, source intervals, and gestures.
 
 **Sources**
-- Built-in kinds: `http`, `command`, `file` (including markdown checklists), `static` and `album`.
+- Built-in kinds: `http`, `command`, `file` (including markdown checklists), `static`, `album` and `merge` (several sources combined into one).
 - Hot-reloadable Python **plugins** add more kinds.
 - Sources run on the server and push changes to the UI over SSE. Only sources on a visible card are polled.
 - **Source actions** make cards interactive: tick off a todo, call an http endpoint, run a plugin action.

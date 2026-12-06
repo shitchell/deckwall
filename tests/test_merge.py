@@ -105,6 +105,14 @@ class TestCombine(unittest.TestCase):
         )  # first id 1 wins (t=5)
         self.assertEqual(out["count"], 2)
 
+    def test_limit_must_be_a_real_int(self):
+        rows = {"a": entry({"items": [{"id": 1}, {"id": 2}]})}
+        for limit in (True, False, 1.0, "1"):
+            out = combine({"inputs": [{"source": "a"}], "limit": limit}, rows)
+            self.assertEqual(out["count"], 2, limit)
+        out = combine({"inputs": [{"source": "a"}], "limit": 1}, rows)
+        self.assertEqual(out["count"], 1)
+
     def test_sort_missing_last_and_mixed_types(self):
         spec = {"inputs": [{"source": "a"}], "sort": {"by": "t"}}
         out = combine(

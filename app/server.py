@@ -247,9 +247,13 @@ class Clients:
         entry = self._clients.get(self._latest)
         return dict(entry[1]) if entry else {}
 
+    def connected(self):
+        """True while any client report is live (not yet pruned)."""
+        return bool(self._clients)
+
     def visible(self):
         ids = set()
-        for _seen, rep in self._clients.values():
+        for _seen, rep in list(self._clients.values()):
             ids.update(rep.get("visible_cards") or [])
         return ids
 
@@ -327,6 +331,7 @@ class App:
         )
         self._tasks = []
         self._log_handler = None
+        self._in_use_pending = False
 
     # --- context --------------------------------------------------------
 
@@ -371,9 +376,15 @@ class App:
 
     def in_use_sources(self):
         """Source ids the live clients show (blocking: reads cards). Entries in
-        ``visible_cards`` may be source ids or card ids (mapped to their source)."""
+        ``visible_cards`` may be source ids or card ids (mapped to their source).
+
+        While any client is connected this also adds the source of every card
+        with ``cues`` (an off-screen card must still change to cue) and,
+        recursively, the inputs of every in-use ``merge`` source (plan
+        2026-12-06, change 3)."""
         out = set()
-        for id in self.clients.visible():
+        visible = self.clients.visible()
+        for id in visible:
             try:
                 if self.store.get("sources", id) is not None:
                     out.add(id)
@@ -383,6 +394,34 @@ class App:
                 continue
             if isinstance(card, dict) and isinstance(card.get("source"), str):
                 out.add(card["source"])
+        if not self.clients.connected():
+            return out
+        for card in self._config_objs("cards"):
+            if card.get("cues") and isinstance(card.get("source"), str):
+                out.add(card["source"])
+        sources = {s.get("id"): s for s in self._config_objs("sources")}
+        todo = list(out)
+        while todo:  # each id is expanded once, so cycles terminate
+            src = sources.get(todo.pop())
+            if not (isinstance(src, dict) and src.get("kind") == "merge"):
+                continue
+            for inp in src.get("inputs") or []:
+                sid = inp.get("source") if isinstance(inp, dict) else None
+                if isinstance(sid, str) and sid not in out:
+                    out.add(sid)
+                    todo.append(sid)
+        return out
+
+    def _config_objs(self, kind):
+        """Every readable object of one config kind (blocking; skips bad files)."""
+        out = []
+        for id in self.store._files(kind):
+            try:
+                obj = self.store.get(kind, id)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                out.append(dict(obj, id=obj.get("id", id)))
         return out
 
     async def update_in_use(self):
@@ -461,6 +500,21 @@ class App:
             self.screen.evaluate()
         if kind == "settings":
             self.scheduler.context_changed()
+        if kind in ("sources", "cards") and not self._in_use_pending:
+            # A new merge input or cue card changes what is in use. Coalesced:
+            # a burst of changes (restore, undo) gives one update.
+            self._in_use_pending = True
+            self.loop.create_task(self._update_in_use_soon())
+
+    async def _update_in_use_soon(self):
+        try:
+            await asyncio.sleep(0)  # let the rest of a burst queue up first
+            self._in_use_pending = False
+            await self.update_in_use()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("in-use update after a config change failed")
 
     # --- lifecycle ------------------------------------------------------
 
