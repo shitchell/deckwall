@@ -23,7 +23,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention) |
-| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, needs_you, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
+| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, needs_you, shells, stuck, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host, shells, shells_bg, shell_stuck, stuck_command, ...}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
@@ -49,6 +49,10 @@ The plugins are read-only, except for the Jira transition actions and the m365 `
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
 | `claude-sessions` | `dir` | `~/.claude/live` (the live markers) |
 | | `host` | `""`: the machine's hostname; sets `host` in the output and in each item |
+| | `last_message`, `last_chars` | `true`, 1500 (see [Last message](#claude-sessions)) |
+| | `shell_stuck_after` | 300: seconds before a loop-prone shell command counts as stuck |
+| | `shell_stuck_pattern` | whole words `grep` `while` `for` `until` `tail -f` `watch` `sleep` `read` `find` `yes` (a Python regex; see [Running shells](#claude-sessions)) |
+| | `commands` | `true`; `false` leaves the stuck command's text (`stuck_command`) out |
 
 ### The `sources` convention
 
@@ -203,6 +207,76 @@ Known limits:
   its prompt is filed under `main` and clears on the main session's next `PostToolUse`,
   `Stop` or prompt, not on the subagent's.
 
+**Running shells.** Since 2026-12-07 the marker also lists the shell commands running in
+the session, one `shell=` line each, tab-separated:
+
+```
+shell=<key>\t<first_seen epoch>\t<kind>\t<origin>\t<command as a JSON string>
+```
+
+- `kind` `fg`: a foreground Bash call; `key` is its `tool_use_id`. Added by a `PreToolUse`
+  hook (matcher `Bash`, `state shell-start`) when `tool_input.run_in_background` isn't true;
+  removed by the `PostToolUse` / `PostToolUseFailure` with that `tool_use_id`. An
+  interrupted command (Esc) gets neither, so `UserPromptSubmit` and `Stop` also drop the
+  main session's `fg` lines, and those of subagents no longer in `agents=`; `SubagentStop`
+  drops that subagent's.
+- `kind` `bg`: a running background shell; `key` is its background task id. Claude Code
+  fires `PostToolUse` for a `run_in_background` call as soon as it starts, so these come
+  from `Stop`'s `background_tasks` instead: each `Stop` that has the list replaces the `bg`
+  lines with its running shell tasks (`type` mentions `shell` or `bash`, `status` not a
+  finished word). An id already listed keeps its `first_seen`.
+- `kind` `bgp`: a background Bash call that has started (its `PreToolUse`) but isn't yet
+  confirmed by a `Stop`. Not counted: it may finish before the turn ends. When a new task id
+  appears at `Stop` with the same command, it takes the `bgp` line's `first_seen`, so a loop
+  started early in a long turn is timed from its start. Every `Stop` drops the `bgp` lines.
+- `origin`: `main`, or the subagent's `agent_id` (a subagent's Bash calls count too).
+- The command is the JSON string literal from the hook payload, quotes included and still
+  escaped, cut to 2048 characters (a cut escape is dropped, so it stays valid JSON). It
+  never holds a raw tab or newline, so the line format needs no encoding (no `base64` or
+  `jq` on the hooks' hot path). The plugin decodes it with `json.loads`, and keeps the raw
+  text if that fails.
+
+`shell=` lines never change `state=`, `needs=` or `state_at`: the plugin works out the shown
+state from them. A shell is **stuck** when it has run longer than `shell_stuck_after` seconds
+(default 300) **and** its command matches `shell_stuck_pattern`, a Python regex searched in
+the command. The default matches the loop-prone words `grep`, `while`, `for`, `until`,
+`tail -f` (any `tail -…f…`), `watch`, `sleep`, `read`, `find` and `yes` as whole words (not
+inside a longer word or a flag such as `--read-only`). Both a foreground and a background
+shell can be stuck. An invalid regex or a non-numeric `shell_stuck_after` fails the source
+with a clear error.
+
+The shown `state`, highest first:
+
+| `state` | when | `status` | table badge |
+|---|---|---|---|
+| `needs-you` | `needs=` is set | `warn` | amber `!` |
+| `shell-stuck` | any shell is stuck | `stuck` | `>_` white on red |
+| `working` | the parent is mid-turn | `running` | spinner |
+| `subagents` | subagents still run | `background` | pulsing two squares |
+| `shell` | a shell runs, nothing else | `shell` | `>_` in the accent colour |
+| `idle` | nothing | `idle` | `–` |
+
+Each row also has `shells` (running `fg` + `bg` shells), `shells_bg`, `shell_stuck` (true
+while any shell is stuck, even under `needs-you`) and `stuck_command`: the first stuck
+command, whitespace collapsed, cut to 120 characters with `…` (`""` when none, or with
+`commands: false`).
+
+Known limits:
+- A background shell is first seen at the `Stop` that lists it. One whose Bash call wasn't
+  seen (a foreground command moved to the background with Ctrl+B, or a `bgp` whose command
+  doesn't match the task's) is timed from that `Stop`, so it reads stuck up to one turn late.
+- A finished background shell stays listed until the next `Stop`. Claude Code wakes the
+  session when one exits, so that `Stop` follows soon, and the row is `working` meanwhile.
+- A Bash call that another `PreToolUse` hook denies (a guard hook) gets no `PostToolUse`, so
+  its `fg` line stays until the next `Stop` or prompt. If the turn then runs past
+  `shell_stuck_after` and the command matched the pattern, the row reads stuck for the rest
+  of the turn.
+- While a Bash call waits on a permission prompt it is already listed (`PreToolUse` fires
+  before the prompt); the row shows `needs-you` over it, as it does for the whole run (see
+  "Needs you").
+- The pattern is a heuristic: a long `find` over a big tree is red after 5 minutes, and a
+  loop in a script whose command line has none of the words is never red.
+
 **Prerequisite:** the hook must have that `state` subcommand and those hook entries in
 `~/.claude/settings.json`. A marker with no `state=`, an unknown one, or `state=needs-you`
 (from the hook before 2026-12-07, where it only meant "stopped") counts as `idle`, with
@@ -241,14 +315,16 @@ it costs nothing extra. CLI sessions are always shown.
 **Read-only.** The plugin never deletes or edits markers. The markers left by crashed
 sessions are what session recovery (`session-live.sh list`) uses.
 
-**Output.** `working`, `subagents`, `idle` and `needs_you` count the items in each shown
-state (a flagged row counts only in `needs_you`); `total` counts them all. The items are
+**Output.** `working`, `subagents`, `idle`, `needs_you`, `shells` and `stuck` count the items
+in each shown state (`shells` the rows in state `shell`, `stuck` those in `shell-stuck`; a
+flagged row counts only in `needs_you`); `total` counts them all. The items are
 sorted most recent `since` first; `needs-you` rows are not pulled to the top. `since` is
 `state_at`, or `started` if there is none. `agents` is the number of running subagents.
 `project` is the last part of `cwd`, `~` for the home directory, or `?` if the marker has no
 `cwd`. `status` is `running` for `working`, `background` for `subagents`, `idle` for
-`idle` and `warn` for `needs-you`, so a `table` column of type `status` shows a spinner, a
-pulsing two-squares mark, a quiet `–`, or an amber `!`. A missing markers dir gives zero counts, not an error.
+`idle`, `warn` for `needs-you`, `shell` for `shell` and `stuck` for `shell-stuck`, so a
+`table` column of type `status` shows a spinner, a pulsing two-squares mark, a quiet `–`, an
+amber `!`, an accent `>_` or a red `>_`. A missing markers dir gives zero counts, not an error.
 
 **Last message.** Each row also has `last_text`, Claude's most recent message in that
 session, and `last_at`, that message's ISO timestamp. The plugin reads the transcript JSONL

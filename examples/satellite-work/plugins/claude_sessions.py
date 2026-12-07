@@ -17,9 +17,21 @@ prompt is on screen. While it is non-empty the row's state is needs-you; the
 marker's state= is still kept underneath, so the row goes back to it when the flag
 clears. state_at (since) is when the shown state last changed, flag included.
 
+Running shells come from the marker's shell= lines (since 2026-12-07), one per
+shell: key, first_seen epoch, kind (fg: a foreground Bash call; bg: a running
+background shell; bgp: a background call not yet confirmed running, not counted),
+origin and the command as a JSON string, tab-separated. shells counts the fg and bg
+lines, shells_bg the bg ones. A shell is stuck when it has run longer than
+shell_stuck_after seconds AND its command matches shell_stuck_pattern (loop-prone
+words: grep, while, for, ...). The shown state, highest first: needs-you >
+shell-stuck > working > subagents > shell (a shell runs, nothing else) > idle.
+stuck_command is the first stuck command, whitespace collapsed and clipped to
+STUCK_CHARS (commands=false leaves it "").
+
 status maps state to a word the table view's `status` column type understands:
 working -> running (spinner), subagents -> background (the dimmer spinner),
-idle -> idle (a quiet dash), needs-you -> warn (the amber !).
+idle -> idle (a quiet dash), needs-you -> warn (the amber !), shell -> shell (a
+calm >_), shell-stuck -> stuck (a red >_).
 
 A marker counts only while its process is alive and is the same process:
   1. /proc/<pid> exists;
@@ -65,7 +77,9 @@ import asyncio
 import datetime
 import json
 import os
+import re
 import socket
+import time
 
 KIND = "claude-sessions"
 OPTIONS = {
@@ -85,12 +99,33 @@ OPTIONS = {
         "default": 1500,
         "label": "Max characters of the last message",
     },
+    "shell_stuck_after": {
+        "type": "number",
+        "default": 300,
+        "label": "Seconds before a loop-prone shell command counts as stuck",
+    },
+    "shell_stuck_pattern": {
+        "type": "string",
+        # whole words only: not inside a longer word or a --flag (--read-only)
+        "default": r"(?<![\w-])(grep|while|for|until|tail\s+-[a-zA-Z]*[fF]|watch"
+        r"|sleep|read|find|yes)(?![\w-])",
+        "label": "Regex for loop-prone shell commands (Python re, searched)",
+    },
+    "commands": {
+        "type": "boolean",
+        "default": True,
+        "label": "Include the stuck shell command's text (stuck_command)",
+    },
 }
 COMMS = ("claude", "claude.exe", "node")
 TOLERANCE = 60.0
 STATUS = {"working": "running", "subagents": "background", "idle": "idle"}
 NEEDS = "needs-you"  # the shown state while needs= is non-empty
 NEEDS_STATUS = "warn"
+SHELL, STUCK = "shell", "shell-stuck"  # shown states computed from shell= lines
+SHOWN_STATUS = {NEEDS: NEEDS_STATUS, STUCK: "stuck", SHELL: "shell"}
+SHELL_KINDS = ("fg", "bg")  # bgp (pending) lines are not counted
+STUCK_CHARS = 120
 WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
 HEAD = 64 * 1024  # head bytes to scan for the first prompt and early titles
 NAME_CHARS = 60
@@ -107,7 +142,7 @@ NOT_PROMPTS = ("<command-", "<local-command-")  # slash-command echo entries
 
 def _read(path):
     try:
-        with open(path) as f:
+        with open(path, errors="replace") as f:  # a cut multibyte char in a marker
             return f.read()
     except OSError:
         return None
@@ -121,6 +156,53 @@ def parse_marker(text):
         k, _, v = line.partition("=")
         out.setdefault(k, v)
     return out
+
+
+def parse_shells(text):
+    """The marker's counted shell= lines: [{key, first, kind, origin, command}].
+    Malformed lines are skipped; a command that is not a valid JSON string is kept
+    as its raw text."""
+    out = []
+    for line in text.splitlines():
+        if not line.startswith("shell="):
+            continue
+        parts = line[len("shell=") :].split("\t", 4)
+        if len(parts) < 5 or not parts[0] or parts[2] not in SHELL_KINDS:
+            continue
+        try:
+            first = int(parts[1])
+        except ValueError:
+            continue
+        raw = parts[4]
+        try:
+            command = json.loads(raw)
+            if not isinstance(command, str):
+                command = raw
+        except ValueError:
+            command = raw[1:] if raw.startswith('"') else raw
+        out.append(
+            {
+                "key": parts[0],
+                "first": first,
+                "kind": parts[2],
+                "origin": parts[3],
+                "command": command,
+            }
+        )
+    return out
+
+
+def stuck_regex(pattern):
+    """Compile shell_stuck_pattern ("" or None: the default); ValueError if invalid."""
+    if pattern is None or pattern == "":
+        pattern = OPTIONS["shell_stuck_pattern"]["default"]
+    try:
+        return re.compile(pattern)
+    except (re.error, TypeError) as e:
+        raise ValueError(
+            "claude-sessions: option 'shell_stuck_pattern' is not a valid regex (%s): %r"
+            % (e, pattern)
+        )
 
 
 def _epoch(iso):
@@ -384,8 +466,14 @@ def collect(
     home=None,
     last_message=True,
     last_chars=1500,
+    now=None,
+    stuck_after=300,
+    stuck_pattern=None,
+    commands=True,
 ):
     hz = hz or os.sysconf("SC_CLK_TCK")
+    now = time.time() if now is None else now
+    rx = stuck_pattern if stuck_pattern is not None else stuck_regex(None)
     home = home if home is not None else os.path.expanduser("~")
     host = host or socket.gethostname()
     btime = _btime(proc)
@@ -398,7 +486,8 @@ def collect(
     for name in names:
         if not name.endswith(".live"):
             continue
-        m = parse_marker(_read(os.path.join(live_dir, name)) or "")
+        text = _read(os.path.join(live_dir, name)) or ""
+        m = parse_marker(text)
         base = name[: -len(".live")]
         pid = m.get("claude_pid") or (base.rsplit(".", 1)[1] if "." in base else "")
         if not is_live(pid, m.get("started"), proc, hz, btime):
@@ -406,8 +495,21 @@ def collect(
         via = "rc" if is_remote_control(pid, proc) else "cli"
         state = m.get("state")
         state = state if state in STATUS else "idle"  # legacy needs-you, missing
+        shells = parse_shells(text)
+        stuck = [
+            s
+            for s in shells
+            if now - s["first"] > stuck_after and rx.search(s["command"])
+        ]
         if any(o for o in (m.get("needs") or "").split(",")):
             state = NEEDS
+        elif stuck:
+            state = STUCK
+        elif shells and state == "idle":
+            state = SHELL
+        stuck_command = ""
+        if stuck and commands:
+            stuck_command = _clip(" ".join(stuck[0]["command"].split()), STUCK_CHARS)
         project = _project(m.get("cwd"), home)
         since = m.get("state_at") or m.get("started")
         text, at, name, updated = "", None, project, since
@@ -441,7 +543,7 @@ def collect(
                 "state": state,
                 "agents": len([a for a in (m.get("agents") or "").split(",") if a]),
                 # for the table view's `status` column type
-                "status": NEEDS_STATUS if state == NEEDS else STATUS[state],
+                "status": SHOWN_STATUS.get(state) or STATUS[state],
                 "since": since,
                 "updated": updated,
                 "started": m.get("started"),
@@ -451,6 +553,10 @@ def collect(
                 "via": via,
                 "last_text": _clip(text, max(0, int(last_chars))),
                 "last_at": at,
+                "shells": len(shells),
+                "shells_bg": sum(1 for s in shells if s["kind"] == "bg"),
+                "shell_stuck": bool(stuck),
+                "stuck_command": stuck_command,
             }
         )
     for cache in (_CACHE, _HEAD):
@@ -461,6 +567,8 @@ def collect(
     for state in STATUS:
         out[state] = sum(1 for r in items if r["state"] == state)
     out["needs_you"] = sum(1 for r in items if r["state"] == NEEDS)
+    out["shells"] = sum(1 for r in items if r["state"] == SHELL)
+    out["stuck"] = sum(1 for r in items if r["state"] == STUCK)
     out.update(host=host, items=items)
     return out
 
@@ -483,13 +591,37 @@ def _chars(value, default):
         )
 
 
+def _seconds(value, default):
+    try:
+        return max(0.0, float(default if value in (None, "") else value))
+    except (TypeError, ValueError):
+        raise ValueError(
+            "claude-sessions: option 'shell_stuck_after' must be a number of seconds,"
+            " got %r" % (value,)
+        )
+
+
 async def fetch(options, ctx):
     live = os.path.expanduser(options.get("dir") or OPTIONS["dir"]["default"])
     host = options.get("host") or ""
     want = _flag(options.get("last_message"), OPTIONS["last_message"]["default"])
     chars = _chars(options.get("last_chars"), OPTIONS["last_chars"]["default"])
+    after = _seconds(
+        options.get("shell_stuck_after"), OPTIONS["shell_stuck_after"]["default"]
+    )
+    rx = stuck_regex(options.get("shell_stuck_pattern"))
+    cmds = _flag(options.get("commands"), OPTIONS["commands"]["default"])
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         None,
-        lambda: collect(live, "/proc", host, last_message=want, last_chars=chars),
+        lambda: collect(
+            live,
+            "/proc",
+            host,
+            last_message=want,
+            last_chars=chars,
+            stuck_after=after,
+            stuck_pattern=rx,
+            commands=cmds,
+        ),
     )

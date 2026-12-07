@@ -252,6 +252,29 @@ test('statusKind: work running elsewhere is background, distinct from busy; idle
   assert.deepEqual(['running', 'background', 'idle'].map(statusKind), ['busy', 'background', 'off']);
 });
 
+test('statusKind: a running shell is shell; a probably-stuck one is stuck', () => {
+  for (const v of ['shell', 'Shell', 'background-shell']) assert.equal(statusKind(v), 'shell', v);
+  for (const v of ['stuck', 'Stuck', 'shell-stuck', 'hung']) assert.equal(statusKind(v), 'stuck', v);
+  // all six claude-sessions status words
+  assert.deepEqual(
+    ['warn', 'stuck', 'running', 'background', 'shell', 'idle'].map(statusKind),
+    ['warn', 'stuck', 'busy', 'background', 'shell', 'off'],
+  );
+});
+
+test('table status cells: shell and stuck show an ASCII >_ in their own kinds', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const columns = [{ key: 'status', type: 'status', label: '' }];
+  views.table.render(el, [{ status: 'shell' }, { status: 'stuck' }], card('table', { columns }), {});
+  const badges = el.querySelector('tbody').querySelectorAll('tr').map((r) => r.querySelector('.status'));
+  assert.ok(badges[0].classList.contains('shell'));
+  assert.ok(badges[1].classList.contains('stuck'));
+  assert.equal(badges[0].textContent, '>_');
+  assert.equal(badges[1].textContent, '>_');
+  assert.equal(badges[1].getAttribute('title'), 'stuck');
+});
+
 test('initialsOf: first and last word, or a given override', () => {
   assert.equal(initialsOf('Shaun Mitchell'), 'SM');
   assert.equal(initialsOf('Ada Lovelace King'), 'AK');

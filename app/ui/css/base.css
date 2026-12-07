@@ -906,6 +906,28 @@ body[data-focus-mode] .card.focused.magnify {
   bottom: 0.08em;
 }
 
+/* A shell command running (status shell): an ASCII >_ prompt in the accent colour, no
+   badge and no animation, so a session that is only waiting on a shell reads as calm
+   but not idle. Probably stuck (status stuck): the same >_ in white on red, like the ✗
+   badge. The text is smaller, and the box grows to match, so the circle is the size of
+   the other badges (1.35em at 0.85em). */
+.view-table .status.shell,
+.view-table .status.stuck {
+  width: 1.64em;
+  height: 1.64em;
+  font-family: "Droid Sans Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  font-size: 0.7em;
+  letter-spacing: -0.06em;
+}
+
+.view-table .status.shell {
+  color: var(--accent);
+}
+
+.view-table .status.stuck {
+  background: var(--bad);
+}
+
 @keyframes table-pulse {
   from {
     opacity: 1;

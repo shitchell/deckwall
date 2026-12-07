@@ -276,7 +276,17 @@ class TestShape(Base):
         )
         self.assertEqual(
             list(out),
-            ["total", "working", "subagents", "idle", "needs_you", "host", "items"],
+            [
+                "total",
+                "working",
+                "subagents",
+                "idle",
+                "needs_you",
+                "shells",
+                "stuck",
+                "host",
+                "items",
+            ],
         )
         # the sort is unchanged: most recent since first, needs-you not pulled ahead
         self.assertEqual([r["session"] for r in out["items"]], ["p", "w", "q", "i"])
@@ -322,6 +332,8 @@ class TestShape(Base):
                 "subagents": 0,
                 "idle": 0,
                 "needs_you": 0,
+                "shells": 0,
+                "stuck": 0,
                 "host": "libre",
                 "items": [],
             },
@@ -844,4 +856,227 @@ class TestRemoteControl(Base):
         self.add("r", 15, "claude", ["claude", "--resume", "rc"], RC_HEAD)
         self.assertEqual(
             [(r["session"], r["via"]) for r in self.rows()], [("r", "cli")]
+        )
+
+
+NOW = 1796572800.0  # 2026-12-06T11:00:00-05:00
+
+
+def shell(key, first, kind, cmd, origin="main"):
+    # the hook's line: key, first_seen epoch, kind, origin, the command as a JSON string
+    return "\t".join([key, str(int(first)), kind, origin, json.dumps(cmd)])
+
+
+class TestShells(Base):
+    def setUp(self):
+        super().setUp()
+        self.pid = 60
+
+    def row(self, state="idle", shells=(), needs="", raw=None, **kw):
+        """Write one marker with these shell= lines and return (output, its row)."""
+        self.pid += 1
+        self.proc_pid(self.pid, "claude", 1796569000)
+        self.marker(
+            "s%d" % self.pid,
+            self.pid,
+            "2026-12-06T10:00:00-05:00",
+            state=state,
+            state_at="2026-12-06T10:30:00-05:00",
+            agents="",
+            needs=needs,
+        )
+        path = os.path.join(self.live, "s%d.%d.live" % (self.pid, self.pid))
+        with open(path, "a") as f:
+            for line in shells:
+                f.write("shell=%s\n" % line)
+            if raw is not None:
+                f.write(raw)
+        kw.setdefault("now", NOW)
+        out = cs.collect(self.live, self.proc, "libre", hz=HZ, **kw)
+        rows = [r for r in out["items"] if r["session"] == "s%d" % self.pid]
+        os.remove(path)
+        return out, rows[0]
+
+    def test_no_shell_lines(self):
+        _, r = self.row("idle")
+        self.assertEqual(
+            (r["state"], r["status"], r["shells"], r["shells_bg"], r["shell_stuck"]),
+            ("idle", "idle", 0, 0, False),
+        )
+        self.assertEqual(r["stuck_command"], "")
+
+    def test_idle_with_a_shell_is_shell(self):
+        out, r = self.row(
+            "idle",
+            [
+                shell("b1", NOW - 30, "bg", "npm test"),
+                shell("tu1", NOW - 10, "fg", "ls -la"),
+            ],
+        )
+        self.assertEqual((r["state"], r["status"]), ("shell", "shell"))
+        self.assertEqual((r["shells"], r["shells_bg"], r["shell_stuck"]), (2, 1, False))
+        self.assertEqual((out["shells"], out["stuck"], out["idle"]), (1, 0, 0))
+        self.assertEqual(r["since"], "2026-12-06T10:30:00-05:00")  # state_at
+
+    def test_pending_bg_lines_are_not_counted(self):
+        _, r = self.row(
+            "idle", [shell("tu9", NOW - 900, "bgp", "while true; do :; done")]
+        )
+        self.assertEqual(
+            (r["state"], r["shells"], r["shell_stuck"]), ("idle", 0, False)
+        )
+
+    def test_working_and_subagents_beat_a_plain_shell(self):
+        for state, status in (("working", "running"), ("subagents", "background")):
+            _, r = self.row(state, [shell("b1", NOW - 30, "bg", "npm test")])
+            self.assertEqual((r["state"], r["status"], r["shells"]), (state, status, 1))
+
+    def test_stuck_needs_age_and_pattern(self):
+        old, young = NOW - 301, NOW - 299
+        cases = [
+            (shell("b1", old, "bg", "while sleep 5; do grep -c x f; done"), True),
+            (shell("b1", young, "bg", "while sleep 5; do grep -c x f; done"), False),
+            (shell("t1", old, "fg", "npm test"), False),  # long but not loop-prone
+            (shell("t1", old, "fg", "tail -f /var/log/syslog"), True),
+            (shell("t1", old, "fg", "tail -n 5 log"), False),
+            (shell("t1", old, "fg", "./run --read-only --find-links x"), False),
+            (shell("t1", old, "fg", "cd x && find . -name '*.py'"), True),
+            (shell("t1", old, "fg", "yes | head"), True),
+            (shell("t1", old, "fg", "pytest -k 'grep'"), True),  # the word anywhere
+        ]
+        for line, stuck in cases:
+            _, r = self.row("idle", [line])
+            self.assertEqual(r["shell_stuck"], stuck, line)
+            self.assertEqual(r["state"], "shell-stuck" if stuck else "shell", line)
+            self.assertEqual(r["status"], "stuck" if stuck else "shell", line)
+
+    def test_stuck_beats_working_and_subagents_but_not_needs_you(self):
+        loop = shell("t1", NOW - 600, "fg", "while :; do grep x y; done")
+        for state in ("working", "subagents", "idle"):
+            out, r = self.row(state, [loop])
+            self.assertEqual((r["state"], r["status"]), ("shell-stuck", "stuck"))
+            self.assertEqual((out["stuck"], out[state]), (1, 0))
+        out, r = self.row("working", [loop], needs="main")
+        self.assertEqual(
+            (r["state"], r["status"], r["shell_stuck"]), ("needs-you", "warn", True)
+        )
+        self.assertEqual((out["needs_you"], out["stuck"]), (1, 0))
+
+    def test_stuck_command_is_the_first_stuck_one_clipped(self):
+        cmd = "while true; do\n\tgrep   -r " + "x" * 300 + "; done"
+        _, r = self.row(
+            "idle",
+            [
+                shell("t0", NOW - 900, "fg", "npm test"),
+                shell("t1", NOW - 900, "fg", cmd),
+                shell("t2", NOW - 900, "fg", "sleep 999"),
+            ],
+        )
+        self.assertTrue(r["stuck_command"].startswith("while true; do grep -r xxx"))
+        self.assertEqual(len(r["stuck_command"]), 121)  # 120 + the ellipsis
+        self.assertTrue(r["stuck_command"].endswith("\u2026"))
+        _, r = self.row("idle", [shell("t1", NOW - 900, "fg", cmd)], commands=False)
+        self.assertEqual((r["shell_stuck"], r["stuck_command"]), (True, ""))
+
+    def test_options_after_and_pattern(self):
+        line = shell("t1", NOW - 120, "fg", "make deploy")
+        _, r = self.row("idle", [line])
+        self.assertFalse(r["shell_stuck"])
+        _, r = self.row(
+            "idle", [line], stuck_after=60, stuck_pattern=cs.stuck_regex(r"\bmake\b")
+        )
+        self.assertTrue(r["shell_stuck"])
+
+    def test_malformed_shell_lines_are_skipped_or_tolerated(self):
+        raw = (
+            "shell=\n"
+            "shell=onlykey\n"
+            'shell=k\tnotanumber\tfg\tmain\t"grep"\n'
+            "shell=k2\t%d\tfg\tmain\tnot json grep\n"  # raw text still matches
+            'shell=k3\t%d\tfg\tmain\t"cut \\u00\n'  # a broken escape
+            'shell=k4\t%d\tzz\tmain\t"grep"\n'  # unknown kind
+        ) % (NOW - 900, NOW - 900, NOW - 900)
+        _, r = self.row("idle", raw=raw)
+        self.assertEqual(r["shells"], 2)  # k2 and k3
+        self.assertTrue(r["shell_stuck"])
+        self.assertEqual(r["stuck_command"], "not json grep")
+
+    def test_totals_keys(self):
+        out, _ = self.row("idle")
+        self.assertEqual(
+            list(out),
+            [
+                "total",
+                "working",
+                "subagents",
+                "idle",
+                "needs_you",
+                "shells",
+                "stuck",
+                "host",
+                "items",
+            ],
+        )
+
+    def test_stuck_regex_rejects_bad_patterns(self):
+        with self.assertRaises(ValueError) as e:
+            cs.stuck_regex("(unclosed")
+        self.assertIn("shell_stuck_pattern", str(e.exception))
+        default = cs.OPTIONS["shell_stuck_pattern"]["default"]
+        for blank in ("", None):  # blank = the default, like the other options
+            self.assertEqual(cs.stuck_regex(blank).pattern, default)
+
+    def test_options_documented(self):
+        self.assertEqual(cs.OPTIONS["shell_stuck_after"]["default"], 300)
+        self.assertIs(cs.OPTIONS["commands"]["default"], True)
+        rx = cs.stuck_regex(cs.OPTIONS["shell_stuck_pattern"]["default"])
+        for word in ("grep", "while", "for", "until", "watch", "sleep", "read", "find"):
+            self.assertTrue(rx.search("x %s y" % word), word)
+        for cmd in (
+            "grepper",
+            "fortune",
+            "foreach",
+            "git-grep-ish",
+            "--read-only",
+            "ls",
+        ):
+            self.assertFalse(rx.search(cmd), cmd)
+
+    def test_fetch_threads_shell_options(self):
+        seen = []
+        real = cs.collect
+        cs.collect = lambda live, proc, host, **kw: seen.append(kw) or {}
+        try:
+            run(cs.fetch({"dir": self.live}, None))
+            run(
+                cs.fetch(
+                    {
+                        "dir": self.live,
+                        "shell_stuck_after": "60",
+                        "shell_stuck_pattern": r"\bmake\b",
+                        "commands": "false",
+                    },
+                    None,
+                )
+            )
+            for bad in ({"shell_stuck_after": "soon"}, {"shell_stuck_pattern": "("}):
+                with self.assertRaises(ValueError):
+                    run(cs.fetch(dict(bad, dir=self.live), None))
+        finally:
+            cs.collect = real
+        self.assertEqual(
+            (
+                seen[0]["stuck_after"],
+                seen[0]["stuck_pattern"].pattern,
+                seen[0]["commands"],
+            ),
+            (300, cs.OPTIONS["shell_stuck_pattern"]["default"], True),
+        )
+        self.assertEqual(
+            (
+                seen[1]["stuck_after"],
+                seen[1]["stuck_pattern"].pattern,
+                seen[1]["commands"],
+            ),
+            (60, r"\bmake\b", False),
         )

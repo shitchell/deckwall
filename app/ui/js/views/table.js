@@ -6,8 +6,9 @@
 // display order changes: data-item stays the row's index in the source value (gestures
 // map it back) and data-key its own itemKey, so expand, taps and cues hit the same row.
 // Column types (default: plain text):
-//   status  a ✓ / ✗ / ! / – badge, a spinner while busy (--spin-duration), or a pulsing
-//           two-squares mark while the work runs elsewhere, in the background (see statusKind)
+//   status  a ✓ / ✗ / ! / – badge, a spinner while busy (--spin-duration), a pulsing
+//           two-squares mark while the work runs elsewhere, in the background, or an ASCII
+//           >_ while a shell command runs (accent) or looks stuck (red) (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
 //   icon    an icon (icons.js) per value: {icons: {value: name}, colors?: {value: css},
@@ -65,10 +66,15 @@ const KINDS = {
   busy: ['inprogress', 'notstarted', 'running', 'queued', 'pending', 'started', 'waiting', 'cancelling', 'postponed', ''],
   // still in progress, but not here: e.g. a Claude session whose subagents run on
   background: ['background', 'backgrounded', 'delegated', 'subagents'],
+  // a shell command is running (e.g. a Claude session waiting on one), and one that has
+  // run too long for a loop-prone command (grep, while, ...): probably stuck
+  shell: ['shell', 'background-shell'],
+  stuck: ['stuck', 'shell-stuck', 'hung'],
 };
-const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', background: '', unknown: '?' };
+// >_ is ASCII on purpose: the K88's Android 6 fonts lack most terminal symbols
+const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', background: '', shell: '>_', stuck: '>_', unknown: '?' };
 
-/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'background' | 'unknown'. Missing counts as busy (no result yet). */
+/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'background' | 'shell' | 'stuck' | 'unknown'. Missing counts as busy (no result yet). */
 export function statusKind(v) {
   const s = v === null || v === undefined ? '' : String(v).toLowerCase();
   for (const [kind, words] of Object.entries(KINDS)) if (words.includes(s)) return kind;
