@@ -7,7 +7,7 @@ crashed ones are what session recovery uses).
 
 A marker counts only while its process is alive and is the same process:
   1. /proc/<pid> exists;
-  2. /proc/<pid>/comm is claude or node;
+  2. /proc/<pid>/comm is claude, claude.exe or node;
   3. the process started no later than the marker's started= (+TOLERANCE), so a
      pid reused after a crash (always started later) is not counted.
 
@@ -32,6 +32,17 @@ settled (a short file with no prompt yet, re-read when the file grows) or when t
 file is replaced or shrinks (inode change, smaller size). Titles between the head and
 the tail window are not seen. updated is the transcript's mtime (local ISO-8601 with
 an offset), or since if there is no transcript.
+
+via is "rc" for a Remote Control session, else "cli". `claude rc` (comm claude)
+keeps one pre-spawned bridge child per session, `claude.exe --print --sdk-url ...`
+(comm claude.exe), and that child fires the hooks, so its marker carries the child's
+pid. Hooks before the session-live claude.exe fix walked past the child and filed the
+marker under the `claude rc` host's pid instead. A marker is RC when its pid's
+cmdline has --sdk-url, or is a `claude rc` / `claude remote-control` host. (The
+transcript is no help: CLI transcripts carry session-owner entries too.) An RC
+session with no prompt, no title and no assistant text yet is hidden: it is the idle
+bridge waiting for someone to connect, and would show as an empty row. It appears
+once it has any of those. CLI sessions are always shown.
 """
 
 import asyncio
@@ -59,7 +70,7 @@ OPTIONS = {
         "label": "Max characters of the last message",
     },
 }
-COMMS = ("claude", "node")
+COMMS = ("claude", "claude.exe", "node")
 TOLERANCE = 60.0
 WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
 HEAD = 64 * 1024  # head bytes to scan for the first prompt and early titles
@@ -135,19 +146,20 @@ def is_live(pid, started_iso, proc, hz, btime):
     return began <= marked + TOLERANCE
 
 
-# `claude rc` (Remote Control) runs SessionStart in its own long-lived process, so it
-# leaves a live marker, but it never takes a prompt: it isn't a session to show.
-NOT_SESSIONS = ("rc", "remote-control")
+RC_HOSTS = ("rc", "remote-control")  # `claude <this> ...` is a Remote Control host
 
 
-def is_remote_control_host(pid, proc):
-    """True when /proc/<pid>/cmdline is `claude rc ...` / `claude remote-control ...`:
-    the argument right after the claude executable (argv may start with node)."""
+def is_remote_control(pid, proc):
+    """True when /proc/<pid>/cmdline is a Remote Control session: a bridge child
+    (--sdk-url in its argv), or a `claude rc` / `claude remote-control` host, judged
+    by the argument right after the claude executable (argv may start with node)."""
     raw = _read(os.path.join(proc, str(pid), "cmdline")) or ""
     argv = [a for a in raw.split("\0") if a]
+    if any(a == "--sdk-url" or a.startswith("--sdk-url=") for a in argv):
+        return True
     for i, arg in enumerate(argv[:-1]):
         if os.path.basename(arg).startswith("claude"):
-            return argv[i + 1] in NOT_SESSIONS
+            return argv[i + 1] in RC_HOSTS
     return False
 
 
@@ -324,6 +336,18 @@ def read_transcript(path):
     return st.st_mtime, _read_tail(path, st), _read_head(path, st)
 
 
+def _has_content(info):
+    """True once a transcript has a prompt, a title or assistant text (from the
+    cached head and tail results; nothing is re-read)."""
+    if not info:
+        return False
+    _, tail, head = info
+    return any(
+        (tail["text"], tail["custom"], tail["auto"])
+        + (head["prompt"], head["custom"], head["auto"])
+    )
+
+
 def _iso_local(epoch):
     utc = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
     return utc.astimezone().isoformat(timespec="seconds")
@@ -360,14 +384,15 @@ def collect(
         pid = m.get("claude_pid") or (base.rsplit(".", 1)[1] if "." in base else "")
         if not is_live(pid, m.get("started"), proc, hz, btime):
             continue
-        if is_remote_control_host(pid, proc):
-            continue
+        via = "rc" if is_remote_control(pid, proc) else "cli"
         state = "needs-you" if m.get("state") == "needs-you" else "working"
         project = _project(m.get("cwd"), home)
         since = m.get("state_at") or m.get("started")
         text, at, name, updated = "", None, project, since
         transcript = m.get("transcript")
         info = read_transcript(transcript) if transcript else None
+        if via == "rc" and not _has_content(info):
+            continue  # an idle Remote Control bridge: nothing to show yet
         if info:
             seen.add(transcript)
             mtime, tail, head = info
@@ -400,6 +425,7 @@ def collect(
                 "model": m.get("model"),
                 "tmux": m.get("tmux"),
                 "host": host,
+                "via": via,
                 "last_text": _clip(text, max(0, int(last_chars))),
                 "last_at": at,
             }

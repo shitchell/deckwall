@@ -152,7 +152,7 @@ counts as `working`, with `since` = `started`.
 **Liveness.** A marker counts only if all three checks pass:
 
 1. `/proc/<pid>` exists;
-2. `/proc/<pid>/comm` is `claude` or `node`;
+2. `/proc/<pid>/comm` is `claude`, `claude.exe` or `node`;
 3. the process started no later than the marker's `started=` (plus 60 s). A pid reused after
    a crash always started later, so it doesn't count. The plugin reads the start time from
    `/proc/<pid>/stat` field 22 and `btime` in `/proc/stat`. The 60 s allows for clock steps:
@@ -161,11 +161,22 @@ counts as `working`, with `since` = `started`.
    `started=` is truncated to the second. A pid reused within 60 s of a crash is
    implausible.
 
-A live marker whose process is `claude rc` or `claude remote-control` (the Remote Control
-host, read from `/proc/<pid>/cmdline`) is skipped too. That host runs the SessionStart hook
-in its own long-lived process but never takes a prompt, so it would show as an empty `~`
-session. The sessions it spawns for the phone or web have `cse_…` ids, not UUIDs, so the
-hook gives them no marker at all, and they don't appear either.
+**Remote Control.** Each row has `via`: `"rc"` for a Remote Control session, `"cli"`
+otherwise. `claude rc` (comm `claude`) keeps one pre-spawned bridge child per session,
+`claude.exe --print --sdk-url https://…/code/sessions/cse_… --session-id cse_…` (comm
+`claude.exe`). The child fires the hooks, with a UUID `session_id`, and its transcript starts
+with `mode`, `session-owner`, `permission-mode` and `cost-state` entries. A marker is RC when
+its pid's `/proc/<pid>/cmdline` has `--sdk-url`, or is a `claude rc` / `claude
+remote-control` host (the argument right after the claude executable; `claude --resume rc`
+is CLI). The second case covers markers from hooks older than the `session-live.sh`
+`claude.exe` fix, which skipped the child and filed its marker under the long-lived host's
+pid. The transcript can't tell them apart: interactive CLI transcripts carry
+`session-owner` entries too.
+
+An RC session is hidden until its transcript has a first prompt, a title or an assistant
+message. Until then it is the idle bridge waiting for the phone or web to connect, and would
+show as an empty `~` row. The check uses the cached head and tail reads described below, so
+it costs nothing extra. CLI sessions are always shown.
 
 **Read-only.** The plugin never deletes or edits markers. The markers left by crashed
 sessions are what session recovery (`session-live.sh list`) uses.

@@ -78,22 +78,11 @@ class TestLiveness(Base):
         self.marker("a", 12, "2026-12-06T10:00:00-05:00")
         self.assertEqual(cs.collect(self.live, self.proc, "libre", hz=HZ)["total"], 0)
 
-    def test_remote_control_host_is_not_a_session(self):
-        # `claude rc` runs SessionStart in its own process but never takes a prompt
-        for pid, sub in ((13, "rc"), (14, "remote-control")):
-            self.proc_pid(
-                pid,
-                "claude",
-                1796569100,
-                argv=["/x/node", "/x/bin/claude", sub, "--spawn", "same-dir"],
-            )
-            self.marker("rc%d" % pid, pid, "2026-12-06T10:00:00-05:00")
-        self.proc_pid(
-            15, "claude", 1796569100, argv=["claude", "--resume", "rc"]
-        )  # "rc" as an argument, not the subcommand
-        self.marker("real", 15, "2026-12-06T10:00:00-05:00")
-        out = cs.collect(self.live, self.proc, "libre", hz=HZ)
-        self.assertEqual([r["session"] for r in out["items"]], ["real"])
+    def test_claude_exe_is_claude(self):
+        # a Remote Control session's bridge child runs as claude.exe
+        self.proc_pid(16, "claude.exe", 1796569100)
+        self.marker("a", 16, "2026-12-06T10:00:00-05:00")
+        self.assertEqual(cs.collect(self.live, self.proc, "libre", hz=HZ)["total"], 1)
 
     def test_reused_pid_started_after_marker(self):
         self.proc_pid(13, "node", 1796569300)  # 100 s after the marker
@@ -650,3 +639,93 @@ class TestNameAndUpdated(TestLastMessage):
         os.remove(os.path.join(self.live, "s.50.live"))
         cs.collect(self.live, self.proc, "libre", hz=HZ)
         self.assertEqual(cs._HEAD, {})
+
+
+# the head of a Remote Control bridge's transcript while idle (real, 2026-12)
+RC_HEAD = [
+    {"type": "mode", "mode": "normal", "sessionId": "s"},
+    {"type": "session-owner", "accountUuid": "a", "organizationUuid": "o"},
+    {"type": "permission-mode", "permissionMode": "bypassPermissions"},
+    {"type": "cost-state", "sessionId": "s", "totalCostUSD": 0},
+]
+RC_HOST = ["/x/node/bin/claude", "rc", "--spawn", "same-dir"]
+RC_CHILD = [
+    "/x/claude-code/bin/claude.exe",
+    "--print",
+    "--sdk-url",
+    "https://api.example/v1/code/sessions/cse_1",
+    "--session-id",
+    "cse_1",
+]
+
+
+class TestRemoteControl(Base):
+    """`claude rc` keeps a pre-spawned bridge child (claude.exe --sdk-url ...) per
+    session; the child fires the hooks. Older hooks filed its marker under the
+    `claude rc` host's pid. Both are RC sessions (via "rc"), hidden while idle."""
+
+    def setUp(self):
+        super().setUp()
+        cs._CACHE.clear()
+        cs._HEAD.clear()
+
+    def transcript(self, name, entries):
+        path = os.path.join(self.root, name + ".jsonl")
+        with open(path, "w") as f:
+            for e in entries:
+                f.write(json.dumps(e) + "\n")
+        return path
+
+    def rows(self):
+        return cs.collect(self.live, self.proc, "libre", hz=HZ)["items"]
+
+    def add(self, sid, pid, comm, argv, entries):
+        self.proc_pid(pid, comm, 1796569100, argv=argv)
+        path = self.transcript(sid, entries)
+        self.marker(sid, pid, "2026-12-06T10:00:00-05:00", transcript=path)
+
+    def test_idle_bridge_misfiled_under_rc_host_is_hidden(self):
+        for pid, sub in ((13, "rc"), (14, "remote-control")):
+            argv = RC_HOST[:1] + [sub] + RC_HOST[2:]
+            self.add("idle%d" % pid, pid, "claude", argv, RC_HEAD)
+        self.assertEqual(self.rows(), [])
+        out = cs.collect(self.live, self.proc, "libre", hz=HZ)
+        self.assertEqual((out["total"], out["working"], out["needs_you"]), (0, 0, 0))
+
+    def test_misfiled_bridge_shows_once_it_has_a_prompt(self):
+        self.add("b", 13, "claude", RC_HOST, RC_HEAD)
+        self.assertEqual(self.rows(), [])
+        with open(os.path.join(self.root, "b.jsonl"), "a") as f:
+            f.write(json.dumps(user("check the build")) + "\n")
+        rows = self.rows()
+        self.assertEqual([(r["session"], r["via"]) for r in rows], [("b", "rc")])
+        self.assertEqual(rows[0]["name"], "check the build")
+
+    def test_bridge_with_only_a_title_is_shown(self):
+        self.add("t", 13, "claude", RC_HOST, RC_HEAD + [CUSTOM("named")])
+        self.assertEqual([(r["name"], r["via"]) for r in self.rows()], [("named", "rc")])
+
+    def test_child_filed_under_its_own_pid(self):
+        self.add("idle", 20, "claude.exe", RC_CHILD, RC_HEAD)
+        self.add("busy", 21, "claude.exe", RC_CHILD, RC_HEAD + [user("hi"), asst("yo")])
+        self.assertEqual([(r["session"], r["via"]) for r in self.rows()], [("busy", "rc")])
+
+    def test_sdk_url_equals_form(self):
+        argv = RC_CHILD[:2] + ["--sdk-url=https://api.example/x"]
+        self.add("eq", 22, "claude.exe", argv, RC_HEAD + [user("hi")])
+        self.assertEqual([r["via"] for r in self.rows()], ["rc"])
+
+    def test_cli_session_is_cli_even_when_idle(self):
+        # CLI transcripts carry session-owner too: not a Remote Control signal
+        self.add("cli", 30, "claude", ["claude", "--dangerously-skip-permissions"], RC_HEAD)
+        self.add("nocmd", 31, "claude", None, [])
+        self.assertEqual(
+            sorted((r["session"], r["via"]) for r in self.rows()),
+            [("cli", "cli"), ("nocmd", "cli")],
+        )
+
+    def test_resume_rc_argument_is_cli(self):
+        # "rc" as an argument (a session named rc), not the subcommand
+        self.add("r", 15, "claude", ["claude", "--resume", "rc"], RC_HEAD)
+        self.assertEqual([(r["session"], r["via"]) for r in self.rows()], [("r", "cli")])
+
