@@ -484,7 +484,7 @@ const actions = createActions({
     closePage: () => chrome.closePage(),
   },
   edit: {
-    enter: (id) => editMode.enter(id),
+    enter: (id, handoff) => editMode.enter(id, handoff),
     exit: () => editMode.exit(),
     active: () => editMode.active(),
   },

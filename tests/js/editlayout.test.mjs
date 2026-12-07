@@ -2,7 +2,7 @@
 // moving with swap, and a layout from the cards' on-screen rectangles.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cellAt, snapCorner, resizePlace, resizeClamped, movePlace, layoutFromRects, validPlace } from '../../app/ui/js/editlayout.js';
+import { cellAt, snapCorner, resizePlace, resizeClamped, movePlace, moveDrop, layoutFromRects, validPlace } from '../../app/ui/js/editlayout.js';
 
 // The work dashboard, portrait: 2 x 8.
 const GRID = [2, 8];
@@ -134,6 +134,21 @@ test('movePlace: into free cells, swap with a card, or null', () => {
   const j = movePlace(P(), GRID, 'jira', { col: 0, row: 4 });
   assert.deepEqual([j.jira, j.builds], [[0, 3, 2, 3], [0, 0, 2, 3]]);
   assert.deepEqual(movePlace(P(), GRID, 'm365', { col: 0, row: 6 }), null, 'unchanged: null');
+});
+
+test('moveDrop: where a card dragged by (dx, dy) lands, the outline to show, and whether it is refused', () => {
+  // 800 x 1280, pad 7, margin 7: cells 393 x 158.25. m365 [0, 6, 1, 1] has its rect inset by the margin.
+  const box = { left: 0, top: 0, width: 800, height: 1280, pad: 7, margin: 7 };
+  const rect = { left: 7 + 7, top: 7 + 6 * 158.25 + 7 };
+  const args = { box, grid: GRID, id: 'm365', rect, collision: 'swap' };
+  const still = moveDrop({ ...args, place: P(), dx: 3, dy: -4 });
+  assert.deepEqual(still, { next: null, preview: [0, 6, 1, 1], bad: false }, 'not moved: no change, not refused');
+  const down = moveDrop({ ...args, place: P(), dx: 0, dy: 158 });
+  assert.deepEqual([down.next.m365, down.next.today, down.preview, down.bad], [[0, 7, 1, 1], [0, 6, 1, 1], [0, 7, 1, 1], false], 'one row down: swap with today');
+  const onWorld = moveDrop({ ...args, place: P(), dx: 393, dy: 0 });
+  assert.deepEqual([onWorld.next, onWorld.preview, onWorld.bad], [null, [1, 6, 1, 1], true], 'refused swap: outline at the target, bad');
+  const refuse = moveDrop({ ...args, collision: 'refuse', place: P(), dx: 0, dy: 158 });
+  assert.equal(refuse.bad, true);
 });
 
 test('layoutFromRects: a grid from autoflow cards on screen', () => {

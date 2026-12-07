@@ -1,5 +1,6 @@
 // Layout editing geometry (pure): the cell under a point, resizing a card by an edge,
-// snapping a dragged card to the nearest cell, moving it (swapping with a card it lands on), and a layout from on-screen rects for
+// snapping a dragged card to the nearest cell, moving it (swapping with a card it lands on;
+// moveDrop for a drag in progress), and a layout from on-screen rects for
 // dashboards that only autoflow. Placements are [col, row, colspan, rowspan] in a
 // [cols, rows] grid, as in dashboard `layouts.<orientation>.place`.
 
@@ -119,6 +120,21 @@ export function movePlace(place, grid, id, to, collision = 'swap') {
   const t = place[target];
   const next = { ...place, [id]: [t[0], t[1], cs, rs], [target]: [c, r, t[2], t[3]] };
   return validPlace(next, grid) ? next : null;
+}
+
+/**
+ * A move drag in progress: card `id`, whose rect was `rect` ({left, top}) when the drag
+ * started, has been dragged by (dx, dy). Its top-left corner (outside its margin, on the
+ * track lines) snaps to the nearest track boundary inside the grid; movePlace decides the
+ * rest. -> {next: the new place map or null, preview: the place to outline, bad: a drop
+ * there is refused (a move to another cell that movePlace turned down)}.
+ */
+export function moveDrop({ place, grid, id, rect, dx, dy, box, collision = 'swap' }) {
+  const cur = place[id];
+  const cell = snapCorner(rect.left - box.margin + dx, rect.top - box.margin + dy, box, grid, [cur[2], cur[3]]);
+  const next = movePlace(place, grid, id, cell, collision);
+  const bad = !next && (cell.col !== cur[0] || cell.row !== cur[1]);
+  return { next, preview: next ? next[id] : [cell.col, cell.row, cur[2], cur[3]], bad };
 }
 
 /**

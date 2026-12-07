@@ -134,7 +134,7 @@ Back it up by copying the directory. Deploys never touch it.
 | Go back | **Tap outside** the card, **swipe in from the left or right edge**, or press Android **Back**. |
 | Switch dashboards | **Swipe left or right with two fingers** on the dashboard, but not from the very edge. |
 | Open the menu (drawer) | Tap the faint **☰** in the corner, **long-press** empty space, or **swipe in from the left edge**. |
-| Card actions | **Long-press** a card to enter layout edit mode; its **⋯** button opens the card's sheet: Refresh, Focus, Hide until tomorrow, Edit card. |
+| Card actions | **Long-press** a card to enter layout edit mode; keep your finger down and drag to move the card straight away (or drag its **✥** button later). Its **⋯** button opens the card's sheet: Refresh, Focus, Hide until tomorrow, Edit card. |
 | Photo-frame mode | Drawer → Photo frame, which switches to a `bare` full-screen photo dashboard. |
 
 The drawer has:

@@ -538,3 +538,26 @@ test('open: a non-string links.openIn means local', async () => {
     assert.deepEqual(s.pages, ['https://x.test/a']);
   }
 });
+
+test('{"edit": "card"} enters edit mode; a long-press still held hands its pointer over (a drag moves the card)', async () => {
+  const entered = [];
+  const store = createStore();
+  const actions = createActions({
+    store,
+    api: { send: async () => ({ ok: true }) },
+    chrome: { toast: () => {}, openMenu: () => {}, closeMenu: () => false, openPage: () => {}, closePage: () => false },
+    edit: { enter: (...a) => entered.push(a), exit: () => {}, active: () => null },
+    win: {},
+  });
+  const card = { id: 'a' };
+  await actions.run({ edit: 'card' }, { card, gesture: { type: 'longpress', pointerId: 4, x: 10, y: 20, held: true } });
+  await actions.run({ edit: 'card' }, { card, gesture: { type: 'longpress', pointerId: 5, x: 10, y: 20, held: false } });
+  await actions.run({ edit: 'card' }, { card, gesture: { type: 'tap', pointerId: 6, x: 1, y: 2 } });
+  await actions.run({ edit: 'card' }, { card });
+  assert.deepEqual(entered, [
+    ['a', { pointerId: 4, x: 10, y: 20 }],
+    ['a', undefined],
+    ['a', undefined],
+    ['a', undefined],
+  ]);
+});

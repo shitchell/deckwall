@@ -651,6 +651,12 @@ body.chrome-focused .chrome-edge {
   pointer-events: auto;
 }
 
+/* A frame at the top of the screen (a top-row card): the tools would sit off-screen above
+   it, so they go just inside its top edge (editmode.js sync() sets .tools-inside). */
+.edit-frame.tools-inside .edit-tools {
+  top: 6px;
+}
+
 .edit-tools button {
   width: 44px;
   height: 44px;

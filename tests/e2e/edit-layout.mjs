@@ -17,6 +17,15 @@
 //   3. resize: claude-status's bottom edge dragged down into world, wiggling ±1–2 cells
 //      across world's top: the card's height never returns to its start height
 //      mid-drag, and the result stops at world;
+//   4a. long-press world and, without lifting, drag it so its top-left lands 0.3 cell
+//      past a free target cell: the card follows the finger, the snap preview shows the
+//      target during the drag and is hidden after, the saved place is the target, and
+//      edit mode is still open after the release (frame on the card); then ✥ in that
+//      same edit session moves it again;
+//   4b. long-press and release without moving (a jitter inside the slop): no move, no
+//      preview, edit mode open;
+//   4c. a top-row card (ado-builds): the ✥ / ⋯ tools are inside the viewport, and ✥ is
+//      what a touch there hits;
 //   at 1280×800 and 961×601:
 //   4. the landscape [20, 12] cards' rects equal (±0.5 px) what the old grid-gap layout
 //      gave (left = g + c(W - g)/n, width = k(W - g)/n - g, g = --gap), so spacing
@@ -366,6 +375,117 @@ async function main() {
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
         allOnScreen(await geometry(page), 'after the resize');
+      }
+
+      // 4a-c. long-press then drag without lifting; long-press alone; top-row tools.
+      {
+        await reset();
+        await waitFor('the reset layout', async () => {
+          const q = (await geometry(page)).cards;
+          return Math.abs(q['claude-status'].height - g.cards['claude-status'].height) > 1 || null;
+        }, 3000).catch(() => null);
+        await sleep(300);
+        g = await geometry(page);
+        const xs = starts(g.left + g.padL, g.cols);
+        const ys = starts(g.top + g.padT, g.rows);
+        const cw = g.cols[0];
+        const ch = g.rows[0];
+        const w = g.cards.world;
+        const m = w.left - xs[PORTRAIT.place.world[0]];
+        check(Math.abs(w.top - m - ys[PORTRAIT.place.world[1]]) < 1, `long-press drag: the layout was reset (world at row ${PORTRAIT.place.world[1]})`);
+        const target = [18, 45]; // free: cols 18-31, rows 43-74
+        const x0 = w.left + w.width / 2;
+        const y0 = w.top + w.height / 2;
+        const dx = xs[target[0]] + 0.3 * cw - (w.left - m);
+        const dy = ys[target[1]] + 0.3 * ch - (w.top - m);
+        await touch('touchStart', [[x0, y0]]);
+        await sleep(900);
+        check(await editing(), 'long-press drag: edit mode is on while the finger is still down');
+        const steps = 12;
+        for (let i = 1; i <= steps; i++) {
+          await sleep(25);
+          await touch('touchMove', [[x0 + (dx * i) / steps, y0 + (dy * i) / steps]]);
+        }
+        await sleep(100);
+        const snap = await rectOf('.edit-snap');
+        const want = { left: xs[target[0]] + m, top: ys[target[1]] + m };
+        check(!!snap && snap.visible && Math.abs(snap.left - want.left) <= 1 && Math.abs(snap.top - want.top) <= 1,
+          `long-press drag: the snap preview shows the target while dragging (${snap ? `${snap.visible ? 'shown' : 'hidden'} at ${Math.round(snap.left)},${Math.round(snap.top)}` : 'none'}; want ${Math.round(want.left)},${Math.round(want.top)})`);
+        const mid = await rectOf('[data-card="world"]');
+        const fr = await rectOf('.edit-frame');
+        check(Math.abs(mid.left - (w.left + dx)) <= 1 && Math.abs(mid.top - (w.top + dy)) <= 1 && Math.abs(fr.top - mid.top) <= 1,
+          `long-press drag: the card and its frame follow the finger (card at ${Math.round(mid.left)},${Math.round(mid.top)}, frame top ${Math.round(fr.top)}; want ${Math.round(w.left + dx)},${Math.round(w.top + dy)})`);
+        await shot(page, 'longpress-drag');
+        await touch('touchEnd', []);
+        const saved = await waitFor('the saved long-press move', async () => {
+          const p = await savedPlace('portrait', 'world');
+          return p[0] === target[0] && p[1] === target[1] ? p : null;
+        }, 3000).catch(() => null);
+        check(!!saved, `long-press drag: saved place is the target [${target}] (got ${JSON.stringify(await savedPlace('portrait', 'world'))})`);
+        await sleep(200);
+        const after = await rectOf('.edit-snap');
+        check(!after || !after.visible, 'long-press drag: the snap preview is hidden after the drop');
+        check(await editing(), 'long-press drag: edit mode is still open after the release');
+        const card = await rectOf('[data-card="world"]');
+        const frame = await rectOf('.edit-frame');
+        check(frame.visible && Math.abs(frame.left - card.left) <= 1 && Math.abs(frame.top - card.top) <= 1 && Math.abs(frame.width - card.width) <= 1,
+          `long-press drag: the frame sits on the dropped card (frame ${Math.round(frame.left)},${Math.round(frame.top)}; card ${Math.round(card.left)},${Math.round(card.top)})`);
+        // ✥ in the same session: 5 rows further down.
+        const btn = await rectOf('.edit-move');
+        const bx = btn.left + btn.width / 2;
+        const by = btn.top + btn.height / 2;
+        await touch('touchStart', [[bx, by]]);
+        await sleep(60);
+        for (let i = 1; i <= 6; i++) {
+          await sleep(25);
+          await touch('touchMove', [[bx, by + (5 * ch * i) / 6]]);
+        }
+        await sleep(60);
+        await touch('touchEnd', []);
+        const again = await waitFor('the ✥ move after a long-press drag', async () => {
+          const p = await savedPlace('portrait', 'world');
+          return p[0] === 18 && p[1] === 50 ? p : null;
+        }, 3000).catch(() => null);
+        check(!!again, `✥ after a long-press drag: moves the card again (saved ${JSON.stringify(await savedPlace('portrait', 'world'))})`);
+        await tap(...outside(g));
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+
+        // 4b. long-press, a jitter inside the slop, release.
+        g = await geometry(page);
+        const before = await savedPlace('portrait', 'today');
+        const t = g.cards.today;
+        const tx = t.left + t.width / 2;
+        const ty = t.top + t.height / 2;
+        await touch('touchStart', [[tx, ty]]);
+        await sleep(900);
+        await touch('touchMove', [[tx + 4, ty + 3]]);
+        await sleep(40);
+        await touch('touchEnd', []);
+        await sleep(400);
+        const still = await rectOf('[data-card="today"]');
+        const snapB = await rectOf('.edit-snap');
+        check(await editing(), 'long-press without a drag: edit mode is open');
+        check(JSON.stringify(await savedPlace('portrait', 'today')) === JSON.stringify(before)
+          && Math.abs(still.left - t.left) < 0.5 && Math.abs(still.top - t.top) < 0.5 && (!snapB || !snapB.visible),
+          `long-press without a drag: nothing moved and no preview (today at ${Math.round(still.left)},${Math.round(still.top)})`);
+        await tap(...outside(g));
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+
+        // 4c. a top-row card's tools.
+        const a = g.cards['ado-builds'];
+        await longpress(a.left + a.width / 2, a.top + a.height / 2);
+        await waitFor('edit mode', editing);
+        await sleep(300);
+        const tools = await rectOf('.edit-tools');
+        const mv = await rectOf('.edit-move');
+        const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className || null, [mv.left + mv.width / 2, mv.top + mv.height / 2]);
+        check(tools.top >= 0 && tools.left >= 0 && tools.left + tools.width <= g.vw && hit === 'edit-move',
+          `top-row card: the tools are inside the viewport (top ${Math.round(tools.top)}; a touch on ✥ hits ${hit})`);
+        await shot(page, 'top-row-tools');
+        await tap(...outside(g));
+        await waitFor('edit mode to end', async () => !(await editing()));
       }
       await ctx.close();
 

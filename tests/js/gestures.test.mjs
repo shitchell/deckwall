@@ -70,11 +70,30 @@ test('holding still fires longpress while held; the release adds nothing', () =>
   assert.equal(out.length, 1);
 });
 
+test('gestures carry the pointer id; a timer longpress says the finger is still down', () => {
+  const { r, out, timers } = rec();
+  r.down({ id: 7, x: 10, y: 10, t: 0 });
+  timers.advance(600);
+  assert.equal(out[0].type, 'longpress');
+  assert.equal(out[0].pointerId, 7);
+  assert.equal(out[0].held, true, 'fired from the timer: the pointer is still down');
+  // The same pointer then drags far and fast (a long-press drag): nothing else is emitted.
+  r.move({ id: 7, x: 200, y: 10, t: 650 });
+  r.up({ id: 7, x: 200, y: 10, t: 700 });
+  assert.equal(out.length, 1);
+  r.down({ id: 8, x: 10, y: 10, t: 1000 });
+  r.up({ id: 8, x: 10, y: 10, t: 1050 });
+  assert.equal(out[1].type, 'tap');
+  assert.equal(out[1].pointerId, 8);
+  assert.ok(!out[1].held, 'a tap is emitted at release');
+});
+
 test('longpress is recognised at release when no timer fired (late up)', () => {
   const { r, out } = rec({ setTimeout: () => 0, clearTimeout: () => {} });
   r.down({ id: 1, x: 10, y: 10, t: 0 });
   r.up({ id: 1, x: 12, y: 10, t: 700 });
   assert.deepEqual(out.map((g) => g.type), ['longpress']);
+  assert.ok(!out[0].held, 'recognised at release: the finger is already up');
 });
 
 test('moving beyond the slop cancels tap and longpress', () => {

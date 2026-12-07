@@ -8,9 +8,14 @@
 // While ✥ is dragged, a dashed outline (.edit-snap) shows the place the card will drop
 // into. A resize edge stops at a neighbour or the grid's edge (resizeClamped).
 //
+// Long-press then drag: when edit mode is entered by a long-press whose finger is still
+// down (enter(id, {pointerId, x, y})), that finger moves the card as ✥ does, once it has
+// moved TAP_SLOP_PX; lifted without moving, it is plain edit mode. Both use beginMove.
+//
 // The frame, its edges, the snap outline and the scrim are chrome ([data-chrome]): the gesture recogniser
 // ignores them, and touch-action: none keeps the browser from panning mid-drag.
-import { cellAt, snapCorner, resizeClamped, movePlace, layoutFromRects } from './editlayout.js';
+import { cellAt, moveDrop, resizeClamped, layoutFromRects } from './editlayout.js';
+import { TAP_SLOP_PX } from './gestures.js';
 
 const EDGES = ['top', 'right', 'bottom', 'left'];
 
@@ -27,7 +32,9 @@ function mk(tag, cls, text) {
  * createEditMode({store, send, toast, grid, cardEl, openSheet, currentDashboard})
  *   send(method, path, body) -> Promise (the API); cardEl(id) -> the card element;
  *   openSheet(id) opens the card sheet; currentDashboard() -> the shown dashboard id.
- * -> {enter(id), exit(), active() -> id | null, sync(), reapply()}
+ * -> {enter(id, handoff?), exit(), active() -> id | null, sync(), reapply()}
+ *   handoff {pointerId, x, y}: a pointer still down (a long-press at x, y) that drags
+ *   the card if it moves on.
  */
 export function createEditMode({ store, send, toast, grid, cardEl, openSheet, currentDashboard }) {
   const scrim = mk('div', 'edit-scrim');
@@ -121,15 +128,20 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     }
   }
 
+  // Room the ✥ / ⋯ tools need above the frame (chrome.css .edit-tools: 44 px buttons
+  // centred on the top edge); a frame nearer the viewport's top gets them inside.
+  const TOOLS_ROOM_PX = 24;
+
   /** Put the frame over the card (after layout changes, scrolls, rotation). */
   function sync() {
     // Mid-move the card and frame share a transform; re-measuring the (moved) card here
     // would add the offset twice and throw the frame off the card.
-    if (!id || (drag && drag.kind === 'move')) return;
+    if (!id || (drag && drag.kind === 'move' && !drag.pending)) return;
     const el = cardEl(id);
     if (!el) return exit();
     const r = el.getBoundingClientRect();
     Object.assign(frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    frame.classList.toggle('tools-inside', r.top < TOOLS_ROOM_PX);
   }
 
   /**
@@ -158,7 +170,7 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     }
   }
 
-  function enter(cardId) {
+  function enter(cardId, handoff) {
     if (settings().layoutEdit?.enabled === false) return toast('layout editing is off (settings: layoutEdit)');
     const s = load();
     if (!s || !(cardId in s.place)) return toast('this card has no place on the dashboard');
@@ -169,11 +181,16 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     for (const el of document.querySelectorAll('.card.edit-target')) el.classList.remove('edit-target');
     cardEl(id)?.classList.add('edit-target');
     scrim.hidden = frame.hidden = false;
+    if (handoff && handoff.pointerId != null) {
+      sync(); // now: a move drag stops sync() until it ends
+      beginMove(handoff.pointerId, handoff.x, handoff.y, true);
+    }
     requestAnimationFrame(sync);
   }
 
   function exit() {
     if (!id) return;
+    if (drag && drag.kind === 'move') stopMove();
     cardEl(id)?.classList.remove('edit-target');
     id = null;
     state = null;
@@ -194,12 +211,19 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     el.addEventListener('touchstart', holdTouch, { passive: false });
     el.addEventListener('touchmove', holdTouch, { passive: false });
   }
+  // A long-press drag starts on the card itself (a pan-y area, maybe a scrolling body),
+  // so the grid needs the same. Chromium picks a touch sequence's blocking listeners when
+  // it starts, so this one is always there and only checks a flag.
+  grid.addEventListener('touchmove', (e) => {
+    if (drag && drag.handoff && e.cancelable) e.preventDefault();
+  }, { passive: false });
 
   // ---- resize: drag an edge -----------------------------------------------------
   for (const e of edges) {
     e.addEventListener('pointerdown', (ev) => {
       if (!id) return;
       ev.preventDefault();
+      if (drag && drag.kind === 'move') stopMove(); // a second finger: the new drag wins
       e.setPointerCapture(ev.pointerId);
       drag = { kind: 'resize', edge: e.dataset.edge, pointer: ev.pointerId, start: { ...state.place }, next: null };
     });
@@ -227,49 +251,88 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     e.addEventListener('pointercancel', end);
   }
 
-  // ---- move: hold and drag ✥ ----------------------------------------------------
-  moveBtn.addEventListener('pointerdown', (ev) => {
-    if (!id) return;
-    ev.preventDefault();
-    moveBtn.setPointerCapture(ev.pointerId);
+  // ---- move: hold and drag ✥, or a long-press that drags on ---------------------
+  /**
+   * Start a move drag for pointer `pointer`, which went down at (x0, y0). `handoff`: the
+   * pointer came from a long-press on the card (not ✥): it is followed at the document,
+   * and the card only starts moving once the finger has moved TAP_SLOP_PX.
+   */
+  function beginMove(pointer, x0, y0, handoff = false) {
     const r = cardEl(id).getBoundingClientRect();
-    drag = { kind: 'move', pointer: ev.pointerId, x0: ev.clientX, y0: ev.clientY, rect: r, next: null };
+    drag = { kind: 'move', pointer, x0, y0, rect: r, next: null, pending: handoff, handoff };
+    if (handoff) {
+      document.addEventListener('pointermove', moveTo);
+      document.addEventListener('pointerup', endMove);
+      document.addEventListener('pointercancel', endMove);
+    } else startMoving();
+  }
+
+  function startMoving() {
+    drag.pending = false;
     frame.classList.add('moving');
     cardEl(id).classList.add('edit-moving');
-  });
-  moveBtn.addEventListener('pointermove', (ev) => {
+  }
+
+  function moveTo(ev) {
     if (!drag || drag.kind !== 'move' || ev.pointerId !== drag.pointer) return;
+    // A mouse released where we never heard it (outside the window): drop here.
+    if (ev.pointerType === 'mouse' && !(ev.buttons & 1)) return endMove(ev);
     const dx = ev.clientX - drag.x0;
     const dy = ev.clientY - drag.y0;
+    if (drag.pending) {
+      if (Math.hypot(dx, dy) < TAP_SLOP_PX) return;
+      startMoving();
+    }
     const t = `translate(${dx}px, ${dy}px)`;
     cardEl(id).style.transform = t;
     frame.style.transform = t;
-    // Where the card lands: its top-left corner (outside its margin, on the track lines)
-    // snapped to the nearest track boundary, kept inside the grid.
-    const b = box();
-    const cur = state.place[id];
-    const cell = snapCorner(drag.rect.left - b.margin + dx, drag.rect.top - b.margin + dy, b, state.grid, [cur[2], cur[3]]);
-    drag.next = movePlace(state.place, state.grid, id, cell, settings().layoutEdit?.collision || 'swap');
-    const bad = !drag.next && (cell.col !== cur[0] || cell.row !== cur[1]);
-    frame.classList.toggle('bad', bad);
-    showSnap(drag.next ? drag.next[id] : [cell.col, cell.row, cur[2], cur[3]], bad);
-  });
-  const endMove = (ev) => {
-    if (!drag || drag.kind !== 'move' || ev.pointerId !== drag.pointer) return;
-    const { next } = drag;
+    const d = moveDrop({
+      place: state.place, grid: state.grid, id, rect: drag.rect, dx, dy, box: box(),
+      collision: settings().layoutEdit?.collision || 'swap',
+    });
+    drag.next = d.next;
+    frame.classList.toggle('bad', d.bad);
+    showSnap(d.preview, d.bad);
+  }
+
+  /** Undo a move drag's visuals and listeners. -> the drag that was in progress. */
+  function stopMove() {
+    const was = drag;
     drag = null;
+    if (was.handoff) {
+      document.removeEventListener('pointermove', moveTo);
+      document.removeEventListener('pointerup', endMove);
+      document.removeEventListener('pointercancel', endMove);
+    }
     const el = cardEl(id);
-    el.style.transform = '';
-    el.classList.remove('edit-moving');
+    if (el) {
+      el.style.transform = '';
+      el.classList.remove('edit-moving');
+    }
     frame.style.transform = '';
     frame.classList.remove('moving', 'bad');
     snap.hidden = true;
-    if (next) {
+    return was;
+  }
+
+  function endMove(ev) {
+    if (!drag || drag.kind !== 'move' || ev.pointerId !== drag.pointer) return;
+    const { next } = stopMove();
+    if (next && ev.type !== 'pointercancel') {
       applyAll(next);
       save(next);
     }
     requestAnimationFrame(sync);
-  };
+  }
+
+  moveBtn.addEventListener('pointerdown', (ev) => {
+    if (!id) return;
+    ev.preventDefault();
+    if (drag && drag.kind === 'move') stopMove();
+    moveBtn.setPointerCapture(ev.pointerId);
+    beginMove(ev.pointerId, ev.clientX, ev.clientY);
+  });
+  moveBtn.addEventListener('pointermove', moveTo);
   moveBtn.addEventListener('pointerup', endMove);
   moveBtn.addEventListener('pointercancel', endMove);
 

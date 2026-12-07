@@ -17,10 +17,12 @@ export const CORNER_PX = 64;
 /**
  * createRecognizer({longPressMs, swipeMinPx, onGesture, setTimeout, clearTimeout})
  * Feed it down/move/up({id, x, y, t, primary?, target?}) and cancel(p?). It emits
- * {type: 'tap' | 'longpress' | 'swipe', dir?, x, y, target, duration}, where x/y are
+ * {type: 'tap' | 'longpress' | 'swipe', dir?, x, y, target, duration, pointerId}, where x/y are
  * (circles come from circle.js: {type: 'circle', dir: 'cw'|'ccw', x, y = the centre, r})
  * the START point (zones and the target card are judged where the finger landed).
- * Longpress fires from a timer while the finger is still down.
+ * Longpress fires from a timer while the finger is still down, with `held: true` (the
+ * action may take that pointer over, e.g. edit mode's long-press drag); nothing else
+ * is emitted for that pointer afterwards.
  */
 export function createRecognizer({
   longPressMs = 600,
@@ -48,7 +50,7 @@ export function createRecognizer({
   }
 
   function emit(type, extra = {}) {
-    onGesture({ type, x: cur.x, y: cur.y, target: cur.target ?? null, ...extra });
+    onGesture({ type, x: cur.x, y: cur.y, target: cur.target ?? null, pointerId: cur.id, ...extra });
   }
 
   function down(p) {
@@ -70,7 +72,7 @@ export function createRecognizer({
       cur.timer = null;
       if (!cur.moved) {
         cur.fired = true;
-        emit('longpress', { duration: longPressMs });
+        emit('longpress', { duration: longPressMs, held: true });
       }
     }, longPressMs);
   }
@@ -312,8 +314,14 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     return rec;
   }
 
+  // The pointer whose long-press fired while it was still down, until it is lifted: the
+  // action (edit mode) may have taken it over to drag, so that stroke is not also a
+  // circle or part of a two-finger swipe.
+  let heldPointer = null;
+
   function handle(g) {
     if (g.type === 'swipe' && circle.justCircled()) return; // that stroke was a circle
+    if (g.type === 'longpress' && g.held) heldPointer = g.pointerId;
     const target = g.target;
     const cardEl = target && target.closest ? target.closest('.card[data-card]') : null;
     const cardId = cardEl ? cardEl.dataset.card : null;
@@ -337,7 +345,10 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     } else {
       ctx = store.context({ item: null });
     }
-    ctx.gesture = { type: g.type, dir: g.dir ?? null, zones: g.zones, fingers: g.fingers ?? 1 };
+    ctx.gesture = {
+      type: g.type, dir: g.dir ?? null, zones: g.zones, fingers: g.fingers ?? 1,
+      x: g.x, y: g.y, pointerId: g.pointerId ?? null, held: !!g.held,
+    };
     const hit = dispatch(g, { itemRules, cardRules, globalRules: settings().gestures, ctx });
     if (hit) run(hit.do, ctx, { trusted: hit.trusted });
   }
@@ -350,9 +361,9 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
   // follows the fingers live (pager.js) instead of switching on release.
   const inChrome = (t) => !!(t && t.closest && t.closest('[data-chrome], dialog'));
   document.addEventListener('touchstart', (e) => {
-    if (e.touches.length === 2) {
+    if (e.touches.length === 2 && heldPointer == null) {
       two = { starts: pts2(e), t0: e.timeStamp, last: pts2(e), target: e.target, paging: false, decided: false };
-    } else if (e.touches.length > 2) two = null;
+    } else if (e.touches.length > 1) two = null;
   }, { passive: true, capture: true });
   document.addEventListener('touchmove', (e) => {
     if (!two || e.touches.length !== 2) return;
@@ -382,7 +393,7 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     const at = two.starts[0];
     const target = two.target;
     two = null;
-    if (s && !(target && target.closest && target.closest('[data-chrome], dialog'))) {
+    if (s && heldPointer == null && !(target && target.closest && target.closest('[data-chrome], dialog'))) {
       handle({ type: 'swipe', fingers: 2, dir: s.dir, x: at.x, y: at.y, target });
     }
   }, { passive: true, capture: true });
@@ -400,6 +411,7 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
       usesCircle(settings().gestures) ||
       Object.values(store.get('config.cards') || {}).some((c) => usesCircle(c && c.on)),
     onCircle: (c) => {
+      if (heldPointer != null) return; // a long-press (drag), not a circle
       const target = document.elementFromPoint(c.x, c.y) || c.target;
       if (target && target.closest && target.closest('[data-chrome], dialog')) return;
       handle({ type: 'circle', dir: c.dir, x: c.x, y: c.y, r: c.r, target });
@@ -416,12 +428,22 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
 
   document.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.isPrimary) heldPointer = null; // a new first finger: any earlier up was lost
     if (ignored(e)) return;
     recognizer().down(pt(e));
   });
   document.addEventListener('pointermove', (e) => rec && rec.move(pt(e)));
-  document.addEventListener('pointerup', (e) => rec && rec.up(pt(e)));
-  document.addEventListener('pointercancel', (e) => rec && rec.cancel(pt(e)));
+  const lifted = (e) => {
+    if (e.pointerId === heldPointer) heldPointer = null;
+  };
+  document.addEventListener('pointerup', (e) => {
+    if (rec) rec.up(pt(e));
+    lifted(e);
+  });
+  document.addEventListener('pointercancel', (e) => {
+    if (rec) rec.cancel(pt(e));
+    lifted(e);
+  });
   document.addEventListener('click', (e) => {
     const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
     if (!a || !a.closest('#grid, .chrome-show')) return;

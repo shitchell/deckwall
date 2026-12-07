@@ -1431,6 +1431,20 @@ drafting the design are in its decision record.
 * **Rationale**: user rationale TBD. Claude's: CSS grid gaps are per track, so a fine grid's gaps alone can overflow the screen and its rows collapse to 0 px (the probe above); margins scale with the number of *cards*, not tracks, and give identical geometry for every layout that already fit, so nothing else moves. With gap-free tracks the editor's geometry is exact and simple (one pitch per axis), which removes the drift between the finger and the drop; nearest-boundary snapping plus a preview makes the landing place visible instead of inferred. Clamping keeps the edge monotonic under jitter, where reverting made it jump by the whole drag.
 * **Source**: `app/ui/css/base.css` (`#grid`, `#peek`, `.card.focused`, bare), `app/ui/css/chrome.css` (`.edit-snap`), `app/ui/js/editlayout.js`, `app/ui/js/editmode.js`, `app/ui/js/app.js`; `tests/js/editlayout.test.mjs`, `tests/e2e/edit-layout.mjs`; `docs/config.md` ("Dashboards")
 
+### Long-press then drag moves a card; the edit tools stay on-screen for a top-row card
+* **Status**: Accepted
+* **Context**: Shaun, 2026-12-07: "it would be nice if i could long hold and instantly start dragging, not long hold, then grab/drag the move/drag icon at the top". Before this, a long-press entered edit mode and the finger had to lift and grab ✥ to move the card. Separately, a top-row card's ✥ / ⋯ tools sat above its frame, partly off the top of the screen.
+* **Decision**:
+  - A long-press whose finger is still down hands that pointer to edit mode. The recogniser's gestures carry `pointerId`, and a long-press fired by the timer (finger down) carries `held: true`; `ctx.gesture` gets `pointerId`, `x`, `y` and `held`. The `{"edit": "card"}` action passes `{pointerId, x, y}` to `edit.enter` only for such a long-press; other gestures and actions are unchanged.
+  - Once that finger has moved `TAP_SLOP_PX` (10 px), the card follows it exactly as a ✥ drag does (one shared `beginMove`; `moveDrop` in `editlayout.js`), with the snap preview, the same `movePlace` / collision rules and `save`. On release the card drops and edit mode stays open. Lifted without moving, it is plain edit mode. ✥ works as before.
+  - The handed-over pointer is followed by document-level listeners, removed on drop, cancel or exit. A non-passive `touchmove` listener on `#grid`, installed once and gated by a flag, calls `preventDefault()` during that drag, for the K88 WebView's mid-drag `pointercancel` (see the 2026-12-04 follow-up above).
+  - While a long-press's pointer is held, its stroke is not also a circle or part of a two-finger swipe (`gestures.js` `heldPointer`).
+  - A move drag ended by `pointercancel` drops nothing (it used to save the last preview).
+  - A frame whose top is within 24 px of the viewport's top gets its tools just inside its top edge (`.edit-frame.tools-inside`).
+* **Decided by**: Shaun (the ask); orchestrator (Claude) for the mechanics: the handoff, the slop, edit mode staying open after the drop, the cancel behaviour and the in-frame tools.
+* **Rationale**: user rationale TBD. Claude's: handing the live pointer to the existing move drag gives the long-press-and-drag Shaun asked for without a second drag implementation, and the slop keeps a still long-press meaning "edit mode" as before. Leaving edit mode open after the drop lets a move be followed by a resize without another long-press.
+* **Source**: `app/ui/js/gestures.js`, `app/ui/js/actions.js`, `app/ui/js/app.js`, `app/ui/js/editmode.js`, `app/ui/js/editlayout.js` (`moveDrop`), `app/ui/css/chrome.css` (`.tools-inside`); `tests/js/gestures.test.mjs`, `tests/js/actions.test.mjs`, `tests/js/editlayout.test.mjs`, `tests/e2e/edit-layout.mjs`
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"

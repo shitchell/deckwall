@@ -761,7 +761,7 @@ the keys above plus
 | `data` | the card's source value |
 | `source.id`, `source.state`, `source.error`, `source.at` | the card's source status |
 | `item` | the tapped list/table element (gestures) |
-| `gesture.type`, `gesture.dir`, `gesture.zones` | in gesture rules |
+| `gesture.type`, `gesture.dir`, `gesture.zones` | in gesture rules (also `gesture.x`, `gesture.y`: the start point; `gesture.held`: a long-press whose finger is still down) |
 
 **Webhook and event filters** (`webhooks.when`, `/api/events?when=`): the event itself
 (`type`, `id`, `at` and its fields).
@@ -793,7 +793,7 @@ Thresholds: `settings.longPressMs`, `settings.swipeMinPx`; a swipe must finish i
 | swipe left from the right edge | nothing focused | open the drawer |
 | circle | anywhere | open the drawer |
 | tap | on an unfocused card | `focus` |
-| long-press | on a card | layout edit mode (`{"edit": "card"}`); its ⋯ opens the card's sheet |
+| long-press | on a card | layout edit mode (`{"edit": "card"}`); keep the finger down and drag to move the card; its ⋯ opens the card's sheet |
 | tap | a card is focused, tap elsewhere | `unfocus` |
 
 A focused card (zoom mode) keeps at least `settings.focus.margin` px (min 48) clear all
@@ -816,7 +816,7 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `"dismiss-show"` | dismiss the active show overlay |
 | `"expand"` | from a row (`items.on`): show / hide the card's `items.detail` under that row (below) |
 | `{"menu": "global" \| ID}` | open the drawer, or the [menu](#menus) `ID` in the bottom sheet (`card` is the card sheet) |
-| `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`), ⋯ opens its sheet, a tap outside ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen) |
+| `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`); from a long-press, dragging on without lifting the finger moves the card directly (edit mode stays open after the drop), ⋯ opens its sheet, a tap outside ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen) |
 | `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
 | `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
 | `{"action": NAME, "args": {...}, "toast": TEXT}` | invoke the card source's action; `args` are templates; `toast` (optional template) is shown only when the action succeeded (a failure toasts its error) |
