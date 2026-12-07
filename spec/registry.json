@@ -70,6 +70,8 @@
     "--motion-fast": {"label": "Quick animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "120ms", "help": "Presses, ripples and small changes (0ms turns them off)"},
     "--motion-medium": {"label": "Animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "250ms", "help": "Menus, sheets and focusing a card"},
     "--motion-slow": {"label": "Slow animation time", "group": "Motion", "type": "duration", "level": "advanced", "default": "400ms", "help": "The drawer and large transitions"},
+    "--spin-duration": {"label": "Spinner speed", "group": "Motion", "type": "duration", "level": "advanced", "default": "2s", "help": "One turn of the in-progress spinner in tables (longer = calmer)"},
+    "--pulse-duration": {"label": "Background-work pulse", "group": "Motion", "type": "duration", "level": "advanced", "default": "1.6s", "help": "One fade of the background-work mark in tables (e.g. a Claude session's subagents)"},
     "--ease": {"label": "Animation easing", "group": "Motion", "type": "select", "level": "advanced", "default": "cubic-bezier(0.2, 0, 0, 1)", "options": [{"value": "cubic-bezier(0.2, 0, 0, 1)", "label": "Smooth"}, {"value": "ease", "label": "Ease"}, {"value": "ease-in-out", "label": "Ease in and out"}, {"value": "linear", "label": "Linear"}], "help": "How animations speed up and slow down"},
     "--cue-fade": {"label": "Update highlight fade time", "group": "Motion", "type": "duration", "level": "advanced", "default": "30s", "help": "How long an update highlight takes to fade; each cue sets its own time, so this is only the fallback"},
 

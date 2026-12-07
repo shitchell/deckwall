@@ -207,7 +207,7 @@ them all. (`needs_you` is gone: it was dropped, not kept at 0, so a card that st
 `state_at`, or `started` if there is none. `agents` is the number of running subagents.
 `project` is the last part of `cwd`, `~` for the home directory, or `?` if the marker has no
 `cwd`. `status` is `running` for `working`, `background` for `subagents` and `idle` for
-`idle`, so a `table` column of type `status` shows a spinner, a slower dotted spinner, or a
+`idle`, so a `table` column of type `status` shows a spinner, a pulsing two-squares mark, or a
 quiet `–`. A missing markers dir gives zero counts, not an error.
 
 **Last message.** Each row also has `last_text`, Claude's most recent message in that

@@ -42,6 +42,10 @@
   --motion-fast: 120ms;
   --motion-medium: 250ms;
   --motion-slow: 400ms;
+  /* One turn of a table's in-progress spinner (status busy). */
+  --spin-duration: 2s;
+  /* One fade (in or out) of the background-work marker (status background). */
+  --pulse-duration: 1.6s;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   /* Update cues (js/cues/): the highlight wash, the accent at low alpha (no color-mix()
      on Chromium 106, so themes with another accent set their own), and its fade time
@@ -821,16 +825,47 @@ body[data-focus-mode] .card.focused.magnify {
 .view-table .status.busy {
   border: 0.18em solid rgba(127, 127, 127, 0.35);
   border-top-color: var(--accent);
-  animation: table-spin 0.9s linear infinite;
+  animation: table-spin var(--spin-duration) linear infinite;
 }
 
-/* In progress elsewhere (in the background, e.g. a session's subagents): the same
-   spin, but a dotted ring at a third of the speed, so it reads as busy without
-   competing with the foreground spinner. Still transform-only. */
+/* In progress elsewhere (in the background, e.g. a session's subagents): a different
+   mark entirely, two overlapping squares (like U+29C9, drawn in CSS because Android 6's
+   fonts lack it) in the accent colour, slowly fading in and out. Only opacity animates,
+   so it stays on the compositor. */
 .view-table .status.background {
-  border: 0.18em dotted rgba(127, 127, 127, 0.55);
-  border-top-color: var(--accent);
-  animation: table-spin 2.7s linear infinite;
+  position: relative;
+  border-radius: 0;
+  animation: table-pulse var(--pulse-duration) ease-in-out infinite alternate;
+}
+
+.view-table .status.background::before,
+.view-table .status.background::after {
+  content: "";
+  position: absolute;
+  width: 0.72em;
+  height: 0.72em;
+  border: 0.13em solid var(--accent);
+  border-radius: 0.12em;
+  box-sizing: border-box;
+}
+
+.view-table .status.background::before {
+  left: 0.08em;
+  top: 0.08em;
+}
+
+.view-table .status.background::after {
+  right: 0.08em;
+  bottom: 0.08em;
+}
+
+@keyframes table-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
 }
 
 @keyframes table-spin {

@@ -6,8 +6,8 @@
 // display order changes: data-item stays the row's index in the source value (gestures
 // map it back) and data-key its own itemKey, so expand, taps and cues hit the same row.
 // Column types (default: plain text):
-//   status  a ✓ / ✗ / ! / – badge, a spinner while busy, or a slower dotted spinner
-//           while the work runs elsewhere, in the background (see statusKind)
+//   status  a ✓ / ✗ / ! / – badge, a spinner while busy (--spin-duration), or a pulsing
+//           two-squares mark while the work runs elsewhere, in the background (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
 //   icon    an icon (icons.js) per value: {icons: {value: name}, colors?: {value: css},

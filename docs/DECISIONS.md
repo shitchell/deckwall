@@ -1470,6 +1470,14 @@ drafting the design are in its decision record.
   - The `background` spinner differs from `busy` by shape (dotted) and pace (2.7 s per turn) rather than colour alone, and animates only `transform`, for the K88's Adreno 405. No new CSS variable, so no registry entry.
 * **Source**: dotfiles `packages/claude/.claude/hooks/session-live.sh` (+ `session-live.test.sh`); `examples/satellite-work/plugins/claude_sessions.py`, `tests/test_claude_sessions_plugin.py`; `app/ui/js/views/table.js`, `app/ui/css/base.css`, `tests/js/views.test.mjs`; `docs/satellites.md`, `docs/config.md`
 
+### Background work is a pulsing two-squares mark; the busy spinner is calmer and themable
+* **Status**: Accepted
+* **Context**: The `background` status kind (a Claude session's subagents) was a slower dotted spinner, too close to `busy`'s. Asked whether the two differ only by speed, Shaun: "yeah, i think a different glyph entirely. i can dig the one you proposed :) i might have it pulse some color? and honestly, i might do that for the parent agent. or at least slow down the current \"parent is working\" indicator. its speed gives me anxiety xD"
+* **Decision**: `background` draws two overlapping accent squares (like U+29C9 ⧉, in CSS) fading between full and 30% opacity every `--pulse-duration` (1.6s). `busy` keeps its ring but turns once per `--spin-duration`, default 2s (was 0.9s). Both are registered advanced theme variables (Motion).
+* **Decided by**: Shaun (a different glyph, a colour pulse, a slower spinner); the drawing and the defaults are the orchestrator's (Claude's).
+* **Rationale**: Shaun's, quoted above (the old spinner's speed "gives me anxiety"). Claude's: the glyph is drawn in CSS because Android 6's fonts lack U+29C9 (other symbols already show as empty boxes on the K88); the pulse animates opacity only, so it stays on the compositor; the speeds are theme variables per the "ask → config" rule, so either can be tuned without code.
+* **Source**: `app/ui/css/base.css` (`.view-table .status.busy`, `.status.background`, `:root`); `spec/registry.json`; `app/ui/js/views/table.js` (comment)
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"
