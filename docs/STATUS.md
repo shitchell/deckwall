@@ -46,7 +46,7 @@ Shaun's list, verbatim, with notes on what already exists:
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.
 - Verified on the device's server: forwarded Jira transitions work from the kiosk (loopback); from the LAN without a login they get 403 (the new remote-write guard).
-- **Not yet checked by hand on the tablet:** the panels, the expand animation, and how Fully handles the viewer's iframe (Jira and ADO likely refuse framing, so use "Send to libre" or "Open in browser"). Sending links to libre works (2026-12-06) through `bin/deckwall-browser` as the satellite's `open.command`.
+- *(Checked by Shaun 2026-12-07)* The Jira and ADO row actions work. The in-app viewer can't show Jira or ADO: the frame fails with `net::ERR_BLOCKED_BY_RESPONSE` (the sites forbid framing), so use "Send to libre" or "Open in browser" for them. Sending links to libre works (2026-12-06) through `bin/deckwall-browser` as the satellite's `open.command`.
 
 **Dashboard pager: optimise later** (Shaun, 2026-12-04: "a little noticeably laggy but acceptable. I'd like to play with more of this in the future and see what we can do to optimize it")
 - Measure first: log frame times during a drag (the fps overlay's data) to the server, with blur on/off and keep/solid, on the K88.
@@ -63,7 +63,7 @@ Shaun's list, verbatim, with notes on what already exists:
 - The old home stand-in (`127.0.0.1:8088`, `~/.local/share/deckwall-home`) is no longer running (gone by 2026-12-06) and isn't needed: the tablet is the home node. Its data dir is left in place.
 
 **Data**
-- **The ADO work items card is empty**, because nothing in ADO is assigned to you (you track work in Jira). To fill it, give the satellite's `ado-items` source a different `wiql`.
+- *(Closed 2026-12-07)* The ADO work items card: Shaun removed it from the dashboard long ago.
 - **This laptop's `~/.config/jira/config` token is stale.** It differs from the work laptop's `JIRA_TOKEN`. Left unchanged.
 
 **Decisions**
