@@ -23,7 +23,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention) |
-| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
+| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, needs_you, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
@@ -151,8 +151,8 @@ needs no secrets and makes no network calls.
 **What it reads.** The live markers that the dotfiles hook `session-live.sh` writes, one per
 session process: `~/.claude/live/<session>.<pid>.live`, holding `key=value` lines
 (`session_id`, `claude_pid`, `started`, `cwd`, `model`, `tmux`, ...). It also needs the
-`state=`, `state_at=` and `agents=` lines that the hook's `state` subcommand writes. `state`
-is one of three things the hooks can observe:
+`state=`, `state_at=`, `agents=` and `needs=` lines that the hook's `state` subcommand
+writes. `state` is one of three things the hooks can observe:
 
 | `state` | meaning |
 |---|---|
@@ -168,18 +168,46 @@ the running subagents' ids. The hook events:
   the parent's state.
 - `SubagentStart` adds the subagent's id to `agents=` and turns `idle` into `subagents`;
   `SubagentStop` removes it, and turns `subagents` into `idle` when none are left.
-- `Stop` and `Notification` (the parent stopped, or is waiting on a prompt) set
-  `subagents` if any are running, else `idle`. `Stop` also drops stale ids: if its
-  `background_tasks` list holds no running agent task, `agents=` is cleared.
+- `Stop` and `Notification` `idle_prompt` (the parent stopped) set `subagents` if any are
+  running, else `idle`. `Stop` also drops stale ids: if its `background_tasks` list holds no
+  running agent task, `agents=` is cleared.
 - `start` sets `idle`, so a fresh session waits for its first prompt.
 
-There is no "needs you" state. A session whose turn ended may or may not be waiting on you,
-and the hooks can't tell which; see the decision in `docs/DECISIONS.md`.
+**Needs you.** `needs=` is a flag over the state: who is waiting on you right now, as a
+comma-separated set of origins, `main` (the session itself) or a subagent's `agent_id`.
+While it is non-empty the row's `state` is `needs-you`; the marker's `state=` is still kept
+underneath, so when the flag clears the row goes back to the right state. Only two things
+that the hooks can observe set it:
+
+- a question on screen: `PreToolUse` for `AskUserQuestion` (subagents can't ask questions,
+  so this origin is always `main`);
+- a prompt: `Notification` `permission_prompt`, `elicitation_dialog`,
+  `elicitation_url_dialog` or `agent_needs_input` (origin: the payload's `agent_id`, else
+  `main`).
+
+An origin clears on its next sign of life: `main` on the main session's `PostToolUse` or
+`Stop`; a subagent on its own `PostToolUse` or its `SubagentStop`. `UserPromptSubmit` clears
+every origin (you typed, so you're there). A set rather than one slot, so with parallel
+subagents the row needs you while any of them waits. `state_at` is when the shown state last
+changed: setting or clearing the flag moves it; a change of `state=` while the flag is set
+does not.
+
+Known limits:
+- Claude Code has no "permission granted" hook. After you approve a prompt, the row still
+  says `needs-you` until that tool's `PostToolUse` (so a long command shows it for its whole
+  run), or until the next `Stop`.
+- A tool that fails after approval fires `PostToolUseFailure`, not `PostToolUse`, so the flag
+  waits for the next tool or `Stop`. A question dismissed with Esc interrupts the turn
+  (no `Stop`); the flag waits for your next prompt.
+- Whether a subagent's `Notification` carries its `agent_id` is not verified. If it doesn't,
+  its prompt is filed under `main` and clears on the main session's next `PostToolUse`,
+  `Stop` or prompt, not on the subagent's.
 
 **Prerequisite:** the hook must have that `state` subcommand and those hook entries in
-`~/.claude/settings.json`. A marker with no `state=`, an unknown one, or `needs-you` (from the
-older hook, where it only meant "stopped") counts as `idle`, with `since` = `started` when
-there is no `state_at=`. A marker with no `agents=` has `agents` 0.
+`~/.claude/settings.json`. A marker with no `state=`, an unknown one, or `state=needs-you`
+(from the hook before 2026-12-07, where it only meant "stopped") counts as `idle`, with
+`since` = `started` when there is no `state_at=`. A marker with no `agents=` has `agents` 0;
+one with no `needs=` is not flagged.
 
 **Liveness.** A marker counts only if all three checks pass:
 
@@ -213,14 +241,14 @@ it costs nothing extra. CLI sessions are always shown.
 **Read-only.** The plugin never deletes or edits markers. The markers left by crashed
 sessions are what session recovery (`session-live.sh list`) uses.
 
-**Output.** `working`, `subagents` and `idle` count the items in each state; `total` counts
-them all. (`needs_you` is gone: it was dropped, not kept at 0, so a card that still tests
-`data.needs_you` sees nothing.) The items are sorted most recent `since` first. `since` is
+**Output.** `working`, `subagents`, `idle` and `needs_you` count the items in each shown
+state (a flagged row counts only in `needs_you`); `total` counts them all. The items are
+sorted most recent `since` first; `needs-you` rows are not pulled to the top. `since` is
 `state_at`, or `started` if there is none. `agents` is the number of running subagents.
 `project` is the last part of `cwd`, `~` for the home directory, or `?` if the marker has no
-`cwd`. `status` is `running` for `working`, `background` for `subagents` and `idle` for
-`idle`, so a `table` column of type `status` shows a spinner, a pulsing two-squares mark, or a
-quiet `–`. A missing markers dir gives zero counts, not an error.
+`cwd`. `status` is `running` for `working`, `background` for `subagents`, `idle` for
+`idle` and `warn` for `needs-you`, so a `table` column of type `status` shows a spinner, a
+pulsing two-squares mark, a quiet `–`, or an amber `!`. A missing markers dir gives zero counts, not an error.
 
 **Last message.** Each row also has `last_text`, Claude's most recent message in that
 session, and `last_at`, that message's ISO timestamp. The plugin reads the transcript JSONL
@@ -271,10 +299,9 @@ missing. Sorting on it puts the most recently active sessions first.
 
 **Known limitations:**
 
-- No hook fires when a permission is *granted*. A permission prompt's `Notification` sets
-  `idle` (or `subagents`), and the state goes back to `working` only at the tool's
-  `PostToolUse`. So after an approval, a long-running tool still shows `idle` until it
-  finishes.
+- No hook fires when a permission is *granted*: after an approval the row shows `needs-you`
+  until the tool's `PostToolUse` (see "Needs you" above for this and the flag's other
+  limits).
 - `Stop`'s `background_tasks` entries have a `type`, but the value for a background subagent
   hasn't been seen live. The hook treats an entry as a running subagent when its `status` is
   not a finished word (`completed`, `failed`, `killed`, ...) and its `type` mentions
@@ -334,7 +361,9 @@ and "Focused overlays" in [config.md](config.md)):
 ```
 
 Rows change whenever Claude writes a message (`last_text`, `last_at`), but the cue rule
-still fires only when a row's `state` changes to `idle`.
+still fires only when a row's `state` changes to `idle`. A rule for the needs-you flag has
+the same shape, `row.state == 'needs-you' && 'state' in change.fields`, and a chip can read
+`data.needs_you`.
 
 ### Secrets
 

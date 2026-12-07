@@ -1,18 +1,25 @@
 """claude-sessions: count and list the live Claude Code sessions on this machine.
 
 Reads the live markers that ~/.claude/hooks/session-live.sh writes
-(~/.claude/live/<session>.<pid>.live: key=value lines, plus state=, state_at= and
-agents= from its `state` subcommand). Read-only: never deletes markers (the crashed
+(~/.claude/live/<session>.<pid>.live: key=value lines, plus state=, state_at=,
+agents= and needs= from its `state` subcommand). Read-only: never deletes markers (the crashed
 ones are what session recovery uses).
 
 state is one of three observable states: working (the parent session is mid-turn),
 subagents (its turn ended but subagents it started still run) or idle. The parent
 wins: parent working with subagents running is working. A marker from the older
-hook says needs-you, which only meant "stopped", so it reads as idle, as does a
-missing or unknown state. agents is the number of running subagent ids in agents=.
+hook says state=needs-you, which only meant "stopped", so it reads as idle, as does
+a missing or unknown state. agents is the number of running subagent ids in agents=.
+
+needs= is a flag over that state: the origins waiting on the user (main, or a
+subagent's agent_id) because a question (AskUserQuestion) or a permission / input
+prompt is on screen. While it is non-empty the row's state is needs-you; the
+marker's state= is still kept underneath, so the row goes back to it when the flag
+clears. state_at (since) is when the shown state last changed, flag included.
+
 status maps state to a word the table view's `status` column type understands:
 working -> running (spinner), subagents -> background (the dimmer spinner),
-idle -> idle (a quiet dash).
+idle -> idle (a quiet dash), needs-you -> warn (the amber !).
 
 A marker counts only while its process is alive and is the same process:
   1. /proc/<pid> exists;
@@ -82,6 +89,8 @@ OPTIONS = {
 COMMS = ("claude", "claude.exe", "node")
 TOLERANCE = 60.0
 STATUS = {"working": "running", "subagents": "background", "idle": "idle"}
+NEEDS = "needs-you"  # the shown state while needs= is non-empty
+NEEDS_STATUS = "warn"
 WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
 HEAD = 64 * 1024  # head bytes to scan for the first prompt and early titles
 NAME_CHARS = 60
@@ -397,6 +406,8 @@ def collect(
         via = "rc" if is_remote_control(pid, proc) else "cli"
         state = m.get("state")
         state = state if state in STATUS else "idle"  # legacy needs-you, missing
+        if any(o for o in (m.get("needs") or "").split(",")):
+            state = NEEDS
         project = _project(m.get("cwd"), home)
         since = m.get("state_at") or m.get("started")
         text, at, name, updated = "", None, project, since
@@ -430,7 +441,7 @@ def collect(
                 "state": state,
                 "agents": len([a for a in (m.get("agents") or "").split(",") if a]),
                 # for the table view's `status` column type
-                "status": STATUS[state],
+                "status": NEEDS_STATUS if state == NEEDS else STATUS[state],
                 "since": since,
                 "updated": updated,
                 "started": m.get("started"),
@@ -449,6 +460,7 @@ def collect(
     out = {"total": len(items)}
     for state in STATUS:
         out[state] = sum(1 for r in items if r["state"] == state)
+    out["needs_you"] = sum(1 for r in items if r["state"] == NEEDS)
     out.update(host=host, items=items)
     return out
 

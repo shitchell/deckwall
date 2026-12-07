@@ -203,7 +203,7 @@ class TestShape(Base):
         self.assertEqual(
             (out["total"], out["working"], out["subagents"], out["idle"]), (4, 1, 1, 2)
         )
-        self.assertNotIn("needs_you", out)
+        self.assertEqual(out["needs_you"], 0)
         self.assertEqual(out["host"], "libre")
         # most recent since first; no state is sorted ahead of another
         self.assertEqual([r["session"] for r in out["items"]], ["s", "old", "w", "i"])
@@ -222,6 +222,76 @@ class TestShape(Base):
         self.assertEqual(rows["w"]["project"], "deckwall")
         for k in ("cwd", "model", "tmux", "host", "started", "state", "agents"):
             self.assertIn(k, rows["w"])
+
+    def test_needs_overlays_the_state(self):
+        for pid in (40, 41, 42, 43):
+            self.proc_pid(pid, "claude", 1796569000)
+        # main waits on a question while working
+        self.marker(
+            "q",
+            40,
+            "2026-12-06T10:00:00-05:00",
+            state="working",
+            state_at="2026-12-06T10:04:00-05:00",
+            agents="",
+            needs="main",
+        )
+        # two subagents wait on permission prompts after the parent stopped
+        self.marker(
+            "p",
+            41,
+            "2026-12-06T10:00:00-05:00",
+            state="subagents",
+            state_at="2026-12-06T10:08:00-05:00",
+            agents="a1,b2",
+            needs="a1,b2",
+        )
+        # an empty needs= (and a missing one) leave the state as it is
+        self.marker(
+            "w",
+            42,
+            "2026-12-06T10:00:00-05:00",
+            state="working",
+            state_at="2026-12-06T10:06:00-05:00",
+            agents="",
+            needs="",
+        )
+        self.marker(
+            "i",
+            43,
+            "2026-12-06T10:00:00-05:00",
+            state="idle",
+            state_at="2026-12-06T10:02:00-05:00",
+        )
+        out = cs.collect(self.live, self.proc, "libre", hz=HZ)
+        self.assertEqual(
+            (
+                out["total"],
+                out["working"],
+                out["subagents"],
+                out["idle"],
+                out["needs_you"],
+            ),
+            (4, 1, 0, 1, 2),
+        )
+        self.assertEqual(
+            list(out),
+            ["total", "working", "subagents", "idle", "needs_you", "host", "items"],
+        )
+        # the sort is unchanged: most recent since first, needs-you not pulled ahead
+        self.assertEqual([r["session"] for r in out["items"]], ["p", "w", "q", "i"])
+        rows = {r["session"]: r for r in out["items"]}
+        self.assertEqual(
+            [(rows[k]["state"], rows[k]["status"]) for k in ("q", "p", "w", "i")],
+            [
+                ("needs-you", "warn"),
+                ("needs-you", "warn"),
+                ("working", "running"),
+                ("idle", "idle"),
+            ],
+        )
+        self.assertEqual(rows["p"]["agents"], 2)  # agents is still the running count
+        self.assertEqual(rows["q"]["since"], "2026-12-06T10:04:00-05:00")
 
     def test_missing_or_unknown_state_is_idle_since_started(self):
         self.proc_pid(30, "claude", 1796569000)
@@ -251,6 +321,7 @@ class TestShape(Base):
                 "working": 0,
                 "subagents": 0,
                 "idle": 0,
+                "needs_you": 0,
                 "host": "libre",
                 "items": [],
             },
