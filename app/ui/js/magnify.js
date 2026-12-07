@@ -5,10 +5,10 @@
 // .margin, via base.css and chrome.js focusCss), so it is measured rather than computed
 // here: with `magnify` off the card is laid out as an expanded focus (the box), then
 // with `focused` off as a grid card (its own size). Both reads happen in one task, so
-// nothing is painted in between. CSS (base.css, `.card.focused.magnify`) then sizes the
-// card to --focus-w x --focus-h, centres it and applies `scale: var(--focus-scale)`.
+// nothing is painted in between. The size, `scale` and compensated corner radius are set
+// inline (runtime values, not theme variables); base.css `.card.focused.magnify` centres it.
 
-const PROPS = ['--focus-w', '--focus-h', '--focus-scale'];
+const PROPS = ['width', 'height', 'scale', 'border-radius'];
 const MAX_RETRIES = 10; // frames to wait for a card that isn't laid out yet
 
 /** The card's focus mode: "expand" (default), "magnify" or false. */
@@ -29,7 +29,7 @@ function clear(el) {
 }
 
 function measure(el, win) {
-  el.classList.remove('magnify');
+  clear(el); // an earlier measure's inline size would skew both reads (rotation)
   el.classList.add('focused');
   const box = el.getBoundingClientRect();
   el.classList.remove('focused');
@@ -37,9 +37,12 @@ function measure(el, win) {
   el.classList.add('focused');
   if (!(own.width > 0 && own.height > 0 && box.width > 0 && box.height > 0)) return false;
   const s = magnifyScale(own.width, own.height, box.width, box.height);
-  el.style.setProperty('--focus-w', `${own.width}px`);
-  el.style.setProperty('--focus-h', `${own.height}px`);
-  el.style.setProperty('--focus-scale', String(Math.round(s * 1000) / 1000));
+  const scale = String(Math.round(s * 1000) / 1000);
+  el.style.setProperty('width', `${own.width}px`);
+  el.style.setProperty('height', `${own.height}px`);
+  el.style.setProperty('scale', scale);
+  // divided by the scale, so the corners look as they do in the grid once scaled
+  el.style.setProperty('border-radius', `calc(var(--card-radius) / ${scale})`);
   el.classList.add('magnify');
   el.__dwMagnify = { vw: win.innerWidth, vh: win.innerHeight, tries: 0 };
   return true;

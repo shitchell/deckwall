@@ -55,9 +55,10 @@ test('syncMagnify on: measures the focus box and the grid size, sets the size an
   const el = fakeCard();
   syncMagnify(el, true, view);
   assert.ok(el.classes.has('magnify') && el.classes.has('focused'));
-  assert.equal(el.props.get('--focus-w'), '200px');
-  assert.equal(el.props.get('--focus-h'), '100px');
-  assert.equal(el.props.get('--focus-scale'), '4.5'); // min(900/200, 600/100)
+  assert.equal(el.props.get('width'), '200px');
+  assert.equal(el.props.get('height'), '100px');
+  assert.equal(el.props.get('scale'), '4.5'); // min(900/200, 600/100)
+  assert.equal(el.props.get('border-radius'), 'calc(var(--card-radius) / 4.5)');
   // measured as the expand box, then as a plain grid card
   assert.deepEqual(el.reads, ['card focused', 'card']);
 });
@@ -67,8 +68,12 @@ test('syncMagnify on again: no re-measure until the viewport changes', () => {
   syncMagnify(el, true, view);
   syncMagnify(el, true, view);
   assert.equal(el.reads.length, 2);
-  syncMagnify(el, true, { innerWidth: 680, innerHeight: 1000 }); // rotated
+  // rotated: re-measured with the old inline size cleared first
+  const seen = [];
+  el.style.removeProperty = (k) => { seen.push(k); el.props.delete(k); };
+  syncMagnify(el, true, { innerWidth: 680, innerHeight: 1000 });
   assert.equal(el.reads.length, 4);
+  assert.ok(['width', 'height', 'scale'].every((k) => seen.includes(k)), String(seen));
 });
 
 test('syncMagnify off: drops the class and the properties', () => {
@@ -88,11 +93,11 @@ test('syncMagnify: an element not laid out yet is left unscaled and retried', ()
   const el = fakeCard({ connected: false });
   const later = [];
   syncMagnify(el, true, view, (fn) => later.push(fn));
-  assert.equal(el.props.get('--focus-scale'), undefined);
+  assert.equal(el.props.get('scale'), undefined);
   assert.ok(!el.classes.has('magnify'));
   assert.equal(later.length, 1);
   el.isConnected = true; // now it lays out
   later[0]();
   assert.ok(el.classes.has('magnify'));
-  assert.equal(el.props.get('--focus-scale'), '4.5');
+  assert.equal(el.props.get('scale'), '4.5');
 });

@@ -360,19 +360,15 @@ body[data-focus-mode="fullscreen"] .card.focused {
 }
 
 /* card.focus = "magnify" (js/magnify.js): the card keeps its grid size and layout, centred,
-   scaled to fit the focus box. The individual `scale`/`translate` properties (Chromium
-   104+) compose with the focus-in keyframes on `transform`. The radius is divided by the
-   scale so it looks the same once scaled. Out-specifies focusCss's zoom-mode rule. */
+   scaled to fit the focus box. magnify.js sets width, height, `scale` and the radius
+   inline; the individual `scale`/`translate` properties (Chromium 104+) compose with the
+   focus-in keyframes on `transform`. Out-specifies focusCss's zoom-mode rule. */
 body[data-focus-mode] .card.focused.magnify {
   top: 50%;
   left: 50%;
   right: auto;
   bottom: auto;
-  width: var(--focus-w);
-  height: var(--focus-h);
   translate: -50% -50%;
-  scale: var(--focus-scale, 1);
-  border-radius: calc(var(--card-radius) / var(--focus-scale, 1));
 }
 
 /* ---- views (class names emitted by js/views/*.js) ---- */
