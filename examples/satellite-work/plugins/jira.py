@@ -3,7 +3,11 @@
 Secrets: ``jira_url`` (e.g. https://acme.atlassian.net), ``jira_email``,
 ``jira_token`` (an Atlassian API token; basic auth ``email:token``).
 
-Returns ``[{key, title, status, assignee, url, priority}]``. Extra Jira field
+Returns ``[{key, title, status, assignee, url, priority, category, category_name,
+updated}]``: ``category`` is the status category key (``new``, ``indeterminate`` or
+``done``), ``category_name`` its name ("To Do", "In Progress", "Done"), and ``updated``
+the last update as ISO-8601 with a ``±hh:mm`` offset (Jira sends ``-0500``, which
+browsers don't all parse). Extra Jira field
 ids in ``options.fields`` are requested too and returned raw per issue under
 ``fields``. With ``options.total``, returns ``{items: [...], total}`` instead, where
 ``total`` is every match (``POST /rest/api/3/search/approximate-count``), not just
@@ -28,7 +32,7 @@ KIND = "jira-search"
 DEFAULT_JQL = (
     "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
 )
-BASE_FIELDS = ["summary", "status", "assignee", "priority"]
+BASE_FIELDS = ["summary", "status", "assignee", "priority", "updated"]
 
 OPTIONS = {
     "jql": {"type": "string", "default": DEFAULT_JQL, "label": "JQL"},
@@ -75,6 +79,22 @@ def _name(obj, key):
     return obj.get(key) if isinstance(obj, dict) else None
 
 
+# A trailing "+hhmm" / "-hhmm" offset (Jira's), to be given its colon.
+_OFFSET_RE = re.compile(r"([+-])(\d{2})(\d{2})$")
+
+
+def iso_offset(value):
+    """Jira's ``2026-12-06T10:15:30.123-0500`` as ``...-05:00`` (ISO-8601 with a
+    colon, which ``Date.parse`` and deckwall's time sort need). Strings already in
+    that form (or ending in ``Z``, or unrecognised) pass through; empty or
+    non-string values become ``None``."""
+    if not isinstance(value, str) or not value:
+        return None
+    if "T" not in value:
+        return value
+    return _OFFSET_RE.sub(r"\1\2:\3", value)
+
+
 async def fetch(options, ctx):
     base, headers = _auth(ctx)
     extra = [f.strip() for f in str(options.get("fields") or "").split(",")]
@@ -99,6 +119,7 @@ async def fetch(options, ctx):
     out = []
     for issue in issues:
         fields = issue.get("fields") or {}
+        category = _name(fields.get("status"), "statusCategory")
         item = {
             "key": issue.get("key"),
             "title": fields.get("summary"),
@@ -106,6 +127,9 @@ async def fetch(options, ctx):
             "assignee": _name(fields.get("assignee"), "displayName"),
             "url": "%s/browse/%s" % (base, issue.get("key")),
             "priority": _name(fields.get("priority"), "name"),
+            "category": _name(category, "key"),
+            "category_name": _name(category, "name"),
+            "updated": iso_offset(fields.get("updated")),
         }
         if extra:
             item["fields"] = {f: fields.get(f) for f in extra}

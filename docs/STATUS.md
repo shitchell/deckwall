@@ -32,6 +32,8 @@ Shaun's list, verbatim, with notes on what already exists:
    - **Hand checks on the K88** (plan C8): real sessions on the card; ping and pulse within about 5 s of a turn ending; ping on the photos dashboard and the pulse on switching to `work`; each highlight style's look; no cue after a deploy reloads the screen.
    - Design and plan: `docs/plans/2026-12-06-claude-status-and-cues{-design,}.md`.
 4. "improving the jira rows to be more information dense"
+   - *(Built 2026-12-06, same branch; pending deploy)* the card `focused` overlay (a different view, columns or title while focused; [config](config.md#focused-overlay)), table `header: false`, `strong`, `nowrap`, `ellipsis` and `icon` columns, and the Jira plugin's `category`, `category_name` and `updated` fields.
+   - **To do:** copy `plugins/jira.py` to the work satellite, then change the tablet's `jira-mine` card to the compact table with a focused overlay (the example in [config](config.md#focused-overlay)).
 5. "improve the unread counter to have less dead space and be more aligned"
 6. "fixing some of the cards to not maximize if there is no benefit / adding a thing so that maximized cards zoom (e.g.: tapping on the world clock right now just fills the whole screen with a lot of dead space and a tiny clock; wouldn't be so bad if the clock zoomed in)"
    - **Exists:** tap-to-focus is the global rule `{"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"}`, and the focus modes are `zoom` and `fullscreen` (`settings.focus.mode`). Container-query sizing (`fitFontSize`, cq units) already shrinks `bignum`; the same approach could scale clock and text views up when focused.

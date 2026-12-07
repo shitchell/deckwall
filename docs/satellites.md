@@ -19,7 +19,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 
 | File | Kind | Returns |
 |---|---|---|
-| `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority}]` |
+| `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority, category, category_name, updated}]` (see [below](#jira-fields)) |
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items}` (`all`: `{teams, mail, value, label}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
@@ -211,6 +211,27 @@ or `deckwall secret set NAME` reading stdin). Never put them in config files.
 [o365 CLI](https://github.com/shitchell/o365-cli)'s sign-in (run `o365 auth login` once on
 the satellite). It refreshes an expired token itself and writes it back to the CLI's
 token file (mode 600, atomically), so both stay signed in.
+
+### Jira fields
+
+Each `jira-search` row has:
+
+| Field | From Jira | Example |
+|---|---|---|
+| `key` | `key` | `OPS-12` |
+| `title` | `fields.summary` | `Fix the thing` |
+| `status` | `fields.status.name`: the issue's actual status | `In Review` |
+| `category` | `fields.status.statusCategory.key`: one of `new`, `indeterminate`, `done` | `indeterminate` |
+| `category_name` | `fields.status.statusCategory.name` | `To Do`, `In Progress`, `Done` |
+| `updated` | `fields.updated`, as ISO-8601 with a `±hh:mm` offset | `2026-12-06T10:15:30.123-05:00` |
+| `assignee` | `fields.assignee.displayName` | `Guy Hitchell` |
+| `priority` | `fields.priority.name` | `High` |
+| `url` | `{jira_url}/browse/{key}` | |
+
+Missing values are `null`. Jira sends `updated` as `2026-12-06T10:15:30.123-0500`; the
+plugin adds the colon to the offset, so a table's `ago` column and `"as": "time"` sorting
+read it everywhere. `category` suits a table [`icon` column](config.md#views), e.g. a
+hollow, half and checked circle for to do, in progress and done.
 
 ### APIs used
 

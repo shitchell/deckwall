@@ -1308,6 +1308,30 @@ drafting the design are in its decision record.
 * **Rationale** (Claude's): keeping the source index in `data-item` leaves the gesture lookup and the cue diff (which keys rows by source index) unchanged, so nothing that maps a row back needs to know about sorting. Ignoring a bad view sort matches how views treat other bad options: the card still renders.
 * **Source**: `app/ui/js/views/table.js`, `list.js`; `tests/js/views.test.mjs`; `tests/e2e/cues.mjs`
 
+### A card's `focused` overlay gives it a different view while focused
+* **Status**: Accepted
+* **Context**: A card had one `view` and one set of `options`. Shaun wanted the Jira card compact on the dashboard and complete when focused: "in the card view, let's keep it a simplified table with: `{statusCategoryIcon} | <b>{key}</b> | {summary}`, BUT with overflow hidden so that the summary trails off into an ellipsis if the card isn't wide enough to display it. and no column headers. in the focused view, i'd want it to show the full/actual status, key, and full summary." He asked: "what support do we have for fairly different views in different modes? can we support 100% different views? would it require having any hidden elements ... do we support built-in entirely different views?" and then: "can we also add the last updated time in the expanded/focused view? :)"
+* **Decision**: A card may have `focused: {view?, title?, options?, chips?, items?, style?}`. While it is focused, the card shown is the card deep-merged with it (objects merge recursively; lists and scalars replace; the same semantics as `app/config.py` `deep_merge`). `id`, `source`, `size`, `visible` and `cues` can't be overridden, and config validation rejects them or any other key inside `focused`. One helper, `effectiveCard(card, focused)` (`app/ui/js/focused.js`), memoised per card object, is used by the card render (body, title, chips, style), the row gesture rules, `expand` and the card sheet's title. The cues manager keeps reading the base card from `config.cards`.
+* **Decided by**: orchestrator (Claude), in answer to Shaun's question; the compact and focused Jira layouts are Shaun's.
+* **Rationale** (Claude's): cards already re-render their body when focus changes (focus is in the body's cache key), so swapping in a different effective card gives fully different views with no hidden DOM: only the shown view is in the page. The `source` stays fixed, so the data, the in-use reporting and the scheduler don't change on a focus toggle; `size`, `visible` and `cues` stay fixed so a focus can't move the card, hide it, or reset the update-cue baselines. Memoising per card object keeps the effective card's identity stable, so bodies don't re-render needlessly.
+* **Source**: `app/ui/js/focused.js`, `app.js`, `gestures.js`, `actions.js`, `chrome.js`; `app/config.py` `_validate_focused`; `tests/js/focused.test.mjs`; `tests/e2e/table-focus.mjs`
+
+### Table `icon` columns reuse the counters icon set
+* **Status**: Accepted
+* **Context**: The compact Jira table shows the status category as an icon (Shaun's `{statusCategoryIcon}`).
+* **Decision**: A table column `type: "icon"` maps each value to an icon from `app/ui/js/icons.js` (`icons: {value: name}`, optional `colors` and `fallback`), with the raw value as the tooltip and accessible name. Three icons were added for status categories: `circle` (hollow), `circle-half` (half filled) and `circle-check`. Table columns also gained `header: false` (no header row), `strong`, `nowrap` and `ellipsis`.
+* **Decided by**: orchestrator (Claude). `nowrap` was added by the implementing agent (Claude), after a screenshot showed Jira keys breaking at the dash in the focused table.
+* **Rationale** (Claude's): one icon set keeps the line icons the same everywhere and follows the theme (`currentColor`), as the counters decision intended ("One shared module lets chips or menus use the same icons later instead of growing a second set"). The status-category icons are simple, original 24×24 strokes; `circle-check` is a check in a hollow circle rather than a knocked-out disc, because an SVG presentation attribute can't take a theme variable for the knock-out colour. The ellipsis column uses the `max-width: 0; width: 100%` table trick, so it needs no `table-layout: fixed` and the other columns still shrink to their content.
+* **Source**: `app/ui/js/views/table.js`, `app/ui/js/icons.js`, `app/ui/css/base.css`; `tests/js/views.test.mjs`; `tests/e2e/table-focus.mjs`
+
+### The Jira plugin normalises `updated` to a `±hh:mm` offset
+* **Status**: Accepted
+* **Context**: Jira Cloud returns times like `2026-12-06T10:15:30.123-0500`. Shaun asked for the last-updated time in the focused view.
+* **Decision**: `jira-search` requests `updated` and returns it with a colon in the offset (`2026-12-06T10:15:30.123-05:00`), alongside `category` (`statusCategory.key`) and `category_name` (`statusCategory.name`). Values already in that form, or ending in `Z`, pass through.
+* **Decided by**: orchestrator (Claude).
+* **Rationale** (Claude's): ISO-8601's extended form (`±hh:mm`) is what browsers reliably parse; `-0500` is outside the format `Date.parse` is specified to accept, so a table's `ago` column could show nothing on some engines. deckwall's own time sort accepts both (`spec/sort.md`), but normalising at the source makes every consumer (views, templates, other clients) see one form.
+* **Source**: `examples/satellite-work/plugins/jira.py`; `tests/test_work_plugins.py`; `spec/sort-vectors.json`
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"

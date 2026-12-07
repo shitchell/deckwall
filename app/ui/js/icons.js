@@ -37,6 +37,17 @@ const SHAPES = {
     ['circle', { cx: 12, cy: 12, r: 9 }],
     ['path', { d: 'M8 12.5l3 3 5-6' }],
   ],
+  // Status categories (e.g. Jira's to do / in progress / done): hollow, half-filled,
+  // checked; one radius, so they line up in a column.
+  circle: [['circle', { cx: 12, cy: 12, r: 8 }]],
+  'circle-half': [
+    ['circle', { cx: 12, cy: 12, r: 8 }],
+    ['path', { d: 'M12 4a8 8 0 0 1 0 16z', fill: 'currentColor' }],
+  ],
+  'circle-check': [
+    ['circle', { cx: 12, cy: 12, r: 8 }],
+    ['path', { d: 'M8.5 12.3l2.4 2.4 4.6-5.2' }],
+  ],
   star: [['path', { d: 'M12 3.3l2.4 6.3 6.6.3-5.2 4.1 1.8 6.5-5.6-3.7-5.6 3.7 1.8-6.5L3 9.9l6.6-.3z' }]],
 };
 

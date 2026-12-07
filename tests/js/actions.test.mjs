@@ -423,6 +423,18 @@ test('expand toggles the row key in ui.expanded.<card>: one open row unless item
   assert.deepEqual(s.toasts, []);
 });
 
+test('expand reads items.expandMany from the effective card (the focused overlay)', async () => {
+  const s = setup();
+  withTodo(s);
+  s.store.set('config.cards.todo.focused', { items: { expandMany: true } });
+  const ctx = (item, focused) => s.store.cardContext({ id: 'todo', source: 'todo' }, { item, card: { id: 'todo', focused } });
+  await s.actions.run('expand', ctx(TODO[0], false));
+  await s.actions.run('expand', ctx(TODO[1], false));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['2'], 'unfocused: one at a time');
+  await s.actions.run('expand', ctx(TODO[0], true));
+  assert.deepEqual(s.store.get('ui.expanded.todo'), ['2', '0'], 'focused: the overlay allows many');
+});
+
 test('expand is a no-op without an item, a usable key or a card', async () => {
   const s = setup();
   withTodo(s);

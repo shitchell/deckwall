@@ -11,6 +11,7 @@ import {
   pickAction,
   dispatch,
   itemFromElement,
+  cardRulesFor,
 } from '../../app/ui/js/gestures.js';
 
 function fakeTimers() {
@@ -413,4 +414,18 @@ test('twoFingerSwipe: both fingers travel the same way, far and fast enough', ()
   // a pinch: the fingers move apart, not together
   assert.equal(twoFingerSwipe(start, [{ x: 200, y: 600 }, { x: 520, y: 640 }], 200, 60), null, 'pinch');
   assert.deepEqual(twoFingerSwipe(start, [{ x: 300, y: 400 }, { x: 420, y: 430 }], 200, 60).dir, 'up');
+});
+
+test('cardRulesFor: card and row rules from the effective card (focused overlay)', () => {
+  const card = {
+    id: 'j',
+    view: 'table',
+    on: [{ gesture: 'swipe', do: 'next' }],
+    items: { on: [{ gesture: 'tap', do: 'expand' }] },
+    focused: { items: { on: [{ gesture: 'tap', do: { open: '{{item.url}}' } }] } },
+  };
+  assert.deepEqual(cardRulesFor(card, false, true), { cardRules: card.on, itemRules: card.items.on });
+  assert.deepEqual(cardRulesFor(card, true, true), { cardRules: card.on, itemRules: card.focused.items.on });
+  assert.deepEqual(cardRulesFor(card, true, false), { cardRules: card.on, itemRules: [] }, 'no row: no row rules');
+  assert.deepEqual(cardRulesFor(undefined, true, true), { cardRules: [], itemRules: [] });
 });

@@ -115,6 +115,8 @@
   {"name": "parse: negative offset", "fn": "time", "in": "2026-12-06T15:59:42-05:00", "seconds": 1796590782},
   {"name": "parse: positive half-hour offset", "fn": "time", "in": "2026-12-07T01:00:00+05:30", "seconds": 1796585400},
   {"name": "parse: offset without colon", "fn": "time", "in": "2026-12-07T01:00:00+0530", "seconds": 1796585400},
+  {"name": "parse: Jira updated, normalised (milliseconds, -hh:mm)", "fn": "time", "in": "2026-12-06T10:15:30.123-05:00", "seconds": 1796570130.123},
+  {"name": "parse: Jira updated, raw (milliseconds, -hhmm)", "fn": "time", "in": "2026-12-06T10:15:30.123-0500", "seconds": 1796570130.123},
   {"name": "parse: offset hours only", "fn": "time", "in": "2026-12-06T17:00:00-05", "seconds": 1796594400},
   {"name": "parse: +00:00", "fn": "time", "in": "2026-12-06T22:00:00+00:00", "seconds": 1796594400},
   {"name": "parse: space separator", "fn": "time", "in": "2026-12-06 22:00:00Z", "seconds": 1796594400},

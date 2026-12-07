@@ -788,7 +788,7 @@ test('countText: dash when empty, abbreviation optional, full number for the too
 test('icons: a built-in SVG set (stroke, currentColor), unknown names render as text', () => {
   assert.deepEqual(
     [...ICON_NAMES].sort(),
-    ['alert', 'bell', 'build', 'calendar', 'chat', 'check', 'mail', 'star', 'ticket'],
+    ['alert', 'bell', 'build', 'calendar', 'chat', 'check', 'circle', 'circle-check', 'circle-half', 'mail', 'star', 'ticket'],
   );
   const doc = installFakeDOM();
   for (const name of ICON_NAMES) {
@@ -1023,4 +1023,117 @@ test('no or malformed options.sort keeps source order', () => {
     const items = el.querySelector('tbody').querySelectorAll('tr').map((tr) => tr.getAttribute('data-item'));
     assert.deepEqual(items, ['0', '1', '2', '3'], JSON.stringify(sort));
   }
+});
+
+// ---------------------------------------------------------------- table options
+const JIRA_ROWS = [
+  { key: 'ABC-1', title: 'A rather long summary that should trail off', category: 'indeterminate', status: 'In Review' },
+  { key: 'ABC-2', title: 'Short', category: 'done', status: 'Done' },
+  { key: 'ABC-3', title: 'New one', category: 'weird', status: 'Triage' },
+];
+const ICONS = { new: 'circle', indeterminate: 'circle-half', done: 'circle-check' };
+
+test('table header: false renders no header row at all', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.table.render(el, JIRA_ROWS, card('table', { header: false, columns: ['key', 'title'] }), {});
+  assert.equal(el.querySelector('thead'), null);
+  assert.equal(el.querySelectorAll('th').length, 0);
+  assert.equal(el.querySelector('tbody').querySelectorAll('tr').length, 3);
+  // the default (and header: true) keeps it
+  views.table.render(el, JIRA_ROWS, card('table', { columns: ['key'] }), {});
+  assert.equal(el.querySelectorAll('th').length, 1);
+  views.table.render(el, JIRA_ROWS, card('table', { header: true, columns: ['key'] }), {});
+  assert.equal(el.querySelectorAll('th').length, 1);
+});
+
+test('table column strong: a class on the cell (bold via CSS), text via textContent', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const rows = [{ key: '<b>ABC-1</b>' }];
+  views.table.render(el, rows, card('table', { columns: [{ key: 'key', strong: true }, 'key'] }), {});
+  const tds = el.querySelector('tbody').querySelectorAll('td');
+  assert.ok(tds[0].classList.contains('cell-strong'));
+  assert.ok(!tds[1].classList.contains('cell-strong'));
+  assert.equal(tds[0].textContent, '<b>ABC-1</b>');
+  assert.ok(el.innerHTML.includes('&lt;b&gt;'));
+  // the header label stays plain
+  assert.ok(!el.querySelector('th').classList.contains('cell-strong'));
+});
+
+test('table column nowrap: a class keeping the cell on one line (e.g. ABC-123 never breaks at the dash)', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.table.render(el, [{ key: 'ABC-1' }], card('table', { columns: [{ key: 'key', nowrap: true }, 'key'] }), {});
+  const tds = el.querySelector('tbody').querySelectorAll('td');
+  assert.ok(tds[0].classList.contains('cell-nowrap'));
+  assert.ok(!tds[1].classList.contains('cell-nowrap'));
+  assert.ok(el.querySelector('th').classList.contains('cell-nowrap'));
+});
+
+test('table column ellipsis: classed cell, the full text as tooltip; the table is marked', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.table.render(el, JIRA_ROWS, card('table', { columns: ['key', { key: 'title', ellipsis: true }] }), {});
+  const table = el.querySelector('table');
+  assert.ok(table.classList.contains('has-ellipsis'));
+  const tds = el.querySelector('tbody').querySelector('tr').querySelectorAll('td');
+  assert.ok(tds[1].classList.contains('cell-ellipsis'));
+  assert.equal(tds[1].getAttribute('title'), JIRA_ROWS[0].title);
+  assert.ok(!tds[0].classList.contains('cell-ellipsis'));
+  // the header cell of that column carries the class too, so widths line up
+  views.table.render(el, JIRA_ROWS, card('table', { columns: [{ key: 'title', ellipsis: true }] }), {});
+  assert.ok(el.querySelector('th').classList.contains('cell-ellipsis'));
+  views.table.render(el, JIRA_ROWS, card('table', { columns: ['title'] }), {});
+  assert.ok(!el.querySelector('table').classList.contains('has-ellipsis'));
+});
+
+test('table icon column: a known value -> its icon, coloured, with the raw value as label', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const colors = { indeterminate: 'var(--accent)', done: 'var(--ok)' };
+  views.table.render(el, JIRA_ROWS, card('table', { columns: [{ key: 'category', type: 'icon', icons: ICONS, colors }] }), {});
+  const tds = el.querySelector('tbody').querySelectorAll('td');
+  assert.ok(tds[0].classList.contains('cell-icon'));
+  const wrap = tds[0].querySelector('.cell-icon-box');
+  assert.equal(wrap.getAttribute('title'), 'indeterminate');
+  assert.equal(wrap.getAttribute('aria-label'), 'indeterminate');
+  assert.equal(wrap.getAttribute('role'), 'img');
+  assert.equal(wrap.querySelector('svg').getAttribute('data-icon'), 'circle-half');
+  assert.equal(wrap.style.color, 'var(--accent)');
+  assert.equal(tds[1].querySelector('svg').getAttribute('data-icon'), 'circle-check');
+  // unknown value, no fallback: the value as text
+  assert.equal(tds[2].querySelector('svg'), null);
+  assert.equal(tds[2].textContent, 'weird');
+  assert.equal(tds[2].querySelector('.cell-icon-box').getAttribute('title'), 'weird');
+});
+
+test('table icon column: fallback (an icon name or text) for unknown values; empty when missing', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const rows = [{ c: 'weird' }, { c: null }, {}];
+  views.table.render(el, rows, card('table', { columns: [{ key: 'c', type: 'icon', icons: ICONS, fallback: 'alert' }] }), {});
+  const tds = el.querySelector('tbody').querySelectorAll('td');
+  assert.equal(tds[0].querySelector('svg').getAttribute('data-icon'), 'alert');
+  assert.equal(tds[0].querySelector('.cell-icon-box').getAttribute('aria-label'), 'weird');
+  assert.equal(tds[1].textContent, '');
+  assert.equal(tds[1].querySelector('svg'), null);
+  views.table.render(el, rows, card('table', { columns: [{ key: 'c', type: 'icon', icons: ICONS, fallback: '?' }] }), {});
+  assert.equal(el.querySelector('tbody').querySelector('td').textContent, '?');
+  // icons must be own keys: a value like "constructor" is unknown, not Object.prototype's
+  views.table.render(el, [{ c: 'constructor' }], card('table', { columns: [{ key: 'c', type: 'icon', icons: ICONS }] }), {});
+  assert.equal(el.querySelector('tbody').querySelector('td').textContent, 'constructor');
+});
+
+test('icons: circle, circle-half and circle-check exist', () => {
+  installFakeDOM();
+  for (const n of ['circle', 'circle-half', 'circle-check']) {
+    assert.ok(ICON_NAMES.includes(n), n);
+    assert.equal(iconElement(n).getAttribute('data-icon'), n);
+  }
+});
+
+test('agoText reads the jira plugin\'s normalised updated (milliseconds, ±hh:mm offset)', () => {
+  const now = Date.UTC(2026, 11, 6, 16, 15, 31) / 1000; // 16:15:31Z = 11:15:31-05:00
+  assert.equal(agoText('2026-12-06T10:15:30.123-05:00', now), '1h ago');
 });

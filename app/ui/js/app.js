@@ -4,6 +4,7 @@ import { store } from './store.js';
 import { resolve_value } from './rules.js';
 import { computeLayout } from './layout.js';
 import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle, nowTickOf } from './card.js';
+import { effectiveCard } from './focused.js';
 import { createTicker } from './ticker.js';
 import { fpsWanted, createFpsOverlay } from './fps.js';
 import { createCues } from './cues/manager.js';
@@ -62,12 +63,23 @@ function effectiveDashboardId(ctx) {
   return ctx.dashboard.id; // store.context: screen.dashboard, else the settings rule
 }
 
+/**
+ * The card as it shows in `ctx`: its `focused` overlay applied while focused
+ * (focused.js), then, for the claude card, the payload's view.
+ */
+function shownCard(card, ctx) {
+  const eff = effectiveCard(card, ctx.card?.focused);
+  return eff.view === 'claude' ? resolveClaude(eff, store.get('screen.claude')).card : eff;
+}
+
 /** Card-scoped `when` context; the claude card gets its payload as `data`. */
 export function cardContext(id, extra = {}) {
   const card = store.get(`config.cards.${id}`);
   if (!card) return store.context(extra);
   const ctx = store.cardContext(card, extra);
-  if (card.view === 'claude') ctx.data = resolveClaude(card, store.get('screen.claude')).data;
+  const eff = effectiveCard(card, ctx.card.focused);
+  if (eff !== card) ctx.card.title = eff.title ?? null; // the overlay's title, as shown
+  if (eff.view === 'claude') ctx.data = resolveClaude(eff, store.get('screen.claude')).data;
   return ctx;
 }
 
@@ -86,7 +98,7 @@ ticker.setActive(document.visibilityState === 'visible');
 function drawCard(el, card) {
   const ctx = cardContext(card.id);
   ctx.photos = settings().photos; // photo views' global fit/letterbox (views/photo.js)
-  const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
+  const shown = shownCard(card, ctx);
   let visible = true;
   let ok = true;
   try {
@@ -504,7 +516,7 @@ function renderPeek(id) {
     // Like drawCard, minus the ticker and the visible-sources report: a peek is brief.
     const ctx = cardContext(card.id);
     ctx.photos = settings().photos;
-    const shown = card.view === 'claude' ? resolveClaude(card, store.get('screen.claude')).card : card;
+    const shown = shownCard(card, ctx);
     try {
       renderCard(el, shown, ctx);
     } catch (e) {

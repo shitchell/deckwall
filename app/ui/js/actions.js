@@ -12,6 +12,7 @@ import { render_obj, render } from './template.js';
 import { neighbourDashboard } from './pager.js';
 import { msUntilMidnight } from './chrome.js';
 import { itemKey, toggleExpanded } from './views/util.js';
+import { effectiveCard } from './focused.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -258,7 +259,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     if (!id || item === null || item === undefined) return;
     const key = ctx.itemKey != null && ctx.itemKey !== '' ? String(ctx.itemKey) : itemKey(item, item?.index);
     if (!key) return;
-    const many = !!store.get(`config.cards.${id}`)?.items?.expandMany;
+    const many = !!effectiveCard(store.get(`config.cards.${id}`), ctx.card.focused)?.items?.expandMany;
     const path = uiPath(`expanded.${id}`);
     store.set(path, toggleExpanded(store.get(path), key, many));
   }

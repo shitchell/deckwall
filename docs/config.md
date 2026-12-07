@@ -337,6 +337,47 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `on` | gesture rules, tried before `settings.gestures` |
 | `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (see [row details](#gestures-and-actions)); `expandMany` (bool) allows several expanded rows at once |
 | `cues` | sounds, highlights and toasts when the card's source value changes; see [update cues](#update-cues) |
+| `focused` | an overlay applied while the card is focused: `{view, title, options, chips, items, style}` (all optional); see [focused overlay](#focused-overlay) |
+
+### Focused overlay
+
+A card can look entirely different while it is focused. Its `focused` object is
+deep-merged over the card for as long as the card is focused, the same way settings
+overlay their defaults: objects merge key by key (recursively), while lists and plain
+values replace. Unfocusing shows the card as it was.
+
+- **Allowed keys:** `view`, `title`, `options`, `chips`, `items` and `style`, with the same
+  types as on the card.
+- **Fixed keys:** `id`, `source`, `size`, `visible` and `cues` can't be overridden. A save
+  with any of them (or any other key) in `focused` is rejected. The data, the card's place
+  and its update cues are the same focused or not.
+- **Everything follows the overlay:** the body, the title, the chips, the style, the gesture
+  rules for rows (`items.on`), the row details (`items.detail`, `items.expandMany`) and the
+  card sheet's title.
+- **The view may change entirely**, e.g. from a compact `table` to a `text` summary, or from
+  a `list` to a `table`. Only the shown view is in the page; nothing is hidden.
+- `options` merges: a `focused.options` with only `columns` keeps the card's `sort`. Lists
+  replace: `focused.options.columns` is the whole column list, and `focused.items.on` the
+  whole row-rule list.
+
+A compact Jira table, `{statusCategoryIcon} | **{key}** | {summary}` on one line per issue
+with no header, that shows the full status, key, summary and last update when focused:
+
+```json
+{"id": "jira-mine", "source": "jira-mine", "view": "table", "title": "Jira",
+ "options": {"header": false, "columns": [
+   {"key": "category", "type": "icon",
+    "icons": {"new": "circle", "indeterminate": "circle-half", "done": "circle-check"},
+    "colors": {"new": "var(--muted)", "indeterminate": "var(--accent)", "done": "var(--ok)"}},
+   {"key": "key", "strong": true},
+   {"key": "title", "ellipsis": true}]},
+ "focused": {"options": {"header": true, "columns": [
+   {"key": "status", "label": "Status"},
+   {"key": "key", "label": "Key", "strong": true, "nowrap": true},
+   {"key": "title", "label": "Summary"},
+   {"key": "updated", "label": "Updated", "type": "ago"}]}},
+ "items": {"on": [{"gesture": "tap", "when": "card.focused", "do": {"open": "{{item.url}}"}}]}}
+```
 
 ### Update cues
 
@@ -445,7 +486,7 @@ off-screen cards can change ([sources](#sources)).
 | `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). `extra` may also be a value rule spec over the card context, e.g. a °C/°F switch: `["…|round:0}}°F", {"when": "ui.celsius", "value": "…|celsius|round:0}}°C"}]`; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text), `sort` (display order; see [sorting rows](#sorting-rows)) |
-| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials). Typed columns shrink to their content; `label: ""` gives a nameless header. `sort`: display order (see [sorting rows](#sorting-rows)) |
+| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `sort`: display order (see [sorting rows](#sorting-rows)) |
 | `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
@@ -453,6 +494,18 @@ off-screen cards can change ([sources](#sources)).
 | `slideshow` | album items `[{url, ...}]` | `interval` (`20s`, min 1 s), `duration` (crossfade, `1.2s`), `transition` (`fade` or `none`), `fit` (`cover`/`contain`, default: setting `photos.fit`), `letterbox` (`black`/`transparent`/`blur`, default: setting `photos.letterbox`), `order` (`sequential`/`shuffle`/`random`), `caption` (template with `{item, data, card}`) |
 | `sparkline` | numbers, or `[{t, v}]` | `showValue` (true), `unit`, `strokeWidth` (2) |
 | `html` | an HTML string | shown in a sandboxed iframe (scripts allowed, no network, no access to the app); theme vars are injected into `:root` |
+
+A table `icon` column shows one of the built-in icons (the `counters` set: `mail`, `chat`,
+`bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`, plus `circle` (hollow),
+`circle-half` and `circle-check` for status categories) per cell value:
+
+- `icons`: `{value: iconName}`, e.g. `{"new": "circle", "indeterminate": "circle-half", "done": "circle-check"}`;
+- `colors` (optional): `{value: css colour or var}`, e.g. `{"done": "var(--ok)"}`; the
+  default is the text colour;
+- `fallback` (optional): an icon name or text for values not in `icons`; without it the
+  value itself shows as text. An empty or missing value shows nothing.
+
+The raw value is the icon's tooltip and accessible name. Icon columns shrink to their content.
 
 A `counters` card for the `m365-unread` plugin with `what: all`, whose value is
 `{teams: {count, items}, mail: {count, items}, value, label}`:

@@ -10,6 +10,7 @@
 // Motion is CSS transitions on transform/opacity only; no JS animation loops.
 import { resolve_merge } from './rules.js';
 import { renderCard, disposeCard, resolveClaude, applyStyle } from './card.js';
+import { effectiveCard } from './focused.js';
 import { parseDuration } from './views/util.js';
 import { EDGE_PX } from './gestures.js';
 import { expandMenu, fromItems } from './menus.js';
@@ -640,7 +641,7 @@ export function createChrome({ store, run, win = window }) {
     });
   }
 
-  const cardTitle = (ctx) => (ctx?.card?.id ? store.get(`config.cards.${ctx.card.id}`)?.title || ctx.card.id : '');
+  const cardTitle = (ctx) => (ctx?.card?.id ? effectiveCard(store.get(`config.cards.${ctx.card.id}`), ctx.card.focused)?.title || ctx.card.id : '');
 
   /** The built-in card sheet (no menus/card config). */
   function renderBuiltinSheet(ctx) {

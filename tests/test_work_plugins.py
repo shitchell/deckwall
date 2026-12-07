@@ -61,8 +61,15 @@ JIRA_ISSUES = {
                 "summary": "Fix the thing",
                 "status": {
                     "name": "In Progress",
-                    "statusCategory": {"key": "indeterminate"},
+                    "statusCategory": {
+                        "self": "https://x/rest/api/3/statuscategory/4",
+                        "id": 4,
+                        "key": "indeterminate",
+                        "colorName": "yellow",
+                        "name": "In Progress",
+                    },
                 },
+                "updated": "2026-12-06T10:15:30.123-0500",
                 "assignee": {"displayName": "Guy Hitchell", "accountId": "abc"},
                 "priority": {"name": "High", "id": "2"},
                 "labels": ["infra"],
@@ -377,6 +384,9 @@ class JiraTest(_Base):
                     "assignee": "Guy Hitchell",
                     "url": jira + "/browse/OPS-12",
                     "priority": "High",
+                    "category": "indeterminate",
+                    "category_name": "In Progress",
+                    "updated": "2026-12-06T10:15:30.123-05:00",
                 },
                 {
                     "key": "OPS-7",
@@ -385,6 +395,9 @@ class JiraTest(_Base):
                     "assignee": None,
                     "url": jira + "/browse/OPS-7",
                     "priority": None,
+                    "category": None,
+                    "category_name": None,
+                    "updated": None,
                 },
             ],
         )
@@ -395,7 +408,7 @@ class JiraTest(_Base):
             req["query"],
             {
                 "jql": DEFAULT_JQL,
-                "fields": "summary,status,assignee,priority",
+                "fields": "summary,status,assignee,priority,updated",
                 "maxResults": "20",
             },
         )
@@ -419,10 +432,26 @@ class JiraTest(_Base):
         self.assertEqual(req["query"]["jql"], "project = OPS")
         self.assertEqual(req["query"]["maxResults"], "5")
         self.assertEqual(
-            req["query"]["fields"], "summary,status,assignee,priority,labels"
+            req["query"]["fields"], "summary,status,assignee,priority,updated,labels"
         )
         self.assertEqual(out[0]["fields"], {"labels": ["infra"]})
         self.assertEqual(out[1]["fields"], {"labels": None})
+
+    def test_iso_offset_gets_a_colon(self):
+        iso = self.pm.get("jira-search").iso_offset
+        cases = [
+            ("2026-12-06T10:15:30.123-0500", "2026-12-06T10:15:30.123-05:00"),
+            ("2026-12-06T10:15:30.123+0530", "2026-12-06T10:15:30.123+05:30"),
+            ("2026-12-06T10:15:30+0000", "2026-12-06T10:15:30+00:00"),
+            ("2026-12-06T10:15:30.123-05:00", "2026-12-06T10:15:30.123-05:00"),
+            ("2026-12-06T10:15:30.123Z", "2026-12-06T10:15:30.123Z"),
+            ("garbage", "garbage"),
+            ("", None),
+            (None, None),
+            (1733500000, None),
+        ]
+        for raw, want in cases:
+            self.assertEqual(iso(raw), want, raw)
 
     def test_bad_max(self):
         msg = self.fetch_error("jira-search", {"max": "lots"})

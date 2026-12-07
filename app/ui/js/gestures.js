@@ -7,6 +7,7 @@
 // (allowed to run `js` actions).
 import { matches } from './expr.js';
 import { bindCircle } from './circle.js';
+import { effectiveCard } from './focused.js';
 
 export const TAP_SLOP_PX = 10;
 export const SWIPE_MAX_MS = 600;
@@ -250,6 +251,16 @@ export function itemFromElement(el, data) {
   return out;
 }
 
+/**
+ * The card's own gesture rules and, when a row was touched, its row rules, from the
+ * effective card (the `focused` overlay applies while the card is focused).
+ * -> {cardRules, itemRules}
+ */
+export function cardRulesFor(card, focused, hasItem) {
+  const c = effectiveCard(card, focused);
+  return { cardRules: c?.on || [], itemRules: hasItem ? c?.items?.on || [] : [] };
+}
+
 // ---------------------------------------------------------------- DOM binding
 
 /**
@@ -296,9 +307,8 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
       // on it, since an object row's data element doesn't carry its own index.
       const itemKey = item && row ? row.getAttribute('data-key') : null;
       ctx = cardContext(cardId, { item, itemKey });
-      const card = store.get(`config.cards.${cardId}`);
-      cardRules = card?.on || [];
-      if (item) itemRules = card?.items?.on || []; // the touched row's tier
+      // The touched row's tier, then the card's, as the effective card has them.
+      ({ cardRules, itemRules } = cardRulesFor(store.get(`config.cards.${cardId}`), ctx.card?.focused, !!item));
       if (g.type === 'tap') onCardTap(cardId, item);
     } else {
       ctx = store.context({ item: null });

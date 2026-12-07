@@ -672,12 +672,62 @@ body[data-focus-mode="fullscreen"] .card.focused {
   font-variant-numeric: tabular-nums;
 }
 
-/* Typed table columns (status / avatar / ago): as narrow as their content. */
+/* Typed table columns (status / avatar / ago / icon): as narrow as their content. */
 .view-table .cell-status,
 .view-table .cell-avatar,
-.view-table .cell-ago {
+.view-table .cell-ago,
+.view-table .cell-icon {
   width: 1%;
   white-space: nowrap;
+}
+
+.view-table .cell-strong {
+  font-weight: bold;
+}
+
+.view-table .cell-nowrap {
+  white-space: nowrap;
+}
+
+/* An ellipsis column takes the remaining width and trails off on one line. In an
+   auto-layout table, max-width: 0 drops the cell's text from the column's min width and
+   width: 100% hands it the rest, so the table never grows past the card. The other
+   columns keep one line too (shrink to content), so only this one gives way. */
+.view-table .cell-ellipsis {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.view-table.has-ellipsis th,
+.view-table.has-ellipsis td {
+  white-space: nowrap;
+}
+
+.view-table .row-detail > td {
+  white-space: normal;
+}
+
+.view-table .cell-icon {
+  padding-right: 0.2em;
+  text-align: center;
+}
+
+.view-table .cell-icon-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.2em;
+  height: 1.2em;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.view-table .cell-icon-box .icon {
+  width: 1.2em;
+  height: 1.2em;
 }
 
 .view-table .cell-status,

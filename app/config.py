@@ -411,18 +411,26 @@ def _validate_cues(cues, errors):
         _validate_cue_effects(rule, where + ".", errors)
 
 
-def _validate_card(obj, errors):
-    if not isinstance(obj.get("view"), str):
-        errors.append("view must be a string")
-    _opt_type(obj, "source", str, "a string", errors)
-    _opt_type(obj, "title", str, "a string", errors)
-    _opt_type(obj, "options", dict, "an object", errors)
-    _opt_type(obj, "chips", list, "a list", errors)
-    _opt_type(obj, "on", list, "a list", errors)
+# A card's ``focused`` overlay: the keys it may set (deep-merged over the card while
+# it is focused, app/ui/js/focused.js) and the ones it may never touch.
+FOCUSED_KEYS = ("chips", "items", "options", "style", "title", "view")
+FOCUSED_FIXED = ("id", "source", "size", "visible", "cues")
+
+
+def _validate_card_fields(obj, errors, prefix=""):
+    """Type checks shared by a card and its ``focused`` overlay."""
+    for key, typ, label in (
+        ("view", str, "a string"),
+        ("title", str, "a string"),
+        ("options", dict, "an object"),
+        ("chips", list, "a list"),
+    ):
+        if key in obj and not isinstance(obj[key], typ):
+            errors.append("%s%s must be %s" % (prefix, key, label))
     items = obj.get("items")
     if items is not None:
         if not isinstance(items, dict):
-            errors.append("items must be an object")
+            errors.append("%sitems must be an object" % prefix)
         else:
             for key, typ, label in (
                 ("on", list, "a list"),
@@ -430,11 +438,36 @@ def _validate_card(obj, errors):
                 ("expandMany", bool, "a boolean"),
             ):
                 if key in items and not isinstance(items[key], typ):
-                    errors.append("items.%s must be %s" % (key, label))
+                    errors.append("%sitems.%s must be %s" % (prefix, key, label))
+
+
+def _validate_focused(focused, errors):
+    if not isinstance(focused, dict):
+        errors.append("focused must be an object")
+        return
+    for key in sorted(focused):
+        if key in FOCUSED_FIXED:
+            errors.append("focused.%s can't be overridden" % key)
+        elif key not in FOCUSED_KEYS:
+            errors.append(
+                "focused.%s is not allowed (allowed: %s)"
+                % (key, ", ".join(FOCUSED_KEYS))
+            )
+    _validate_card_fields(focused, errors, "focused.")
+
+
+def _validate_card(obj, errors):
+    if not isinstance(obj.get("view"), str):
+        errors.append("view must be a string")
+    _opt_type(obj, "source", str, "a string", errors)
+    _opt_type(obj, "on", list, "a list", errors)
+    _validate_card_fields({k: v for k, v in obj.items() if k != "view"}, errors)
     if "size" in obj and obj["size"] not in CARD_SIZES:
         errors.append("size must be one of %s" % ", ".join(CARD_SIZES))
     if "cues" in obj:
         _validate_cues(obj["cues"], errors)
+    if "focused" in obj:
+        _validate_focused(obj["focused"], errors)
 
 
 def _validate_layout(name, lay, errors):

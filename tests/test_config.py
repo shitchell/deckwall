@@ -644,6 +644,51 @@ class TestValidateCard(TmpStoreCase):
             out = errs("cards", {"id": "c", "view": "list", "items": items})
             self.assertEqual(out, [msg], items)
 
+    def test_focused_overlay(self):
+        def card(focused):
+            return errs("cards", {"id": "c", "view": "table", "focused": focused})
+
+        ok = {
+            "view": "text",
+            "title": "All",
+            "options": {"header": True},
+            "chips": [],
+            "items": {"on": [], "detail": "x", "expandMany": False},
+            "style": {"--card-bg": "red"},
+        }
+        self.assertEqual(card(ok), [])
+        self.assertEqual(card({}), [])
+        self.assertEqual(card({"style": [{"when": "true", "--x": "1"}]}), [])
+        self.assertEqual(card([]), ["focused must be an object"])
+        cases = [
+            ({"view": 3}, "focused.view must be a string"),
+            ({"title": 3}, "focused.title must be a string"),
+            ({"options": []}, "focused.options must be an object"),
+            ({"chips": {}}, "focused.chips must be a list"),
+            ({"items": []}, "focused.items must be an object"),
+            ({"items": {"on": {}}}, "focused.items.on must be a list"),
+            ({"items": {"detail": 3}}, "focused.items.detail must be a string"),
+            (
+                {"items": {"expandMany": 1}},
+                "focused.items.expandMany must be a boolean",
+            ),
+        ]
+        for focused, msg in cases:
+            self.assertEqual(card(focused), [msg], focused)
+        for key in ("id", "source", "size", "visible", "cues"):
+            self.assertEqual(
+                card({key: "x"}), ["focused.%s can't be overridden" % key], key
+            )
+        self.assertEqual(
+            card({"on": [], "bogus": 1}),
+            [
+                "focused.bogus is not allowed (allowed: chips, items, options, "
+                "style, title, view)",
+                "focused.on is not allowed (allowed: chips, items, options, "
+                "style, title, view)",
+            ],
+        )
+
     def test_unknown_source_is_warning(self):
         out = self.store.put("cards", "c", {"view": "bignum", "source": "ghost"})
         self.assertEqual(out["obj"]["id"], "c")

@@ -9,15 +9,31 @@
 //   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
+//   icon    an icon (icons.js) per value: {icons: {value: name}, colors?: {value: css},
+//           fallback?: name or text}; the raw value is the tooltip and aria-label
+// Other options: header: false (no header row); per column strong: true (bold),
+// nowrap: true (one line) and ellipsis: true (one line, takes the remaining width,
+// trails off with "…").
 import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 import { sortedIndices } from '../sorting.js';
+import { iconElement } from '../icons.js';
+
+// A column spec -> {key, label, type} plus strong/ellipsis/nowrap/icons/colors/fallback
+// when set.
+function column(c) {
+  if (!isObj(c)) return { key: toStr(c), label: toStr(c), type: '' };
+  const col = { key: toStr(c.key), label: toStr(c.label ?? c.key), type: toStr(c.type) };
+  if (c.strong === true) col.strong = true;
+  if (c.ellipsis === true) col.ellipsis = true;
+  if (c.nowrap === true) col.nowrap = true;
+  if (isObj(c.icons)) col.icons = c.icons;
+  if (isObj(c.colors)) col.colors = c.colors;
+  if (c.fallback !== undefined && c.fallback !== null && c.fallback !== '') col.fallback = toStr(c.fallback);
+  return col;
+}
 
 export function columnsFor(rows, options) {
-  if (Array.isArray(options && options.columns)) {
-    return options.columns.map((c) =>
-      isObj(c) ? { key: toStr(c.key), label: toStr(c.label ?? c.key), type: toStr(c.type) } : { key: toStr(c), label: toStr(c), type: '' },
-    );
-  }
+  if (Array.isArray(options && options.columns)) return options.columns.map(column);
   const keys = [];
   for (const r of Array.isArray(rows) ? rows : []) {
     if (isObj(r)) for (const k of Object.keys(r)) if (!keys.includes(k)) keys.push(k);
@@ -116,9 +132,56 @@ function avatarCell(td, v) {
   td.appendChild(av);
 }
 
+// ---------------------------------------------------------------- icon
+const own = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
+
+// The value's icon (own keys only), else the fallback, else the value as text. The box
+// carries the raw value as tooltip and accessible name (the svg itself is aria-hidden).
+function iconCell(td, v, c) {
+  const value = v === null || v === undefined ? '' : toStr(v);
+  if (!value) return;
+  const name = own(c.icons, value) ? c.icons[value] : (c.fallback ?? value);
+  const icon = iconElement(name);
+  if (!icon) return;
+  const box = h('span', 'cell-icon-box');
+  box.setAttribute('role', 'img');
+  box.setAttribute('title', value);
+  box.setAttribute('aria-label', value);
+  if (own(c.colors, value) && typeof c.colors[value] === 'string') box.style.color = c.colors[value];
+  box.appendChild(icon);
+  td.appendChild(box);
+}
+
 // ---------------------------------------------------------------- render
+// The classes a column's header and body cells share (widths line up); `strong` is the
+// body's only, so the header label stays plain.
+function colClass(c) {
+  const out = [];
+  if (c.type) out.push(`cell-${c.type}`);
+  if (c.nowrap) out.push('cell-nowrap');
+  if (c.ellipsis) out.push('cell-ellipsis');
+  return out.join(' ') || null;
+}
+
 function cell(c, r) {
+  const td = typedCell(c, r);
+  if (c.strong) td.classList.add('cell-strong');
+  if (c.nowrap) td.classList.add('cell-nowrap');
+  if (c.ellipsis) {
+    td.classList.add('cell-ellipsis');
+    // The whole text as a tooltip, since the cell may cut it short.
+    if (td.textContent && !td.getAttribute('title')) td.setAttribute('title', td.textContent);
+  }
+  return td;
+}
+
+function typedCell(c, r) {
   const v = isObj(r) ? getPath(r, c.key) : undefined;
+  if (c.type === 'icon') {
+    const td = h('td', 'cell-icon');
+    iconCell(td, v, c);
+    return td;
+  }
   if (c.type === 'status') {
     const td = h('td', 'cell-status');
     statusCell(td, v);
@@ -144,10 +207,14 @@ function render(el, data, card, ctx) {
   const o = opts(card);
   const cols = columnsFor(rows, o);
   const table = h('table', 'view-table');
-  const thead = h('thead');
-  const htr = h('tr');
-  for (const c of cols) htr.appendChild(h('th', c.type ? `cell-${c.type}` : null, c.label));
-  thead.appendChild(htr);
+  if (cols.some((c) => c.ellipsis)) table.classList.add('has-ellipsis');
+  let thead = null;
+  if (o.header !== false) {
+    thead = h('thead');
+    const htr = h('tr');
+    for (const c of cols) htr.appendChild(h('th', colClass(c), c.label));
+    thead.appendChild(htr);
+  }
   const tbody = h('tbody');
   for (const i of sortedIndices(rows, o.sort)) {
     const r = rows[i];
@@ -177,7 +244,7 @@ function render(el, data, card, ctx) {
       details.push([key, box]);
     }
   }
-  table.appendChild(thead);
+  if (thead) table.appendChild(thead);
   table.appendChild(tbody);
   const top = el.scrollTop;
   el.replaceChildren(table);
