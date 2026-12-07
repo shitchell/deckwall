@@ -50,6 +50,8 @@ Shaun's list, verbatim, with notes on what already exists:
 **fps: no regression** *(closed 2026-12-07)*
 - The overlay read 11–20 fps on 2026-12-06, but only in readings taken around adb-over-Wi-Fi screenshots. Shaun watched it by eye on 2026-12-07: "frame rate seems solid :)". **Lesson:** don't read fps from `tablet/shot` screenshots; the capture itself drags the number down. Watch the overlay on the device.
 
+**Layout edit mode** *(fixed 2026-12-07, live)*: margins instead of grid gaps, real-track snapping with a preview, clamped resize, long-press then drag. Hand check passed (Shaun, 2026-12-07: "i've checked the edit mode, it works famously :)"), including vertical long-press drags on scrolling cards.
+
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.
 - Verified on the device's server: forwarded Jira transitions work from the kiosk (loopback); from the LAN without a login they get 403 (the new remote-write guard).
