@@ -186,8 +186,8 @@ export function createStore({
     });
   }
 
-  return { get, set, subscribe, context, cardContext };
+  return { get, set, subscribe, context, cardContext, focusedId };
 }
 
 export const store = createStore();
-export const { get, set, subscribe, context, cardContext } = store;
+export const { get, set, subscribe, context, cardContext, focusedId } = store;

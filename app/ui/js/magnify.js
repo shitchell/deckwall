@@ -9,8 +9,13 @@
 // everywhere), not getBoundingClientRect: a focused card is mid focus-in animation
 // (transform: scale(0.96) at its start), which a rect would include. The size, `scale` and compensated corner radius are set
 // inline (runtime values, not theme variables); base.css `.card.focused.magnify` centres it.
+//
+// The card's own `style` (card.js applyStyle) writes inline properties on the same element
+// on every render, before syncMagnify: the measured values are kept in el.__dwMagnify and
+// written again on each `on` call, and card.js turns magnify off before applyStyle, so the
+// card's own style is what is left after an unfocus.
 
-const PROPS = ['width', 'height', 'scale', 'border-radius'];
+const PROPS = ['width', 'height', 'scale', 'border-radius', 'animation'];
 const MAX_RETRIES = 10; // frames to wait for a card that isn't laid out yet
 
 /** The card's focus mode: "expand" (default), "magnify" or false. */
@@ -47,7 +52,14 @@ function placeKey(el) {
 }
 
 function measure(el, win) {
+  // A re-measure (rotation, new placement) of a card already magnified: toggling `focused`
+  // below would restart the focus-in animation (an opacity flash), so it is switched off
+  // inline for the rest of this focus. The first measure runs in the focus's own frame and
+  // keeps it.
+  const again = !!el.__dwMagnify?.shown;
   clear(el); // an earlier measure's inline size would skew both reads (rotation)
+  const props = again ? { animation: 'none' } : {};
+  if (again) el.style.setProperty('animation', 'none');
   el.classList.add('focused');
   const box = layoutSize(el, win);
   el.classList.remove('focused');
@@ -56,14 +68,19 @@ function measure(el, win) {
   if (!(own.width > 0 && own.height > 0 && box.width > 0 && box.height > 0)) return false;
   const s = magnifyScale(own.width, own.height, box.width, box.height);
   const scale = String(Math.round(s * 1000) / 1000);
-  el.style.setProperty('width', `${own.width}px`);
-  el.style.setProperty('height', `${own.height}px`);
-  el.style.setProperty('scale', scale);
+  props.width = `${own.width}px`;
+  props.height = `${own.height}px`;
+  props.scale = scale;
   // divided by the scale, so the corners look as they do in the grid once scaled
-  el.style.setProperty('border-radius', `calc(var(--card-radius) / ${scale})`);
+  props['border-radius'] = `calc(var(--card-radius) / ${scale})`;
+  apply(el, props);
   el.classList.add('magnify');
-  el.__dwMagnify = { vw: win.innerWidth, vh: win.innerHeight, place: placeKey(el), tries: 0 };
+  el.__dwMagnify = { vw: win.innerWidth, vh: win.innerHeight, place: placeKey(el), tries: 0, props, shown: true };
   return true;
+}
+
+function apply(el, props) {
+  for (const [k, v] of Object.entries(props)) el.style.setProperty(k, v);
 }
 
 const upToDate = (el, win) => {
@@ -91,24 +108,31 @@ export function syncMagnify(el, on, win = globalThis, later = (fn) => win.reques
     el.__dwMagnify = undefined;
     return;
   }
-  if (upToDate(el, win) || el.__dwMagnifySoon) return;
+  if (upToDate(el, win)) {
+    apply(el, el.__dwMagnify.props); // the card's applyStyle may have just overwritten some
+    return;
+  }
+  if (el.__dwMagnifySoon) return;
   el.__dwMagnifySoon = true;
   soon(() => {
     el.__dwMagnifySoon = false;
-    // still wanted: focused, and not cleared by an unfocus meanwhile
-    if (!el.__dwMagnifyOn || !el.classList.contains('focused') || upToDate(el, win)) return;
+    if (!wanted(el) || upToDate(el, win)) return;
     const m = el.__dwMagnify;
     if (measure(el, win)) return;
     clear(el);
     const tries = (m?.tries ?? 0) + 1;
-    el.__dwMagnify = { vw: -1, vh: -1, tries };
+    el.__dwMagnify = { vw: -1, vh: -1, tries, shown: !!m?.shown };
     if (tries <= MAX_RETRIES) {
       later(() => {
-        if (el.__dwMagnifyOn && el.classList.contains('focused')) syncMagnify(el, true, win, later, soon);
+        if (wanted(el)) syncMagnify(el, true, win, later, soon);
       });
     }
   });
 }
+
+// still wanted: focused, not cleared by an unfocus meanwhile, and still in the document
+// (a peek card disposed before the measure or a retry frame)
+const wanted = (el) => el.__dwMagnifyOn && el.classList.contains('focused') && el.isConnected;
 
 /** Re-measure every magnified card on the page (window resize / rotation). */
 export function resyncMagnified(doc = globalThis.document, win = globalThis) {

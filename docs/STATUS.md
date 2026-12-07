@@ -31,23 +31,13 @@ Shaun's list, verbatim, with notes on what already exists:
    - **Built:** per-card `cues` (Basic and Advanced rules on a diff; sounds `chime`, `ping`, `pop`, `alert`; highlights `tint`, `badge`, `pulse`, `field`; held while off-screen or with the screen off), `settings.cues.*`, and the cues form in `/settings` ([config.md](config.md#update-cues)). E2E `tests/e2e/cues.mjs` passes on Chromium 106 and the newest. Autoplay works in Fully with no gesture (checked on the K88).
    - **Hand check passed** (Shaun, 2026-12-06): the ping and pulse fired on the K88 when a session started needing him. `cues.holdMax` stays at 1 h (his call).
    - Design and plan: `docs/plans/2026-12-06-claude-status-and-cues{-design,}.md`.
-4. "improving the jira rows to be more information dense"
-   - *(Built 2026-12-06, same branch; pending deploy)* the card `focused` overlay (a different view, columns or title while focused; [config](config.md#focused-overlay)), table `header: false`, `strong`, `nowrap`, `ellipsis` and `icon` columns, and the Jira plugin's `category`, `category_name` and `updated` fields.
-   - **To do:** copy `plugins/jira.py` to the work satellite, then change the tablet's `jira-mine` card to the compact table with a focused overlay (the example in [config](config.md#focused-overlay)).
-5. "improve the unread counter to have less dead space and be more aligned"
-   - *(Built 2026-12-06, same branch; pending deploy)* a focused view for Unread, at Shaun's request: the plugin's generic `sources` list ([satellites](satellites.md#the-sources-convention)), counters `each`, the `stack` view, table `sub` / `lines` columns, the `user`/`users`/`video`/`hash` icons, and `previews: false`. E2E `tests/e2e/unread.mjs`.
-   - **To do:** copy `plugins/m365.py` to the work satellite (node `work`), then change the tablet's `m365` card to the recommended JSON ([config](config.md#views), "An Unread card").
-6. "fixing some of the cards to not maximize if there is no benefit / adding a thing so that maximized cards zoom (e.g.: tapping on the world clock right now just fills the whole screen with a lot of dead space and a tiny clock; wouldn't be so bad if the clock zoomed in)"
-   - **Exists:** tap-to-focus is the global rule `{"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"}`, and the focus modes are `zoom` and `fullscreen` (`settings.focus.mode`). Container-query sizing (`fitFontSize`, cq units) already shrinks `bignum`; the same approach could scale clock and text views up when focused.
-   - **Needs:** a per-card `focus` option (`false`, or `"zoom"` to scale the content), per the "ask → config" rule.
-7. "can you add one more todo for adding a fade at the bottom of containers where there is overflow content to be shown?" (2026-12-06)
-   - **Idea:** when a card body (or a stack section, list or table) has more content than fits, fade its bottom edge so it's clear there's more. Show the fade only while there's hidden content below, and drop it once scrolled to the end.
-   - **Device constraints:**
-     - Adreno 405: the gradient must have exactly 2 stops, e.g. `mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent)`, or 4+. Never 3.
-     - Chromium 106 has no scroll-driven animations or `:has()`. Detect overflow in JS (`scrollHeight > clientHeight`, re-checked by a `ResizeObserver` and on render/scroll) and toggle a class such as `overflowing` / `at-end`.
-     - Prefer `mask-image` over an overlay, so it works on every card style including glass.
-     - Check cost on the K88: masks on many cards can hurt fps, so measure with `?fps=1`.
-   - **Where:** generic in the card body (one helper used by `renderCard`), so every view gets it. Add a theme var for the fade height, with a registry entry.
+4. *(Done 2026-12-06, per Shaun: deployed and live)* "improving the jira rows to be more information dense"
+5. *(Done 2026-12-06, per Shaun: deployed and live)* "improve the unread counter to have less dead space and be more aligned"
+6. *(Done 2026-12-06, branch `feat/focus-magnify-fade`, merged to `main`)* "fixing some of the cards to not maximize if there is no benefit / adding a thing so that maximized cards zoom (e.g.: tapping on the world clock right now just fills the whole screen with a lot of dead space and a tiny clock; wouldn't be so bad if the clock zoomed in)"
+   - **Built:** per-card `focus`: `"expand"` (default), `"magnify"` (scale the card's own layout, centred, to fit the focus box) or `false` (a tap doesn't focus; the sheet hides "Focus"). [config](config.md#cards); design `docs/plans/2026-12-06-focus-magnify-and-overflow-fade-design.md`; e2e `tests/e2e/magnify.mjs`.
+7. *(Done 2026-12-06, same branch)* "can you add one more todo for adding a fade at the bottom of containers where there is overflow content to be shown?" (2026-12-06)
+   - **Built:** `overflow.js` + a 2-stop `-webkit-mask-image` on `.fade-bottom`; theme var `--fade-size` (2em; 0 = off); card bodies and `logtail`. e2e `tests/e2e/overflow-fade.mjs`.
+   - **To check on the K88:** fps with masks (`?fps=1`) and text sharpness when magnified.
 
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.

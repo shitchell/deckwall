@@ -20,7 +20,8 @@
 //      (±1 px), no `magnify` class, no inline width/height/scale/border-radius;
 //   4. focus false: a tap on `note` doesn't focus it (no `.focused`, no history entry);
 //   5. rotation: magnified, then the viewport swaps orientation: centred again, and it
-//      fits the new box with the new grid rect's aspect ratio;
+//      fits the new box with the new grid rect's aspect ratio, without replaying the
+//      focus-in animation;
 //   6. settings.focus.mode "fullscreen" (PATCH /api/config/settings): the magnified card
 //      fits the whole viewport;
 //   7. no console errors.
@@ -341,10 +342,20 @@ async function main() {
         const rot = { width: viewport.height, height: viewport.width };
         await screen({ focus: 'clock' });
         await settle(page, 'clock', true);
+        // the re-measure toggles `focused`; it must not replay the focus-in animation (a flash)
+        await page.evaluate(() => {
+          const el = document.querySelector('#grid > [data-card="clock"]');
+          window.__focusInStarts = 0;
+          el.addEventListener('animationstart', (e) => {
+            if (e.target === el && e.animationName === 'm3-focus-in') window.__focusInStarts += 1;
+          });
+        });
         await page.setViewportSize(rot);
         await waitFor('the new viewport', async () => (await probe(page, 'clock')).vw === rot.width);
         await sleep(400);
         m = await settle(page, 'clock', true);
+        const starts = await page.evaluate(() => window.__focusInStarts);
+        check(starts === 0, `${tag}: rotating a magnified card doesn't replay the focus-in animation (${starts} starts)`);
         const rbox = ruleBox(m.vw, m.vh, 'zoom');
         await screen({ focus: null });
         const rgrid = await settle(page, 'clock', false);

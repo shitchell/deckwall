@@ -66,6 +66,20 @@ test('card sheet: refresh (with a source), focus/unfocus, hide until tomorrow, e
   assert.deepEqual(items[1].do, ['unfocus', { set: { 'hidden.clock': true }, for: 3600000 }]);
 });
 
+test('card sheet: no "Focus" for a card with focus false; "Unfocus" still when focused (screen.focus)', () => {
+  const now = new Date(2026, 11, 4, 23, 0, 0, 0);
+  const cfg = { ...config, cards: { ...config.cards, note: { id: 'note', view: 'text', focus: false } } };
+  let items = menuItems('card', { card: { id: 'note', focused: false }, source: { id: null } }, cfg, now);
+  assert.deepEqual(items.map((i) => i.label), ['Hide until tomorrow', 'Edit card', 'Menu…']);
+  // focused anyway (an explicit server screen.focus): it can still be unfocused from the sheet
+  items = menuItems('card', { card: { id: 'note', focused: true }, source: { id: null } }, cfg, now);
+  assert.deepEqual(items.map((i) => i.label), ['Unfocus', 'Hide until tomorrow', 'Edit card', 'Menu…']);
+  // "magnify" focuses: the item stays
+  cfg.cards.note = { ...cfg.cards.note, focus: 'magnify' };
+  items = menuItems('card', { card: { id: 'note', focused: false }, source: { id: null } }, cfg, now);
+  assert.equal(items[0].label, 'Focus');
+});
+
 // ---------------------------------------------------------------- drawer
 
 test('themeSwatch: preview wins, else the theme vars, else defaults', () => {

@@ -101,6 +101,7 @@ export function disposeCard(el) {
 export function resetCard(el, message) {
   destroyBody(el.__dwFrame?.body?.__dwState ?? el.__dwBody);
   unwatchOverflow(el.__dwFrame?.body);
+  syncMagnify(el, false); // a render that threw after the focus toggle left it scaled
   el.__dwBody = null;
   el.__dwFrame = null;
   el.textContent = message;
@@ -233,6 +234,11 @@ export function renderCard(el, card, ctx) {
     && (card.visible === undefined ? true : truthy(resolve_value(card.visible, ctx, true)));
   el.hidden = !visible;
   el.classList.toggle('focused', !!ctx.card?.focused);
+  // focus "magnify" (magnify.js) writes inline size/scale/radius on the same element as
+  // applyStyle. Off goes first, so the card's own style is what is left after an unfocus;
+  // on goes last, so magnify's values win while it is magnified.
+  const magnify = visible && !!ctx.card?.focused && focusModeOf(card) === 'magnify';
+  if (!magnify) syncMagnify(el, false);
   const style = resolve_merge(card.style, ctx);
   applyStyle(el, style);
   el.dataset.cardStyle = cardStyleOf(style);
@@ -246,7 +252,6 @@ export function renderCard(el, card, ctx) {
       refreshOverflow(body); // stop observing the removed content
     }
     el.__dwBody = null;
-    syncMagnify(el, false);
     return false;
   }
   const frame = ensureFrame(el);
@@ -267,6 +272,6 @@ export function renderCard(el, card, ctx) {
   if (renderBody(frame.body, card, ctx.data ?? null, ctx, key)) refreshOverflow(frame.body);
   el.__dwBody = frame.body.__dwState;
   // focus "magnify": scale the card's own layout up to the focus box (magnify.js).
-  syncMagnify(el, !!ctx.card?.focused && focusModeOf(card) === 'magnify');
+  if (magnify) syncMagnify(el, true);
   return true;
 }

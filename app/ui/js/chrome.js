@@ -67,7 +67,10 @@ export function menuItems(kind, ctx, config = {}, now = new Date()) {
   const hide = { set: { [`hidden.${id}`]: true }, for: msUntilMidnight(now) };
   const items = [];
   if (ctx.source?.id) items.push({ label: 'Refresh', do: 'refresh' });
-  items.push(focused ? { label: 'Unfocus', do: 'unfocus' } : { label: 'Focus', do: 'focus' });
+  // card.focus = false: the focus action ignores it, so the sheet doesn't offer it. A card
+  // focused anyway (server screen.focus) can still be unfocused.
+  if (focused) items.push({ label: 'Unfocus', do: 'unfocus' });
+  else if (config.cards?.[id]?.focus !== false) items.push({ label: 'Focus', do: 'focus' });
   items.push({ label: 'Hide until tomorrow', do: focused ? ['unfocus', hide] : hide });
   items.push({ label: 'Edit card', do: { open: `/settings#cards/${encodeURIComponent(id)}` } });
   items.push({ label: 'Menu…', do: { menu: 'global' } });

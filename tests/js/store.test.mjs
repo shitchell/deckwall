@@ -140,6 +140,17 @@ test('context: screen focus from the server also counts as focused', () => {
   assert.equal(s.context({ card: { id: 'btc' } }).card.focused, true);
 });
 
+test('focusedId: the local ui.focus key, else the server screen.focus (the pager reads it)', () => {
+  const s = createStore({ now: () => WED });
+  assert.equal(s.focusedId(), null);
+  s.set('screen', { dashboard: 'main', focus: 'btc' });
+  assert.equal(s.focusedId(), 'btc'); // a server focus counts, with no ui.focus key
+  s.set('ui.focus', null);
+  assert.equal(s.focusedId(), null); // a local null wins
+  s.set('ui.focus', 'todo');
+  assert.equal(s.focusedId(), 'todo');
+});
+
 test('cardContext: data, source state and item', () => {
   const s = createStore({ now: () => WED });
   s.set('values', { btc: { value: { price: 9 }, state: 'ok', at: 1, error: null } });

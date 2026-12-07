@@ -1394,7 +1394,15 @@ drafting the design are in its decision record.
   - `false` is enforced in the `focus` action, so the global tap rule stays as it is.
 * **Decided by**: Shaun (magnify over re-layout; the three values and the live card split as proposed); the mechanics are the orchestrator's (Claude's), and the e2e subagent's two fixes.
 * **Rationale**: user rationale TBD (he picked the recommended option without giving a reason). Claude's, for recommending magnify: it works for every view with no per-view code (template cards are free-form HTML that can't be resized for them) and costs one GPU transform on the Adreno 405. Per the "ask → config" rule, the choice is a per-card setting rather than a hardcoded list. Measuring rather than computing the box keeps one source of truth for its geometry (`base.css` and `focusCss`). Computed sizes rather than `getBoundingClientRect`, because the focus-in animation starts at `scale(0.96)` and a rect includes it (the e2e caught cards 4% short of the box). The microtask defers the measure until every card has its new placement after a rotation (cards placed later could otherwise overflow into implicit tracks and squeeze this one).
-* **Source**: `docs/plans/2026-12-06-focus-magnify-and-overflow-fade-design.md` §1; `app/ui/js/magnify.js`, `card.js`, `actions.js`, `app.js`, `app/ui/css/base.css`, `app/config.py`; `tests/js/magnify.test.mjs`, `tests/js/actions.test.mjs`, `tests/test_config.py`, `tests/e2e/magnify.mjs`
+* **Review fixes** (decided by: orchestrator (Claude), from code review). Claude's rationale, one per fix:
+  - The measured values live in `el.__dwMagnify` and are written again on every `on` render, and `card.js` turns magnify off *before* `applyStyle`: both write inline properties on the card, so magnify must win while magnified and the card's own `style` must be what is left after an unfocus.
+  - `resetCard` turns magnify off: a render that throws after the `focused` toggle would otherwise leave an error card scaled up.
+  - A re-measure (rotation) sets inline `animation: none` for the rest of the focus: toggling `focused` to measure restarts `m3-focus-in`, which flashes the card at 0.6 opacity; the first measure keeps the animation.
+  - The deferred measure and its frame retries also require `el.isConnected`, so a disposed card (the pager's peek) isn't measured or retried.
+  - The card sheet hides "Focus" for a `focus: false` card (it would do nothing); an explicit `screen.focus` still focuses it, and "Unfocus" is still offered then.
+  - The dashboard pager reads `store.focusedId()` (local `ui.focus`, else `screen.focus`), so a server focus also turns paging off, as a local one does.
+  - `disposePeek` iterates a copy of `peek.children`: the live collection skipped every other card as `disposeCard` removed them.
+* **Source**: `docs/plans/2026-12-06-focus-magnify-and-overflow-fade-design.md` §1; `app/ui/js/magnify.js`, `card.js`, `actions.js`, `app.js`, `chrome.js`, `store.js`, `app/ui/css/base.css`, `app/config.py`; `tests/js/magnify.test.mjs`, `tests/js/card-magnify.test.mjs`, `tests/js/chrome.test.mjs`, `tests/js/store.test.mjs`, `tests/js/actions.test.mjs`, `tests/test_config.py`, `tests/e2e/magnify.mjs`
 
 ### Overflow fade: a mask at the bottom of a card with more to scroll
 * **Status**: Accepted

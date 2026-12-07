@@ -530,7 +530,8 @@ function renderPeek(id) {
 }
 
 function disposePeek() {
-  for (const el of peek.children) disposeCard(el);
+  // A copy: peek.children is live, and disposeCard removes each card from it.
+  for (const el of [...peek.children]) disposeCard(el);
   peek.replaceChildren();
 }
 
@@ -566,8 +567,9 @@ const pager = createPager({
 bindGestures({
   store, cardContext, run: actions.run, openUrl: actions.open, onCardTap: actions.reportTap,
   pager: {
-    // Off with settings.screen.dashboardPager = false, while focused or editing a layout.
-    enabled: () => settings().screen?.dashboardPager !== false && store.get('ui.focus') == null && !editMode.active(),
+    // Off with settings.screen.dashboardPager = false, while focused (locally or by the
+    // server's screen.focus: store.focusedId) or editing a layout.
+    enabled: () => settings().screen?.dashboardPager !== false && store.focusedId() == null && !editMode.active(),
     move: (dx, dy, t) => pager.move(dx, dy, t),
     end: () => pager.end(),
     active: () => pager.active(),

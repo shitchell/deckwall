@@ -27,15 +27,17 @@ test('focusModeOf: "magnify" and false, anything else expands', () => {
 // in the grid 200x100; focused (expand) the focus box 900x600 at (50, 40). Its
 // getBoundingClientRect is mid focus-in animation (transform: scale(0.96)) while focused,
 // as a real one is right after `focused` is added, so it must not be what is measured.
-function fakeCard({ connected = true } = {}) {
+function fakeCard({ connected = true, laidOut = true } = {}) {
   const classes = new Set(['card', 'focused']);
   const props = new Map();
   const reads = [];
   const el = {
     isConnected: connected,
+    laidOut,
     classes,
     props,
     reads,
+    readProps: [], // the inline properties at each layout read
     parentElement: { style: { gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gridTemplateRows: 'repeat(8, minmax(0, 1fr))' } },
     classList: {
       add: (...c) => c.forEach((x) => classes.add(x)),
@@ -50,7 +52,8 @@ function fakeCard({ connected = true } = {}) {
     },
     layout() {
       reads.push([...classes].sort().join(' '));
-      if (!el.isConnected) return { width: 'auto', height: 'auto' };
+      el.readProps.push(new Map(props));
+      if (!el.isConnected || !el.laidOut) return { width: 'auto', height: 'auto' };
       if (classes.has('focused') && !classes.has('magnify')) return { width: '900px', height: '600px' };
       return { width: '200px', height: '100px' }; // in the grid (magnify keeps the grid size)
     },
@@ -105,13 +108,13 @@ test('syncMagnify off: drops the class and the properties', () => {
 });
 
 test('syncMagnify: an element not laid out yet is left unscaled and retried', () => {
-  const el = fakeCard({ connected: false });
+  const el = fakeCard({ laidOut: false });
   const later = [];
   sync(el, true, view, (fn) => later.push(fn));
   assert.equal(el.props.get('scale'), undefined);
   assert.ok(!el.classes.has('magnify'));
   assert.equal(later.length, 1);
-  el.isConnected = true; // now it lays out
+  el.laidOut = true; // now it lays out
   later[0]();
   assert.ok(el.classes.has('magnify'));
   assert.equal(el.props.get('scale'), '4.5');
@@ -152,4 +155,65 @@ test('syncMagnify: measures after the current render (deferred), and an unfocus 
   assert.ok(!el.classes.has('magnify'));
   assert.equal(el.props.size, 0);
   assert.equal(el.reads.length, 2);
+});
+
+test('syncMagnify on, up to date: re-applies the measured values another writer replaced', () => {
+  // renderCard's applyStyle runs first on every render and may set the card's own
+  // border-radius (style / focused.style); magnify's compensated radius must win again.
+  const el = fakeCard();
+  sync(el, true, view);
+  el.props.set('border-radius', '3px');
+  el.props.delete('scale');
+  sync(el, true, view);
+  assert.equal(el.reads.length, 2); // no re-measure
+  assert.equal(el.props.get('border-radius'), 'calc(var(--card-radius) / 4.5)');
+  assert.equal(el.props.get('scale'), '4.5');
+  assert.equal(el.props.get('width'), '200px');
+});
+
+test('syncMagnify: a re-measure (rotation) suppresses the focus-in animation; the first measure does not', () => {
+  const el = fakeCard();
+  sync(el, true, view);
+  // first focus: the animation plays (nothing inline while measuring, nothing after)
+  assert.ok(el.readProps.every((p) => !p.has('animation')));
+  assert.equal(el.props.get('animation'), undefined);
+  sync(el, true, win(680, 1000));
+  assert.equal(el.reads.length, 4);
+  // re-measure: `animation: none` is inline before `focused` is toggled, and stays
+  assert.ok(el.readProps.slice(2).every((p) => p.get('animation') === 'none'), 'set before the toggles');
+  assert.equal(el.props.get('animation'), 'none');
+  // and is kept by an up-to-date re-apply
+  el.props.delete('animation');
+  sync(el, true, win(680, 1000));
+  assert.equal(el.props.get('animation'), 'none');
+  // the off path drops it, so the next focus animates again
+  el.classes.delete('focused');
+  sync(el, false, view);
+  assert.equal(el.props.size, 0);
+  el.classes.add('focused');
+  sync(el, true, view);
+  assert.equal(el.props.get('animation'), undefined);
+});
+
+test('syncMagnify: a detached card is not measured or retried', () => {
+  const el = fakeCard({ connected: false });
+  const later = [];
+  sync(el, true, view, (fn) => later.push(fn));
+  assert.equal(el.reads.length, 0);
+  assert.equal(later.length, 0);
+  assert.ok(!el.classes.has('magnify'));
+});
+
+test('syncMagnify: a pending frame retry stops once the card is detached', () => {
+  const el = fakeCard({ laidOut: false });
+  const later = [];
+  sync(el, true, view, (fn) => later.push(fn));
+  assert.equal(later.length, 1);
+  const reads = el.reads.length;
+  el.isConnected = false; // removed (e.g. disposePeek) before the frame
+  el.laidOut = true;
+  later[0]();
+  assert.equal(el.reads.length, reads);
+  assert.equal(later.length, 1);
+  assert.ok(!el.classes.has('magnify'));
 });
