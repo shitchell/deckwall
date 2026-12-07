@@ -23,7 +23,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention) |
-| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, needs_you, host, items}`; items `{id, session, project, cwd, state, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
+| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
@@ -138,16 +138,36 @@ needs no secrets and makes no network calls.
 
 **What it reads.** The live markers that the dotfiles hook `session-live.sh` writes, one per
 session process: `~/.claude/live/<session>.<pid>.live`, holding `key=value` lines
-(`session_id`, `claude_pid`, `started`, `cwd`, `model`, `tmux`, ...). It also needs the `state=`
-and `state_at=` lines that the hook's `state` subcommand writes:
+(`session_id`, `claude_pid`, `started`, `cwd`, `model`, `tmux`, ...). It also needs the
+`state=`, `state_at=` and `agents=` lines that the hook's `state` subcommand writes. `state`
+is one of three things the hooks can observe:
 
-- `UserPromptSubmit` and `PostToolUse` set `working`.
-- `Stop` and `Notification` set `needs-you`.
-- `start` sets `needs-you`, so a fresh session waits for its first prompt.
+| `state` | meaning |
+|---|---|
+| `working` | the session itself (the parent) is mid-turn |
+| `subagents` | its turn has ended, but subagents it started are still running |
+| `idle` | neither |
+
+The parent wins: a parent that is working while its subagents run is `working`. `agents=` lists
+the running subagents' ids. The hook events:
+
+- `UserPromptSubmit` and the main session's `PostToolUse` set `working`. A hook that fires
+  inside a subagent carries the parent's `session_id` plus an `agent_id`; it never changes
+  the parent's state.
+- `SubagentStart` adds the subagent's id to `agents=` and turns `idle` into `subagents`;
+  `SubagentStop` removes it, and turns `subagents` into `idle` when none are left.
+- `Stop` and `Notification` (the parent stopped, or is waiting on a prompt) set
+  `subagents` if any are running, else `idle`. `Stop` also drops stale ids: if its
+  `background_tasks` list holds no running agent task, `agents=` is cleared.
+- `start` sets `idle`, so a fresh session waits for its first prompt.
+
+There is no "needs you" state. A session whose turn ended may or may not be waiting on you,
+and the hooks can't tell which; see the decision in `docs/DECISIONS.md`.
 
 **Prerequisite:** the hook must have that `state` subcommand and those hook entries in
-`~/.claude/settings.json`. A marker written before the hook had them has no `state=`. It
-counts as `working`, with `since` = `started`.
+`~/.claude/settings.json`. A marker with no `state=`, an unknown one, or `needs-you` (from the
+older hook, where it only meant "stopped") counts as `idle`, with `since` = `started` when
+there is no `state_at=`. A marker with no `agents=` has `agents` 0.
 
 **Liveness.** A marker counts only if all three checks pass:
 
@@ -181,10 +201,14 @@ it costs nothing extra. CLI sessions are always shown.
 **Read-only.** The plugin never deletes or edits markers. The markers left by crashed
 sessions are what session recovery (`session-live.sh list`) uses.
 
-**Output.** `needs_you` counts the `needs-you` items; `working` counts the rest. The items
-list the `needs-you` sessions first, then the `working` ones, oldest `since` first in each
-group. `since` is `state_at`, or `started` if there is none. `project` is the last part of
-`cwd`, `~` for the home directory, or `?` if the marker has no `cwd`. `status` is `warn` for `needs-you` and `running` for `working`, so a `table` column of type `status` shows `!` or a spinner. A missing markers dir gives zero counts, not an error.
+**Output.** `working`, `subagents` and `idle` count the items in each state; `total` counts
+them all. (`needs_you` is gone: it was dropped, not kept at 0, so a card that still tests
+`data.needs_you` sees nothing.) The items are sorted most recent `since` first. `since` is
+`state_at`, or `started` if there is none. `agents` is the number of running subagents.
+`project` is the last part of `cwd`, `~` for the home directory, or `?` if the marker has no
+`cwd`. `status` is `running` for `working`, `background` for `subagents` and `idle` for
+`idle`, so a `table` column of type `status` shows a spinner, a slower dotted spinner, or a
+quiet `–`. A missing markers dir gives zero counts, not an error.
 
 **Last message.** Each row also has `last_text`, Claude's most recent message in that
 session, and `last_at`, that message's ISO timestamp. The plugin reads the transcript JSONL
@@ -233,9 +257,18 @@ No poll reads a whole multi-MB transcript.
 `2026-12-06T14:03:11-05:00`), or `since` if the marker has no `transcript=` or the file is
 missing. Sorting on it puts the most recently active sessions first.
 
-**Known limitation:** no hook fires when a permission is *granted*. The state goes back to
-`working` only at the tool's `PostToolUse`. So after an approval, a long-running tool still
-shows `needs-you` until it finishes.
+**Known limitations:**
+
+- No hook fires when a permission is *granted*. A permission prompt's `Notification` sets
+  `idle` (or `subagents`), and the state goes back to `working` only at the tool's
+  `PostToolUse`. So after an approval, a long-running tool still shows `idle` until it
+  finishes.
+- `Stop`'s `background_tasks` entries have a `type`, but the value for a background subagent
+  hasn't been seen live. The hook treats an entry as a running subagent when its `status` is
+  not a finished word (`completed`, `failed`, `killed`, ...) and its `type` mentions
+  `agent`, it has an `agent_type`, or its `id` is one of the ids in `agents=`. If that guess
+  is wrong, a parent whose background subagents outlive its turn shows `idle` instead of
+  `subagents` until the next `SubagentStart`.
 
 **Example** (as deployed: the K88 tablet showing the laptop `libre`). The source, on the
 tablet:
@@ -256,8 +289,9 @@ A satellite-backed plugin source needs its copy on both nodes: the tablet calls 
 satellite's `/api/sources/{id}/run` by source id (sending its `options`), and the
 satellite runs its own copy.
 
-The card, on the tablet: a status table with a "need you" chip, a red background while the
-satellite is unreachable, and a ping plus a pulse when a session starts waiting for you. The
+The card, on the tablet: a status table with a "working" chip, a red background while the
+satellite is unreachable, and a ping plus a pulse when a session goes idle (its turn, and
+any subagents', are done). The
 compact card shows each session's status, name, host and last activity, most recent first.
 The focused overlay adds a header row and the project after the name. Once the card is
 focused, tapping a row expands it to show the session's last message (see "Row details"
@@ -280,16 +314,15 @@ and "Focused overlays" in [config.md](config.md)):
                                      {"key": "updated", "type": "ago", "label": "Updated"}]}},
  "items": {"detail": "{{item.last_text}}",
            "on": [{"gesture": "tap", "when": "card.focused", "do": "expand"}]},
- "chips": [{"corner": "tr", "when": "data.needs_you > 0",
-            "text": "{{data.needs_you}} need you", "style": {"--chip-bg": "var(--warn)"}}],
+ "chips": [{"corner": "tr", "when": "data.working > 0", "text": "{{data.working}} working"}],
  "style": [{"when": "source.state == 'error'", "--card-bg": "#4a1d1d"}],
  "cues": {"mode": "advanced",
-          "rules": [{"when": "row.state == 'needs-you' && (change.kind == 'added' || 'state' in change.fields)",
+          "rules": [{"when": "row.state == 'idle' && 'state' in change.fields",
                      "sound": "ping", "highlight": {"style": "pulse", "for": "2m"}}]}}
 ```
 
 Rows change whenever Claude writes a message (`last_text`, `last_at`), but the cue rule
-still fires only when a row is added or its `state` changes.
+still fires only when a row's `state` changes to `idle`.
 
 ### Secrets
 

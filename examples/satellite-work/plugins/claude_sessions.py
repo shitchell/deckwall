@@ -1,9 +1,18 @@
 """claude-sessions: count and list the live Claude Code sessions on this machine.
 
 Reads the live markers that ~/.claude/hooks/session-live.sh writes
-(~/.claude/live/<session>.<pid>.live: key=value lines, plus state=working|needs-you
-and state_at= from its `state` subcommand). Read-only: never deletes markers (the
-crashed ones are what session recovery uses).
+(~/.claude/live/<session>.<pid>.live: key=value lines, plus state=, state_at= and
+agents= from its `state` subcommand). Read-only: never deletes markers (the crashed
+ones are what session recovery uses).
+
+state is one of three observable states: working (the parent session is mid-turn),
+subagents (its turn ended but subagents it started still run) or idle. The parent
+wins: parent working with subagents running is working. A marker from the older
+hook says needs-you, which only meant "stopped", so it reads as idle, as does a
+missing or unknown state. agents is the number of running subagent ids in agents=.
+status maps state to a word the table view's `status` column type understands:
+working -> running (spinner), subagents -> background (the dimmer spinner),
+idle -> idle (a quiet dash).
 
 A marker counts only while its process is alive and is the same process:
   1. /proc/<pid> exists;
@@ -72,6 +81,7 @@ OPTIONS = {
 }
 COMMS = ("claude", "claude.exe", "node")
 TOLERANCE = 60.0
+STATUS = {"working": "running", "subagents": "background", "idle": "idle"}
 WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
 HEAD = 64 * 1024  # head bytes to scan for the first prompt and early titles
 NAME_CHARS = 60
@@ -385,7 +395,8 @@ def collect(
         if not is_live(pid, m.get("started"), proc, hz, btime):
             continue
         via = "rc" if is_remote_control(pid, proc) else "cli"
-        state = "needs-you" if m.get("state") == "needs-you" else "working"
+        state = m.get("state")
+        state = state if state in STATUS else "idle"  # legacy needs-you, missing
         project = _project(m.get("cwd"), home)
         since = m.get("state_at") or m.get("started")
         text, at, name, updated = "", None, project, since
@@ -417,8 +428,9 @@ def collect(
                 "project": project,
                 "cwd": m.get("cwd"),
                 "state": state,
-                # for the table view's `status` column type: ! / spinner
-                "status": "warn" if state == "needs-you" else "running",
+                "agents": len([a for a in (m.get("agents") or "").split(",") if a]),
+                # for the table view's `status` column type
+                "status": STATUS[state],
                 "since": since,
                 "updated": updated,
                 "started": m.get("started"),
@@ -433,15 +445,12 @@ def collect(
     for cache in (_CACHE, _HEAD):
         for path in [p for p in cache if p not in seen]:
             del cache[path]
-    items.sort(key=lambda r: (r["state"] != "needs-you", _epoch(r["since"]) or 0))
-    needs = sum(1 for r in items if r["state"] == "needs-you")
-    return {
-        "total": len(items),
-        "working": len(items) - needs,
-        "needs_you": needs,
-        "host": host,
-        "items": items,
-    }
+    items.sort(key=lambda r: _epoch(r["since"]) or 0, reverse=True)
+    out = {"total": len(items)}
+    for state in STATUS:
+        out[state] = sum(1 for r in items if r["state"] == state)
+    out.update(host=host, items=items)
+    return out
 
 
 def _flag(value, default):

@@ -332,7 +332,7 @@ Any card with a source can play a sound, highlight what changed, or show a toast
 
 - **Set it up** in `/settings` → Cards → Advanced. Under each card's JSON editor is an **Update cues** form with a **Basic | Advanced** switch.
   - **Basic:** pick when it fires (new rows, changed rows, or any change), optionally which fields count, a sound (`chime`, `ping`, `pop` or `alert`; **▶** previews it), a highlight (tint, dot, pulse, or changed fields only) and how long it lasts, and an optional toast such as `{{row.name}} is new`.
-  - **Advanced:** a JSON list of rules, each with a `when` expression, for things Basic can't say, e.g. "only when a session's state changed to needs-you": `row.state == 'needs-you' && 'state' in change.fields`. Switching to Advanced fills in the rule Basic stands for.
+  - **Advanced:** a JSON list of rules, each with a `when` expression, for things Basic can't say, e.g. "only when a session's state changed to idle": `row.state == 'idle' && 'state' in change.fields`. Switching to Advanced fills in the rule Basic stands for.
   - **Save cues** stores it in the card (`cues` in its JSON); **Remove cues** takes it out.
 - **When you're not looking** (another dashboard, or the screen off), the sound still plays, and the highlight waits until the card shows (for up to an hour).
 - **No false alarms:** nothing fires when a screen loads or reconnects, or right after you edit the card.

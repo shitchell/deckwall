@@ -107,11 +107,11 @@ class TestLiveness(Base):
             "a",
             16,
             "2026-12-06T15:00:00Z",
-            state="needs-you",
+            state="working",
             state_at="2026-12-06T15:01:00Z",
         )
         out = cs.collect(self.live, self.proc, "libre", hz=HZ)
-        self.assertEqual((out["total"], out["needs_you"]), (1, 1))
+        self.assertEqual((out["total"], out["working"]), (1, 1))
 
     def test_missing_btime_counts_nothing(self):
         with open(os.path.join(self.proc, "stat"), "w") as f:
@@ -164,58 +164,96 @@ class TestProcessStart(Base):
 
 class TestShape(Base):
     def test_counts_rows_and_sort(self):
-        self.proc_pid(20, "claude", 1796569000)
-        self.proc_pid(21, "claude", 1796569000)
-        self.proc_pid(22, "claude", 1796569000)
+        for pid in (20, 21, 22, 23):
+            self.proc_pid(pid, "claude", 1796569000)
         self.marker(
             "w",
             20,
             "2026-12-06T10:00:00-05:00",
             state="working",
             state_at="2026-12-06T10:05:00-05:00",
+            agents="a1",
         )
         self.marker(
-            "n1",
+            "s",
             21,
             "2026-12-06T10:00:00-05:00",
-            state="needs-you",
+            state="subagents",
             state_at="2026-12-06T10:09:00-05:00",
+            agents="a2,b3",
         )
         self.marker(
-            "n2",
+            "i",
             22,
             "2026-12-06T10:00:00-05:00",
-            state="needs-you",
+            state="idle",
             state_at="2026-12-06T10:02:00-05:00",
+            agents="",
             cwd="/home/guy",
         )
+        # a marker from the old hook: needs-you, no agents= line
+        self.marker(
+            "old",
+            23,
+            "2026-12-06T10:00:00-05:00",
+            state="needs-you",
+            state_at="2026-12-06T10:07:00-05:00",
+        )
         out = cs.collect(self.live, self.proc, "libre", hz=HZ, home="/home/guy")
-        self.assertEqual((out["total"], out["working"], out["needs_you"]), (3, 1, 2))
+        self.assertEqual(
+            (out["total"], out["working"], out["subagents"], out["idle"]), (4, 1, 1, 2)
+        )
+        self.assertNotIn("needs_you", out)
         self.assertEqual(out["host"], "libre")
-        self.assertEqual([r["session"] for r in out["items"]], ["n2", "n1", "w"])
-        row = out["items"][0]
-        self.assertEqual(row["id"], "n2.22")
-        self.assertEqual(row["project"], "~")
-        self.assertEqual(row["since"], "2026-12-06T10:02:00-05:00")
-        self.assertEqual(out["items"][1]["project"], "deckwall")
+        # most recent since first; no state is sorted ahead of another
+        self.assertEqual([r["session"] for r in out["items"]], ["s", "old", "w", "i"])
+        rows = {r["session"]: r for r in out["items"]}
+        self.assertEqual(
+            [(rows[k]["state"], rows[k]["agents"]) for k in ("w", "s", "i", "old")],
+            [("working", 1), ("subagents", 2), ("idle", 0), ("idle", 0)],
+        )
         # status: a word the table view's `status` column type understands
-        self.assertEqual(row["status"], "warn")
-        self.assertEqual(out["items"][2]["status"], "running")
-        for k in ("cwd", "model", "tmux", "host", "started", "state"):
-            self.assertIn(k, row)
+        self.assertEqual(
+            [rows[k]["status"] for k in ("w", "s", "i", "old")],
+            ["running", "background", "idle", "idle"],
+        )
+        self.assertEqual(rows["i"]["project"], "~")
+        self.assertEqual(rows["i"]["since"], "2026-12-06T10:02:00-05:00")
+        self.assertEqual(rows["w"]["project"], "deckwall")
+        for k in ("cwd", "model", "tmux", "host", "started", "state", "agents"):
+            self.assertIn(k, rows["w"])
 
-    def test_missing_state_counts_as_working_since_started(self):
+    def test_missing_or_unknown_state_is_idle_since_started(self):
         self.proc_pid(30, "claude", 1796569000)
+        self.proc_pid(31, "claude", 1796569000)
         self.marker("old", 30, "2026-12-06T10:00:00-05:00")
+        self.marker("odd", 31, "2026-12-06T10:00:00-05:00", state="bogus")
         out = cs.collect(self.live, self.proc, "libre", hz=HZ)
-        self.assertEqual(out["working"], 1)
+        self.assertEqual((out["idle"], out["working"]), (2, 0))
         self.assertEqual(out["items"][0]["since"], "2026-12-06T10:00:00-05:00")
+        self.assertEqual(out["items"][0]["agents"], 0)
+
+    def test_agents_ignores_empty_ids(self):
+        self.proc_pid(32, "claude", 1796569000)
+        self.marker(
+            "a", 32, "2026-12-06T10:00:00-05:00", state="working", agents="x,,y,"
+        )
+        self.assertEqual(
+            cs.collect(self.live, self.proc, "libre", hz=HZ)["items"][0]["agents"], 2
+        )
 
     def test_missing_dir_is_empty_not_error(self):
         out = cs.collect(os.path.join(self.root, "nope"), self.proc, "libre", hz=HZ)
         self.assertEqual(
             out,
-            {"total": 0, "working": 0, "needs_you": 0, "host": "libre", "items": []},
+            {
+                "total": 0,
+                "working": 0,
+                "subagents": 0,
+                "idle": 0,
+                "host": "libre",
+                "items": [],
+            },
         )
 
 
@@ -690,7 +728,7 @@ class TestRemoteControl(Base):
             self.add("idle%d" % pid, pid, "claude", argv, RC_HEAD)
         self.assertEqual(self.rows(), [])
         out = cs.collect(self.live, self.proc, "libre", hz=HZ)
-        self.assertEqual((out["total"], out["working"], out["needs_you"]), (0, 0, 0))
+        self.assertEqual((out["total"], out["working"], out["idle"]), (0, 0, 0))
 
     def test_misfiled_bridge_shows_once_it_has_a_prompt(self):
         self.add("b", 13, "claude", RC_HOST, RC_HEAD)

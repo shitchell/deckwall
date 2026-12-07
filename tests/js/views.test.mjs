@@ -243,6 +243,15 @@ test('statusKind maps common build/check states', () => {
   assert.equal(statusKind('weird'), 'unknown');
 });
 
+test('statusKind: work running elsewhere is background, distinct from busy; idle is off', () => {
+  for (const v of ['background', 'Background', 'delegated', 'subagents']) {
+    assert.equal(statusKind(v), 'background', v);
+  }
+  for (const v of ['idle', 'Idle']) assert.equal(statusKind(v), 'off', v);
+  // the claude-sessions plugin's three status words
+  assert.deepEqual(['running', 'background', 'idle'].map(statusKind), ['busy', 'background', 'off']);
+});
+
 test('initialsOf: first and last word, or a given override', () => {
   assert.equal(initialsOf('Shaun Mitchell'), 'SM');
   assert.equal(initialsOf('Ada Lovelace King'), 'AK');
@@ -250,6 +259,20 @@ test('initialsOf: first and last word, or a given override', () => {
   assert.equal(initialsOf(''), '?');
   assert.equal(initialsOf({ name: 'Shaun Mitchell', initials: '⏱' }), '⏱');
   assert.equal(initialsOf({ name: 'shaun mitchell' }), 'SM');
+});
+
+test('table status cells: background is a glyphless spinner of its own kind; idle a dash', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const columns = [{ key: 'status', type: 'status', label: '' }];
+  views.table.render(el, [{ status: 'background' }, { status: 'idle' }], card('table', { columns }), {});
+  const badges = el.querySelector('tbody').querySelectorAll('tr').map((r) => r.querySelector('.status'));
+  assert.ok(badges[0].classList.contains('background'));
+  assert.ok(!badges[0].classList.contains('busy'));
+  assert.equal(badges[0].textContent, '');
+  assert.equal(badges[0].getAttribute('title'), 'background');
+  assert.ok(badges[1].classList.contains('off'));
+  assert.equal(badges[1].textContent, '–');
 });
 
 test('table column types: status, ago and avatar cells', () => {

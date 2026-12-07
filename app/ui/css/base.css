@@ -824,6 +824,15 @@ body[data-focus-mode] .card.focused.magnify {
   animation: table-spin 0.9s linear infinite;
 }
 
+/* In progress elsewhere (in the background, e.g. a session's subagents): the same
+   spin, but a dotted ring at a third of the speed, so it reads as busy without
+   competing with the foreground spinner. Still transform-only. */
+.view-table .status.background {
+  border: 0.18em dotted rgba(127, 127, 127, 0.55);
+  border-top-color: var(--accent);
+  animation: table-spin 2.7s linear infinite;
+}
+
 @keyframes table-spin {
   to {
     transform: rotate(360deg);

@@ -6,7 +6,8 @@
 // display order changes: data-item stays the row's index in the source value (gestures
 // map it back) and data-key its own itemKey, so expand, taps and cues hit the same row.
 // Column types (default: plain text):
-//   status  a ✓ / ✗ / ! / – badge, or a spinner while busy (see statusKind)
+//   status  a ✓ / ✗ / ! / – badge, a spinner while busy, or a slower dotted spinner
+//           while the work runs elsewhere, in the background (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
 //   icon    an icon (icons.js) per value: {icons: {value: name}, colors?: {value: css},
@@ -50,12 +51,14 @@ const KINDS = {
   ok: ['succeeded', 'success', 'successful', 'passed', 'pass', 'ok', 'done', 'true'],
   bad: ['failed', 'failure', 'fail', 'error', 'errored', 'broken', 'false'],
   warn: ['partiallysucceeded', 'partial', 'warning', 'warn', 'unstable'],
-  off: ['canceled', 'cancelled', 'skipped', 'aborted'],
+  off: ['canceled', 'cancelled', 'skipped', 'aborted', 'idle'],
   busy: ['inprogress', 'notstarted', 'running', 'queued', 'pending', 'started', 'waiting', 'cancelling', 'postponed', ''],
+  // still in progress, but not here: e.g. a Claude session whose subagents run on
+  background: ['background', 'backgrounded', 'delegated', 'subagents'],
 };
-const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', unknown: '?' };
+const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', background: '', unknown: '?' };
 
-/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'unknown'. Missing counts as busy (no result yet). */
+/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'background' | 'unknown'. Missing counts as busy (no result yet). */
 export function statusKind(v) {
   const s = v === null || v === undefined ? '' : String(v).toLowerCase();
   for (const [kind, words] of Object.entries(KINDS)) if (words.includes(s)) return kind;
