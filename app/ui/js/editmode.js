@@ -5,9 +5,12 @@
 // dashboard's layout for the current orientation at once. A tap outside the card ends
 // edit mode. Geometry lives in editlayout.js (pure, unit-tested); this is the DOM.
 //
-// The frame, its edges and the scrim are chrome ([data-chrome]): the gesture recogniser
+// While ✥ is dragged, a dashed outline (.edit-snap) shows the place the card will drop
+// into. A resize edge stops at a neighbour or the grid's edge (resizeClamped).
+//
+// The frame, its edges, the snap outline and the scrim are chrome ([data-chrome]): the gesture recogniser
 // ignores them, and touch-action: none keeps the browser from panning mid-drag.
-import { cellAt, resizePlace, movePlace, layoutFromRects } from './editlayout.js';
+import { cellAt, snapCorner, resizeClamped, movePlace, layoutFromRects } from './editlayout.js';
 
 const EDGES = ['top', 'right', 'bottom', 'left'];
 
@@ -24,7 +27,7 @@ function mk(tag, cls, text) {
  * createEditMode({store, send, toast, grid, cardEl, openSheet, currentDashboard})
  *   send(method, path, body) -> Promise (the API); cardEl(id) -> the card element;
  *   openSheet(id) opens the card sheet; currentDashboard() -> the shown dashboard id.
- * -> {enter(id), exit(), active() -> id | null, sync()}
+ * -> {enter(id), exit(), active() -> id | null, sync(), reapply()}
  */
 export function createEditMode({ store, send, toast, grid, cardEl, openSheet, currentDashboard }) {
   const scrim = mk('div', 'edit-scrim');
@@ -42,8 +45,9 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
   ctxBtn.setAttribute('aria-label', 'Card actions');
   tools.append(moveBtn, ctxBtn);
   frame.append(...edges, tools);
-  scrim.hidden = frame.hidden = true;
-  document.body.append(scrim, frame);
+  const snap = mk('div', 'edit-snap');
+  scrim.hidden = frame.hidden = snap.hidden = true;
+  document.body.append(scrim, snap, frame);
 
   let id = null; // the card being edited
   let state = null; // {dashId, orientation, grid, place, dash}
@@ -51,10 +55,32 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
 
   const settings = () => store.get('config.settings') || {};
 
+  /** The grid's box for editlayout.js: its rect, padding, and the cards' margin. */
   function box() {
     const r = grid.getBoundingClientRect();
     const cs = getComputedStyle(grid);
-    return { left: r.left, top: r.top, width: r.width, height: r.height, pad: parseFloat(cs.paddingLeft) || 0, gap: parseFloat(cs.columnGap) || 0 };
+    const card = grid.querySelector(':scope > .card:not(.focused)');
+    const margin = card ? parseFloat(getComputedStyle(card).marginLeft) || 0 : 0;
+    return { left: r.left, top: r.top, width: r.width, height: r.height, pad: parseFloat(cs.paddingLeft) || 0, margin };
+  }
+
+  /** Show the snap outline over place p ([col, row, colspan, rowspan]); null hides it. */
+  function showSnap(p, bad) {
+    if (!p) {
+      snap.hidden = true;
+      return;
+    }
+    const b = box();
+    const cw = (b.width - 2 * b.pad) / state.grid[0];
+    const ch = (b.height - 2 * b.pad) / state.grid[1];
+    Object.assign(snap.style, {
+      left: `${b.left + b.pad + p[0] * cw + b.margin}px`,
+      top: `${b.top + b.pad + p[1] * ch + b.margin}px`,
+      width: `${Math.max(0, p[2] * cw - 2 * b.margin)}px`,
+      height: `${Math.max(0, p[3] * ch - 2 * b.margin)}px`,
+    });
+    snap.classList.toggle('bad', !!bad);
+    snap.hidden = false;
   }
 
   /** The layout being edited: the dashboard's, or one made from the cards on screen. */
@@ -106,6 +132,16 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     Object.assign(frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
   }
 
+  /**
+   * After the app re-rendered the grid from the stored layout (any config or screen
+   * event does): a resize in progress puts its placement back, so the dragged edge
+   * doesn't jump to the stored size until the next pointermove. Synchronous, so nothing
+   * is painted in between. (A move only transforms the card; its place is the stored one.)
+   */
+  function reapply() {
+    if (id && state && drag && drag.kind === 'resize') applyAll(drag.next || drag.start);
+  }
+
   async function save(next) {
     const lay = { grid: state.grid, place: next };
     const dash = { ...state.dash, layouts: { ...(state.dash.layouts || {}), [state.orientation]: lay } };
@@ -143,7 +179,7 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     state = null;
     drag = null;
     frame.classList.remove('bad', 'moving');
-    scrim.hidden = frame.hidden = true;
+    scrim.hidden = frame.hidden = snap.hidden = true;
     document.body.classList.remove('editing');
   }
 
@@ -170,7 +206,9 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     e.addEventListener('pointermove', (ev) => {
       if (!drag || drag.kind !== 'resize' || ev.pointerId !== drag.pointer) return;
       const cell = cellAt(ev.clientX, ev.clientY, box(), state.grid);
-      drag.next = resizePlace(drag.start, state.grid, id, drag.edge, cell);
+      // Clamped: past a neighbour or the grid's edge the edge stops there (it used to
+      // snap back to the start size, which flickered as the finger jittered).
+      drag.next = resizeClamped(drag.start, state.grid, id, drag.edge, cell);
       frame.classList.toggle('bad', !drag.next);
       applyAll(drag.next || drag.start);
       sync();
@@ -206,12 +244,15 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     const t = `translate(${dx}px, ${dy}px)`;
     cardEl(id).style.transform = t;
     frame.style.transform = t;
-    // Where the card's top-left cell would land: half a cell in from its corner.
+    // Where the card lands: its top-left corner (outside its margin, on the track lines)
+    // snapped to the nearest track boundary, kept inside the grid.
     const b = box();
-    const half = (b.width - 2 * b.pad) / state.grid[0] / 2;
-    const cell = cellAt(drag.rect.left + dx + half, drag.rect.top + dy + half, b, state.grid);
+    const cur = state.place[id];
+    const cell = snapCorner(drag.rect.left - b.margin + dx, drag.rect.top - b.margin + dy, b, state.grid, [cur[2], cur[3]]);
     drag.next = movePlace(state.place, state.grid, id, cell, settings().layoutEdit?.collision || 'swap');
-    frame.classList.toggle('bad', !drag.next && (cell.col !== state.place[id][0] || cell.row !== state.place[id][1]));
+    const bad = !drag.next && (cell.col !== cur[0] || cell.row !== cur[1]);
+    frame.classList.toggle('bad', bad);
+    showSnap(drag.next ? drag.next[id] : [cell.col, cell.row, cur[2], cur[3]], bad);
   });
   const endMove = (ev) => {
     if (!drag || drag.kind !== 'move' || ev.pointerId !== drag.pointer) return;
@@ -222,6 +263,7 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     el.classList.remove('edit-moving');
     frame.style.transform = '';
     frame.classList.remove('moving', 'bad');
+    snap.hidden = true;
     if (next) {
       applyAll(next);
       save(next);
@@ -247,5 +289,5 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
   });
   window.addEventListener('resize', () => requestAnimationFrame(sync));
 
-  return { enter, exit, sync, active: () => id };
+  return { enter, exit, sync, reapply, active: () => id };
 }

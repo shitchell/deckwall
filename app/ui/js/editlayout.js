@@ -1,20 +1,43 @@
 // Layout editing geometry (pure): the cell under a point, resizing a card by an edge,
-// moving it (swapping with a card it lands on), and a layout from on-screen rects for
+// snapping a dragged card to the nearest cell, moving it (swapping with a card it lands on), and a layout from on-screen rects for
 // dashboards that only autoflow. Placements are [col, row, colspan, rowspan] in a
 // [cols, rows] grid, as in dashboard `layouts.<orientation>.place`.
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
 /**
- * box: the grid's {left, top, width, height} plus its `pad` (padding) and `gap` in px.
+ * The grid's track pitch. Cards are spaced by their own margins (base.css), not by grid
+ * gaps, so the tracks fill the content box exactly: (width - 2 pad) / cols wide and
+ * (height - 2 pad) / rows tall, whatever the number of tracks.
+ */
+function pitch(box, [cols, rows]) {
+  return { cw: (box.width - 2 * box.pad) / cols, ch: (box.height - 2 * box.pad) / rows };
+}
+
+/**
+ * box: the grid's {left, top, width, height} plus its `pad` (padding) in px, and the
+ * cards' `margin` (half the --gap; used by layoutFromRects).
  * -> {col, row} of the cell containing (x, y), clamped into the grid.
  */
-export function cellAt(x, y, box, [cols, rows]) {
-  const cw = (box.width - 2 * box.pad - (cols - 1) * box.gap) / cols;
-  const ch = (box.height - 2 * box.pad - (rows - 1) * box.gap) / rows;
-  const col = Math.floor((x - box.left - box.pad + box.gap / 2) / (cw + box.gap));
-  const row = Math.floor((y - box.top - box.pad + box.gap / 2) / (ch + box.gap));
+export function cellAt(x, y, box, grid) {
+  const [cols, rows] = grid;
+  const { cw, ch } = pitch(box, grid);
+  const col = Math.floor((x - box.left - box.pad) / cw);
+  const row = Math.floor((y - box.top - box.pad) / ch);
   return { col: clamp(col, 0, cols - 1), row: clamp(row, 0, rows - 1) };
+}
+
+/**
+ * Where a dragged card lands: (x, y) is its top-left corner (outside its margin, i.e.
+ * on the track lines), snapped to the nearest track boundary, and clamped so a card of
+ * `size` [colspan, rowspan] stays inside the grid. -> {col, row}.
+ */
+export function snapCorner(x, y, box, grid, [cs, rs] = [1, 1]) {
+  const [cols, rows] = grid;
+  const { cw, ch } = pitch(box, grid);
+  const col = Math.round((x - box.left - box.pad) / cw);
+  const row = Math.round((y - box.top - box.pad) / ch);
+  return { col: clamp(col, 0, Math.max(0, cols - cs)), row: clamp(row, 0, Math.max(0, rows - rs)) };
 }
 
 const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
@@ -55,6 +78,31 @@ export function resizePlace(place, grid, id, edge, cell) {
  * the dragged card's old corner and the dragged card at the other's corner; 'refuse'
  * gives null. -> the new place map, or null (unchanged, or the result wouldn't fit).
  */
+/**
+ * resizePlace, but an edge dragged into a neighbour or past the grid stops there: the
+ * largest valid size between the card's current edge and `cell`, along the dragged edge.
+ * So the edge never jumps back to the start size while the finger jitters across an
+ * obstacle. -> the new place map (a copy when unchanged), or null when even the current
+ * layout is invalid (or the edge is unknown).
+ */
+export function resizeClamped(place, grid, id, edge, cell) {
+  const [c, r, cs, rs] = place[id];
+  let from;
+  let to;
+  let at;
+  if (edge === 'right') [from, to, at] = [c + cs - 1, cell.col, (n) => ({ col: n, row: cell.row })];
+  else if (edge === 'left') [from, to, at] = [c, cell.col, (n) => ({ col: n, row: cell.row })];
+  else if (edge === 'bottom') [from, to, at] = [r + rs - 1, cell.row, (n) => ({ col: cell.col, row: n })];
+  else if (edge === 'top') [from, to, at] = [r, cell.row, (n) => ({ col: cell.col, row: n })];
+  else return null;
+  const step = to > from ? -1 : 1; // from the requested cell back toward the current edge
+  for (let n = to; ; n += step) {
+    const next = resizePlace(place, grid, id, edge, at(n));
+    if (next) return next;
+    if (n === from) return null;
+  }
+}
+
 export function movePlace(place, grid, id, to, collision = 'swap') {
   const [c, r, cs, rs] = place[id];
   const moved = [to.col, to.row, cs, rs];
@@ -79,16 +127,17 @@ export function movePlace(place, grid, id, to, collision = 'swap') {
  * from the shortest card. -> {grid: [cols, rows], place}.
  */
 export function layoutFromRects(rects, box, cols) {
-  const cw = (box.width - 2 * box.pad - (cols - 1) * box.gap) / cols;
+  const m = box.margin || 0; // a card's rect is its track area inset by its margin
+  const { cw } = pitch(box, [cols, 1]);
   const heights = Object.values(rects).map((r) => r.height).filter((h) => h > 0);
-  const ch = heights.length ? Math.min(...heights) : 1;
+  const ch = (heights.length ? Math.min(...heights) : 1) + 2 * m;
   const place = {};
   let rows = 1;
   for (const [id, r] of Object.entries(rects)) {
-    const col = clamp(Math.round((r.left - box.left - box.pad) / (cw + box.gap)), 0, cols - 1);
-    const row = Math.max(0, Math.round((r.top - box.top - box.pad) / (ch + box.gap)));
-    const colspan = clamp(Math.round((r.width + box.gap) / (cw + box.gap)), 1, cols - col);
-    const rowspan = Math.max(1, Math.round((r.height + box.gap) / (ch + box.gap)));
+    const col = clamp(Math.round((r.left - m - box.left - box.pad) / cw), 0, cols - 1);
+    const row = Math.max(0, Math.round((r.top - m - box.top - box.pad) / ch));
+    const colspan = clamp(Math.round((r.width + 2 * m) / cw), 1, cols - col);
+    const rowspan = Math.max(1, Math.round((r.height + 2 * m) / ch));
     place[id] = [col, row, colspan, rowspan];
     rows = Math.max(rows, row + rowspan);
   }

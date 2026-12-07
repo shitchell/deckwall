@@ -2,19 +2,60 @@
 // moving with swap, and a layout from the cards' on-screen rectangles.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cellAt, resizePlace, movePlace, layoutFromRects, validPlace } from '../../app/ui/js/editlayout.js';
+import { cellAt, snapCorner, resizePlace, resizeClamped, movePlace, layoutFromRects, validPlace } from '../../app/ui/js/editlayout.js';
 
 // The work dashboard, portrait: 2 x 8.
 const GRID = [2, 8];
 const P = () => ({ jira: [0, 0, 2, 3], builds: [0, 3, 2, 3], m365: [0, 6, 1, 1], today: [0, 7, 1, 1], world: [1, 6, 1, 2] });
 
-test('cellAt: the cell under a point, with padding and gaps, clamped to the grid', () => {
-  // 800 x 1280, padding 14, gap 14: cells (800 - 28 - 14) / 2 = 379 wide
-  const box = { left: 0, top: 0, width: 800, height: 1280, pad: 14, gap: 14 };
+test('cellAt: the cell under a point, with padding, clamped to the grid', () => {
+  // Cards are spaced by margins (base.css), not grid gaps, so the tracks fill the
+  // content box: 800 x 1280, padding 7 -> cells (800 - 14) / 2 = 393 wide.
+  const box = { left: 0, top: 0, width: 800, height: 1280, pad: 7, margin: 7 };
   assert.deepEqual(cellAt(20, 20, box, GRID), { col: 0, row: 0 });
   assert.deepEqual(cellAt(790, 1270, box, GRID), { col: 1, row: 7 });
   assert.deepEqual(cellAt(400, 640, box, GRID), { col: 1, row: 4 });
   assert.deepEqual(cellAt(-50, 5000, box, GRID), { col: 0, row: 7 }, 'clamped');
+});
+
+// The user's work dashboard, portrait: 32 x 128 on the K88's 601 x 961 CSS viewport,
+// --gap 10px -> padding 5 and card margins 5. Its 127 row gaps (1270 px) used to be
+// more than the screen, so every row collapsed to 0 px; now a row is 951 / 128 px.
+const FINE = { box: { left: 0, top: 0, width: 601, height: 961, pad: 5, margin: 5 }, grid: [32, 128] };
+// 1280 x 800 landscape [20, 12] (the user's landscape work layout)
+const WIDE = { box: { left: 0, top: 0, width: 1280, height: 800, pad: 5, margin: 5 }, grid: [20, 12] };
+
+for (const [name, { box, grid }] of [['32x128 at 601x961', FINE], ['20x12 at 1280x800', WIDE]]) {
+  const cw = (box.width - 2 * box.pad) / grid[0];
+  const ch = (box.height - 2 * box.pad) / grid[1];
+  const x = (col, f) => box.left + box.pad + (col + f) * cw;
+  const y = (row, f) => box.top + box.pad + (row + f) * ch;
+
+  test(`cellAt (${name}): a point anywhere in a cell maps to that cell`, () => {
+    for (const [col, row] of [[0, 0], [3, 2], [grid[0] - 1, grid[1] - 1], [Math.floor(grid[0] / 2), Math.floor(grid[1] * 0.86)]]) {
+      for (const f of [0.02, 0.5, 0.98]) {
+        assert.deepEqual(cellAt(x(col, f), y(row, f), box, grid), { col, row }, `cell ${col},${row} at ${f}`);
+      }
+    }
+  });
+
+  test(`snapCorner (${name}): a card's top-left snaps to the nearest track boundary`, () => {
+    const size = [2, 3];
+    for (const [col, row] of [[1, 1], [5, 7], [grid[0] - 2, grid[1] - 3]]) {
+      for (const f of [-0.49, -0.2, 0, 0.2, 0.49]) {
+        assert.deepEqual(snapCorner(x(col, f), y(row, f), box, grid, size), { col, row }, `${col},${row} off by ${f}`);
+      }
+      assert.deepEqual(snapCorner(x(col, 0.51), y(row, 0.51), box, grid, size),
+        { col: Math.min(col + 1, grid[0] - size[0]), row: Math.min(row + 1, grid[1] - size[1]) }, 'past half: the next one');
+    }
+  });
+}
+
+test('snapCorner: clamped so the card stays inside the grid', () => {
+  const { box, grid } = FINE;
+  assert.deepEqual(snapCorner(-80, -80, box, grid, [4, 4]), { col: 0, row: 0 });
+  assert.deepEqual(snapCorner(5000, 5000, box, grid, [4, 6]), { col: 28, row: 122 });
+  assert.deepEqual(snapCorner(5000, 5000, box, grid, [40, 200]), { col: 0, row: 0 }, 'bigger than the grid');
 });
 
 test('validPlace: inside the grid and overlapping nothing', () => {
@@ -36,6 +77,41 @@ test('resizePlace: drag an edge to a cell; null when it would overlap or leave t
   delete p.today;
   assert.deepEqual(resizePlace(p, GRID, 'm365', 'bottom', { col: 0, row: 7 }).m365, [0, 6, 1, 2], 'grow into a free cell');
   assert.deepEqual(resizePlace(p, GRID, 'world', 'left', { col: 0, row: 7 }), null, 'would cover m365');
+});
+
+// a [4,4,2,2] on a 10 x 10 grid with a neighbour on each side, two cells away
+const G10 = [10, 10];
+const N = () => ({ a: [4, 4, 2, 2], right: [7, 4, 1, 1], below: [4, 7, 2, 1], left: [1, 5, 1, 1], above: [5, 1, 1, 1] });
+
+test('resizeClamped: an edge dragged into a neighbour stops at it', () => {
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'right', { col: 9, row: 4 }).a, [4, 4, 3, 2], 'right');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'bottom', { col: 4, row: 9 }).a, [4, 4, 2, 3], 'bottom');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'left', { col: 0, row: 4 }).a, [2, 4, 4, 2], 'left');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'top', { col: 4, row: 0 }).a, [4, 2, 2, 4], 'top');
+  // the others stay where they were
+  const r = resizeClamped(N(), G10, 'a', 'right', { col: 9, row: 4 });
+  assert.deepEqual({ ...r, a: null }, { ...N(), a: null });
+});
+
+test('resizeClamped: free space, shrinking, and the grid edge', () => {
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'right', { col: 6, row: 4 }).a, [4, 4, 3, 2], 'grow into free cells');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'bottom', { col: 4, row: 4 }).a, [4, 4, 2, 1], 'shrink');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'bottom', { col: 4, row: 0 }).a, [4, 4, 2, 1], 'never below one cell');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'top', { col: 4, row: 5 }).a, [4, 5, 2, 1], 'shrink from the top');
+  assert.deepEqual(resizeClamped(N(), G10, 'a', 'right', { col: 5, row: 4 }).a, [4, 4, 2, 2], 'unchanged');
+  const { right, ...p } = N();
+  assert.deepEqual(resizeClamped(p, G10, 'a', 'right', { col: 9, row: 4 }).a, [4, 4, 6, 2], 'to the grid edge');
+});
+
+test('resizeClamped: finger jitter across a neighbour edge never flips back to the start size', () => {
+  const seen = new Set();
+  for (const col of [6, 7, 6, 8, 7, 6, 9, 7]) seen.add(JSON.stringify(resizeClamped(N(), G10, 'a', 'right', { col, row: 4 }).a));
+  assert.deepEqual([...seen], ['[4,4,3,2]']);
+});
+
+test('resizeClamped: null when the layout is already invalid', () => {
+  assert.equal(resizeClamped({ ...N(), b: [4, 4, 1, 1] }, G10, 'a', 'right', { col: 6, row: 4 }), null);
+  assert.equal(resizeClamped(N(), G10, 'a', 'middle', { col: 6, row: 4 }), null);
 });
 
 test('movePlace: into free cells, swap with a card, or null', () => {
@@ -61,8 +137,9 @@ test('movePlace: into free cells, swap with a card, or null', () => {
 });
 
 test('layoutFromRects: a grid from autoflow cards on screen', () => {
-  const box = { left: 0, top: 0, width: 800, height: 1280, pad: 10, gap: 10 };
-  // 2 columns of 385 px; rows of 300 px (autoflow rows are fixed-ish)
+  // --gap 10: padding 5 and card margins 5 -> 2 tracks of 395 px; cards 385 px wide
+  // (the same rects a 10 px grid gap gave); rows of 300 px (autoflow rows are fixed-ish)
+  const box = { left: 0, top: 0, width: 800, height: 1280, pad: 5, margin: 5 };
   const rects = {
     a: { left: 10, top: 10, width: 780, height: 300 },
     b: { left: 10, top: 320, width: 385, height: 300 },

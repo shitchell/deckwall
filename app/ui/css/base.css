@@ -129,18 +129,31 @@ body::before {
 
 /* ---- grid ---- */
 
+/* --gap is the space between cards, made of the cards' own margins (half a gap each)
+   plus half a gap of grid padding, never a grid gap: a CSS gap is per track, so a fine
+   grid (32 x 128) needs 127 gaps, more than the screen, and its rows collapse to 0 px.
+   With margins the tracks fill the content box, and a card spanning k of n tracks is
+   k(W - g)/n - g wide at g + c(W - g)/n: the same as with a grid gap whenever that fit.
+   editlayout.js relies on this (track pitch = (size - 2 padding) / tracks). */
 #grid {
   display: grid;
   width: 100vw;
   height: 100vh;
-  padding: var(--gap);
-  gap: var(--gap);
+  padding: calc(var(--gap) / 2);
+  gap: 0;
   overflow: hidden;
 }
 
+/* :where() keeps this at class specificity, so .card.focused (fixed, its own geometry)
+   and the bare rules below win. */
+:where(#grid, #peek) > .card {
+  margin: calc(var(--gap) / 2);
+}
+
+/* Autoflow rows: + a gap, so a card's minimum height stays --auto-row inside its margins. */
 #grid.autoflow {
   grid-template-columns: repeat(var(--auto-cols), minmax(0, 1fr));
-  grid-auto-rows: minmax(var(--auto-row), 1fr);
+  grid-auto-rows: minmax(calc(var(--auto-row) + var(--gap)), 1fr);
   grid-auto-flow: row;
   overflow-y: auto;
   scrollbar-width: none;
@@ -173,8 +186,8 @@ body::before {
   display: grid;
   width: 100vw;
   height: 100vh;
-  padding: var(--gap);
-  gap: var(--gap);
+  padding: calc(var(--gap) / 2); /* as #grid: cards are spaced by their margins */
+  gap: 0;
   overflow: hidden;
 }
 
@@ -186,7 +199,7 @@ body::before {
 
 #peek.autoflow {
   grid-template-columns: repeat(var(--auto-cols), minmax(0, 1fr));
-  grid-auto-rows: minmax(var(--auto-row), 1fr);
+  grid-auto-rows: minmax(calc(var(--auto-row) + var(--gap)), 1fr);
   grid-auto-flow: row;
 }
 
@@ -269,6 +282,7 @@ body.paging-noblur .card {
    slideshow. */
 #grid.bare > .card,
 #peek.bare > .card {
+  margin: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -348,6 +362,7 @@ body.paging-noblur .card {
 
 .card.focused {
   position: fixed;
+  margin: 0; /* its box is top/left/width/height (or focusCss's insets), not the grid's */
   top: 5vh;
   left: 5vw;
   width: 90vw;

@@ -560,6 +560,22 @@ body.chrome-focused .chrome-edge {
   border-color: var(--bad);
 }
 
+/* While ✥ is dragged: where the card will drop (editmode.js showSnap), between the
+   scrim and the dragged card. */
+.edit-snap {
+  position: fixed;
+  z-index: 73;
+  box-sizing: border-box;
+  border: 2px dashed var(--accent);
+  border-radius: var(--card-radius);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.edit-snap.bad {
+  border-color: var(--bad);
+}
+
 /* Edges: wide touch strips along each side, with a short grip bar in the middle. */
 .edit-edge {
   position: absolute;

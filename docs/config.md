@@ -626,6 +626,9 @@ as `item` (the element of `data`; a string element becomes `{text, index}`).
 - `layouts.<landscape|portrait>`: `grid` = `[cols, rows]`; `place.<card>` =
   `[col, row, colspan, rowspan]`, counted from 0, inside the grid. A card listed in
   `cards` but not placed is not shown in that orientation.
+  The theme's `--gap` is the space between cards (each card's margin is half of it),
+  not between grid tracks, so the tracks always fill the screen and a fine grid such as
+  `[32, 128]` works: a card's size depends on its span, not on how many tracks there are.
 - **Autoflow**: with no layout for the current orientation, cards flow in order with
   spans from their `size`.
 - `bare: true`: no card frames (titles, chips), e.g. a full-screen photo dashboard.

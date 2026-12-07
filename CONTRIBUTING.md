@@ -131,12 +131,12 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 9 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 11 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has ten scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has eleven scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -146,6 +146,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `table-focus.mjs` checks the table options (`header: false`, `icon`, `strong`, `ellipsis`) at the K88's card sizes, and the card `focused` overlay: focusing changes the columns, title or whole view, and unfocusing restores them.
   - `unread.mjs` checks the generic `sources` shape: a `counters` card with `each` and a `stack` focused overlay, on a static source with 2 then 3 sources: one tile and one section per source, headers with counts, dividers between sections, rows newest first, and a tap in section 2 resolving to that row.
   - `overflow-fade.mjs` checks the overflow fade: a long card's body fades at the bottom until scrolled to the end, a short one never does, a `logtail` fades its own scroller, `--fade-size: 0` turns it off, and new short data removes it.
+  - `edit-layout.mjs` checks layout edit mode on a fine `[32, 128]` grid with real touch: rows never collapse and every card stays on screen, a ✥ drag drops where the card's top-left is (with a snap preview), a resize edge stops at a neighbour instead of jumping back, and spacing cards by margins left a `[20, 12]` layout's rects unchanged.
   - `magnify.mjs` checks card `focus`: a `magnify` card (tapped or focused over the API) is centred, keeps its shape and layout, and fits the focus box (zoom and fullscreen, and again after a rotation); `focus: false` doesn't focus; `expand` is unchanged.
 
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.

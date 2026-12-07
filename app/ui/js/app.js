@@ -212,7 +212,10 @@ function renderAll() {
   // Edit mode: leave it when the dashboard changed under it, else keep its frame on the card.
   if (editMode && editMode.active()) {
     if (!cardEls.has(editMode.active())) editMode.exit();
-    else requestAnimationFrame(() => editMode.sync());
+    else {
+      editMode.reapply(); // a drag in progress keeps its placement
+      requestAnimationFrame(() => editMode.sync());
+    }
   }
 }
 

@@ -1,0 +1,411 @@
+#!/usr/bin/env node
+// Layout edit mode on a fine grid, end to end, with real touch input over CDP.
+//
+//   node tests/e2e/edit-layout.mjs
+//
+// Serves a throwaway data dir with the user's `work` dashboard layouts: portrait
+// [32, 128] (the six places below) and a landscape [20, 12], on plain `text` cards.
+// On each Chromium build (newest, plus Chromium 106 when present):
+//   at the K88's portrait CSS viewport (601×961, DPR 1.33):
+//   1. every row track is > 0 px and every card is inside the viewport (127 grid gaps
+//      of 10 px used to be more than the screen: rows were 0 px and cards below ~row 95
+//      were drawn off-screen);
+//   2. long-press world, drag ✥ so the card's top-left lands 0.3 cell past a target
+//      cell's corner: the snap preview (.edit-snap) shows the target while dragging and
+//      is hidden after; the saved place (GET the dashboard) is that cell. Once to a
+//      target in the upper half, once near the bottom; every card still on screen;
+//   3. resize: claude-status's bottom edge dragged down into world, wiggling ±1–2 cells
+//      across world's top: the card's height never returns to its start height
+//      mid-drag, and the result stops at world;
+//   at 1280×800 and 961×601:
+//   4. the landscape [20, 12] cards' rects equal (±0.5 px) what the old grid-gap layout
+//      gave (left = g + c(W - g)/n, width = k(W - g)/n - g, g = --gap), so spacing
+//      cards by margins changed nothing for a grid that fit;
+//   5. no console errors.
+// Screenshots: edit-layout-<step>-<build>.png in tests/e2e/out. Env: CHROMIUM_PATH (only
+// that build), SHOT_TAG, PLAYWRIGHT_CORE, PY.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..', '..');
+const OUT = path.join(HERE, 'out');
+const HOME = os.homedir();
+
+const PW = process.env.PLAYWRIGHT_CORE
+  || path.join(HOME, 'git/github.com/shitchell/playlite/node_modules/playwright-core');
+const { chromium } = createRequire(import.meta.url)(PW);
+
+function newestChromium() {
+  const cache = path.join(HOME, '.cache', 'ms-playwright');
+  const dirs = fs.readdirSync(cache)
+    .filter((d) => /^chromium-\d+$/.test(d))
+    .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  for (const d of dirs) {
+    for (const sub of ['chrome-linux64', 'chrome-linux']) {
+      const p = path.join(cache, d, sub, 'chrome');
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  throw new Error(`no Chromium under ${cache}`);
+}
+
+function builds() {
+  if (process.env.CHROMIUM_PATH) return [[process.env.SHOT_TAG || 'custom', process.env.CHROMIUM_PATH]];
+  const out = [['newest', newestChromium()]];
+  const c106 = path.join(HOME, '.cache/deckwall/c106/chrome-linux/chrome');
+  if (fs.existsSync(c106)) out.push(['c106', c106]);
+  return out;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitFor(what, fn, timeout = 10000, step = 50) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(step);
+  }
+  throw new Error(`timed out waiting for ${what} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
+}
+
+let failures = 0;
+function check(ok, msg) {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`);
+  if (!ok) failures += 1;
+}
+
+function writeJSON(p, obj) {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify(obj, null, 2));
+}
+
+// The user's work dashboard, portrait (2026-12-07): grid [32, 128].
+const PORTRAIT = {
+  grid: [32, 128],
+  place: {
+    'ado-builds': [0, 0, 32, 20],
+    'jira-mine': [0, 20, 27, 23],
+    m365: [27, 20, 5, 23],
+    today: [0, 43, 18, 23],
+    'claude-status': [0, 66, 18, 29],
+    world: [18, 75, 14, 20],
+  },
+};
+const LANDSCAPE = {
+  grid: [20, 12],
+  place: {
+    'ado-builds': [0, 0, 13, 5],
+    'jira-mine': [13, 5, 7, 7],
+    m365: [13, 0, 7, 5],
+    today: [0, 5, 4, 7],
+    'claude-status': [4, 5, 5, 7],
+    world: [9, 5, 4, 7],
+  },
+};
+const IDS = Object.keys(PORTRAIT.place);
+
+function makeData() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-layout-'));
+  const c = (p, obj) => writeJSON(path.join(dir, 'config', p), obj);
+  c('settings.json', { discovery: { enabled: false }, dashboard: 'work' });
+  for (const id of IDS) {
+    c(`sources/${id}.json`, { id, kind: 'static', value: id });
+    c(`cards/${id}.json`, { id, source: id, view: 'text', title: id });
+  }
+  c('dashboards/work.json', { id: 'work', cards: IDS, layouts: { portrait: PORTRAIT, landscape: LANDSCAPE } });
+  return dir;
+}
+
+function startServer(dataDir, port) {
+  const env = { ...process.env, DECKWALL_DEMO_DATA: dataDir };
+  const py38 = path.join(HOME, '.pyenv/versions/3.8.20/bin/python');
+  if (!env.PY && fs.existsSync(py38)) env.PY = py38;
+  const child = spawn(path.join(ROOT, 'scripts', 'serve-demo'), ['--port', String(port), '--host', '127.0.0.1'], {
+    env, cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: true,
+  });
+  let log = '';
+  child.stdout.on('data', (d) => { log += d; });
+  child.stderr.on('data', (d) => { log += d; });
+  return { child, log: () => log };
+}
+
+async function stopServer(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((r) => child.once('exit', r));
+  const kill = (sig) => { try { process.kill(-child.pid, sig); } catch { /* gone */ } };
+  kill('SIGTERM');
+  const timer = setTimeout(() => kill('SIGKILL'), 5000);
+  await exited;
+  clearTimeout(timer);
+}
+
+/**
+ * The grid's geometry as the browser computed it: its rect, padding, the track sizes
+ * (px, from the computed template) and every card's rect.
+ */
+const geometry = (page) => page.evaluate(() => {
+  const g = document.getElementById('grid');
+  const cs = getComputedStyle(g);
+  const r = g.getBoundingClientRect();
+  const cards = {};
+  for (const el of g.querySelectorAll(':scope > .card')) {
+    const b = el.getBoundingClientRect();
+    cards[el.dataset.card] = { left: b.left, top: b.top, width: b.width, height: b.height, right: b.right, bottom: b.bottom };
+  }
+  const tracks = (t) => t.split(' ').filter(Boolean).map(parseFloat);
+  return {
+    left: r.left, top: r.top, width: r.width, height: r.height,
+    padL: parseFloat(cs.paddingLeft), padT: parseFloat(cs.paddingTop),
+    cols: tracks(cs.gridTemplateColumns), rows: tracks(cs.gridTemplateRows),
+    gap: parseFloat(cs.getPropertyValue('--gap')),
+    vw: innerWidth, vh: innerHeight, cards,
+  };
+});
+
+// Track start positions (px, viewport) from the computed track sizes.
+const starts = (origin, sizes) => sizes.reduce((acc, s) => [...acc, acc[acc.length - 1] + s], [origin]);
+
+async function main() {
+  fs.mkdirSync(OUT, { recursive: true });
+  const dataDir = makeData();
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const server = startServer(dataDir, port);
+  let browser = null;
+  const cleanup = async () => {
+    if (browser) await browser.close().catch(() => {});
+    await stopServer(server.child);
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  };
+  for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+    process.once(sig, () => cleanup().finally(() => process.exit(code)));
+  }
+  const api = async (method, p, body) => {
+    const res = await fetch(base + p, {
+      method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    });
+    const t = await res.text();
+    return t ? JSON.parse(t) : null;
+  };
+  const savedPlace = async (orientation, id) => (await api('GET', '/api/config/dashboards/work')).layouts[orientation].place[id];
+  const reset = () => api('PUT', '/api/config/dashboards/work', { id: 'work', cards: IDS, layouts: { portrait: PORTRAIT, landscape: LANDSCAPE } });
+
+  try {
+    await waitFor('server', async () => (await fetch(`${base}/api/health`)).ok, 30000).catch((e) => {
+      throw new Error(`${e.message}\n${server.log()}`);
+    });
+    await api('POST', '/api/screen', { dashboard: 'work' });
+
+    for (const [name, exe] of builds()) {
+      browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+      console.log(`\n# ${name}: Chromium ${browser.version()}`);
+      const errors = [];
+      const open = async (viewport, dpr) => {
+        const ctx = await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: true, isMobile: false });
+        const page = await ctx.newPage();
+        page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+        page.on('pageerror', (e) => errors.push(String(e)));
+        await page.goto(`${base}/`);
+        await waitFor('the cards', () => page.evaluate((n) => document.querySelectorAll('#grid > .card').length === n, IDS.length));
+        // The dashboard-switch toast may cover a card; it isn't what is being tested.
+        await page.addStyleTag({ content: '.chrome-toasts { display: none !important; }' });
+        await sleep(400);
+        return { ctx, page };
+      };
+      const shot = (page, step) => page.screenshot({ path: path.join(OUT, `edit-layout-${step}-${name}.png`) });
+
+      // ---- portrait 32 x 128 at the K88's CSS viewport -----------------------------
+      await reset();
+      const { ctx, page } = await open({ width: 601, height: 961 }, 1.33125);
+      const cdp = await ctx.newCDPSession(page);
+      const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y]) => ({ x, y, id: 1 })) });
+      const longpress = async (x, y) => {
+        await touch('touchStart', [[x, y]]);
+        await sleep(900);
+        await touch('touchEnd', []);
+      };
+      const tap = async (x, y) => {
+        await touch('touchStart', [[x, y]]);
+        await sleep(40);
+        await touch('touchEnd', []);
+      };
+      // A point over grid cells no card uses in any step (bottom right): a tap there
+      // after edit mode ends reaches no card (a card tap focuses it) and not the menu
+      // icon (top right; Chromium 106 still synthesises the click there).
+      const outside = (g) => [g.vw - 60, g.vh - 30];
+      const editing = () => page.evaluate(() => document.body.classList.contains('editing'));
+      const rectOf = (sel) => page.evaluate((q) => {
+        const el = document.querySelector(q);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return { left: r.left, top: r.top, width: r.width, height: r.height, bottom: r.bottom, visible: !el.hidden && cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 };
+      }, sel);
+      const allOnScreen = (g, tag) => {
+        const off = Object.entries(g.cards).filter(([, r]) => r.left < -0.5 || r.top < -0.5 || r.right > g.vw + 0.5 || r.bottom > g.vh + 0.5 || r.height < 1);
+        check(off.length === 0, `${tag}: every card is inside the viewport${off.length ? ` (off: ${off.map(([id, r]) => `${id}@${Math.round(r.top)}..${Math.round(r.bottom)}`).join(', ')})` : ''}`);
+      };
+
+      let g = await geometry(page);
+      check(g.rows.length === 128 && g.rows.every((h) => h > 0), `portrait: all 128 row tracks are > 0 px (min ${Math.min(...g.rows).toFixed(2)}, max ${Math.max(...g.rows).toFixed(2)})`);
+      allOnScreen(g, 'portrait');
+      await shot(page, 'portrait');
+
+      // 2. move world with ✥, to a target in the upper half, then one near the bottom.
+      for (const [label, target] of [['upper half', [18, 43]], ['near the bottom', [0, 100]]]) {
+        g = await geometry(page);
+        const cw = g.cols[0];
+        const ch = g.rows[0];
+        const xs = starts(g.left + g.padL, g.cols);
+        const ys = starts(g.top + g.padT, g.rows);
+        const m = (g.cards.world.left - xs[(await savedPlace('portrait', 'world'))[0]]); // the card's margin
+        const w = g.cards.world;
+        await longpress(w.left + w.width / 2, w.top + w.height / 2);
+        await waitFor('edit mode', editing);
+        await sleep(300);
+        const btn = await rectOf('.edit-move');
+        const bx = btn.left + btn.width / 2;
+        const by = btn.top + btn.height / 2;
+        // Where the card's top-left (its margin box) should go: 0.3 cell past the target corner.
+        const dx = xs[target[0]] + 0.3 * cw - (w.left - m);
+        const dy = ys[target[1]] + 0.3 * ch - (w.top - m);
+        await touch('touchStart', [[bx, by]]);
+        await sleep(60);
+        const steps = 12;
+        for (let i = 1; i <= steps; i++) {
+          await sleep(25);
+          await touch('touchMove', [[bx + (dx * i) / steps, by + (dy * i) / steps]]);
+        }
+        await sleep(100);
+        const snap = await rectOf('.edit-snap');
+        const want = { left: xs[target[0]] + m, top: ys[target[1]] + m };
+        check(!!snap && snap.visible && Math.abs(snap.left - want.left) <= 1 && Math.abs(snap.top - want.top) <= 1,
+          `move to ${label}: the snap preview shows the target cell while dragging (${snap ? `${snap.visible ? 'shown' : 'hidden'} at ${Math.round(snap.left)},${Math.round(snap.top)}` : 'none'}; want ${Math.round(want.left)},${Math.round(want.top)})`);
+        if (label === 'near the bottom') await shot(page, 'moving');
+        await touch('touchEnd', []);
+        const saved = await waitFor('the saved move', async () => {
+          const p = await savedPlace('portrait', 'world');
+          return p[0] === target[0] && p[1] === target[1] ? p : null;
+        }, 3000).catch(() => null);
+        const now = await savedPlace('portrait', 'world');
+        check(!!saved, `move to ${label}: saved place is the target cell [${target}] (got ${JSON.stringify(now)})`);
+        const after = await rectOf('.edit-snap');
+        check(!after || !after.visible, `move to ${label}: the snap preview is hidden after the drop`);
+        await tap(...outside(g)); // the scrim, over empty grid cells
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+        g = await geometry(page);
+        allOnScreen(g, `after the move to ${label}`);
+      }
+      await shot(page, 'moved');
+
+      // 3. resize claude-status's bottom edge into world (now at [0, 100]), wiggling.
+      {
+        g = await geometry(page);
+        const ys = starts(g.top + g.padT, g.rows);
+        const c = g.cards['claude-status'];
+        const startH = c.height;
+        await longpress(c.left + c.width / 2, c.top + c.height / 2);
+        await waitFor('edit mode', editing);
+        await sleep(300);
+        const frame = await rectOf('.edit-frame');
+        const x = frame.left + frame.width / 4;
+        await touch('touchStart', [[x, frame.bottom]]);
+        await sleep(60);
+        const heights = [];
+        let retitled = false;
+        const mid = (row) => (ys[row] + ys[row + 1]) / 2;
+        // free rows 95..99, then world from row 100: wiggle across that boundary
+        for (const row of [96, 97, 98, 99, 100, 101, 99, 100, 98, 102, 99, 101, 100]) {
+          await touch('touchMove', [[x, mid(row)]]);
+          await sleep(40);
+          heights.push((await geometry(page)).cards['claude-status'].height);
+          if (row === 101 && !retitled) {
+            // A config change mid-drag re-renders the whole grid from the stored layout
+            // (as any config or screen event on a live dashboard does).
+            retitled = true;
+            await api('PUT', '/api/config/cards/today', { id: 'today', source: 'today', view: 'text', title: 'today!' });
+            await waitFor('the re-render', () => page.evaluate(() => document.querySelector('[data-card="today"] .card-title')?.textContent === 'today!'));
+            heights.push((await geometry(page)).cards['claude-status'].height);
+          }
+        }
+        await touch('touchEnd', []);
+        const back = heights.filter((h) => Math.abs(h - startH) < 0.5).length;
+        const uniq = [...new Set(heights.map((h) => h.toFixed(1)))];
+        check(back === 0, `resize: the height never returns to its start (${startH.toFixed(1)} px) mid-drag (heights: ${uniq.join(', ')})`);
+        const p = await waitFor('the saved resize', async () => {
+          const q = await savedPlace('portrait', 'claude-status');
+          return JSON.stringify(q) !== JSON.stringify(PORTRAIT.place['claude-status']) ? q : null;
+        }, 3000).catch(() => null);
+        check(JSON.stringify(p) === '[0,66,18,34]', `resize: the bottom edge stops at world (saved ${JSON.stringify(p)})`);
+        await shot(page, 'resized');
+        await tap(...outside(g));
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+        allOnScreen(await geometry(page), 'after the resize');
+      }
+      await ctx.close();
+
+      // ---- 4. landscape [20, 12]: the same rects as the old grid-gap layout ----------
+      await reset();
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 961, height: 601 }]) {
+        const o = await open(viewport, viewport.width === 961 ? 1.33125 : 1);
+        g = await geometry(o.page);
+        const [n, rows] = LANDSCAPE.grid;
+        const gap = g.gap;
+        const old = (c, r, k, l) => ({
+          left: gap + (c * (viewport.width - gap)) / n,
+          top: gap + (r * (viewport.height - gap)) / rows,
+          width: (k * (viewport.width - gap)) / n - gap,
+          height: (l * (viewport.height - gap)) / rows - gap,
+        });
+        let worst = 0;
+        for (const [id, p] of Object.entries(LANDSCAPE.place)) {
+          const want = old(...p);
+          const got = g.cards[id];
+          for (const k of ['left', 'top', 'width', 'height']) worst = Math.max(worst, Math.abs(want[k] - got[k]));
+        }
+        check(gap === 10 && worst <= 0.5, `landscape ${viewport.width}x${viewport.height}: card rects equal the grid-gap layout (worst ${worst.toFixed(3)} px, --gap ${gap})`);
+        allOnScreen(g, `landscape ${viewport.width}x${viewport.height}`);
+        if (viewport.width === 1280) await shot(o.page, 'landscape');
+        await o.ctx.close();
+      }
+
+      check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+      await browser.close();
+      browser = null;
+    }
+  } finally {
+    await cleanup();
+  }
+  console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
