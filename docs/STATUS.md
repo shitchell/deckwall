@@ -41,10 +41,10 @@ Shaun's list, verbatim, with notes on what already exists:
    - **Checked on the K88 (2026-12-06):** magnify is sharp and centred (world clock); the fade shows on the ADO and Jira cards. Live cards set to `magnify`: world, btc, iss, load, weather, joke.
    - **Masks cost nothing measurable:** with the fps overlay on `work` (glass theme), 20 fps with the fade vs 18 with `--fade-size: 0` on the two fading cards.
 
-**Unread: mark as read** *(2026-12-07, branch `feat/unread-mark-read`, not merged or deployed yet)*
+**Unread: mark as read** *(2026-12-07, merged to `main` at `38ca492`, live on the K88)*
 - Shaun: "on the unread full/focused view, it'd be nice to have a little left-most (or right-most?) column where i can mark a message as read :)" and "can we skip the border-bottom on the last row of the table?"
 - **Built:** the `m365-unread` plugin's `mark-read` action (mail `PATCH isRead`, chats `markChatReadForUser`); a generic table `action` column (a ✓ button per row; the row dims while it runs); no rule under any table's last row. See DECISIONS "Unread: a ✓ column marks a message read".
-- **To do on rollout:** the plugin on the `work` satellite; `"actions": {"mark-read": {"plugin": "mark-read"}}` on the `m365` source on `work` **and** on the tablet; the ✓ column first in the tablet's `m365` card ([config.md](config.md#views), the Unread example). Then try a chat and an email on the K88.
+- **Rolled out 2026-12-07:** the plugin and the source's `actions` on `work` and on the tablet; the ✓ column first in the tablet's `m365` card. Shaun, 2026-12-07: "the mark-as-read feature looks good :)". Not yet confirmed: an actual mark-read of both a chat and an email through Graph.
 
 **fps: no regression** *(closed 2026-12-07)*
 - The overlay read 11–20 fps on 2026-12-06, but only in readings taken around adb-over-Wi-Fi screenshots. Shaun watched it by eye on 2026-12-07: "frame rate seems solid :)". **Lesson:** don't read fps from `tablet/shot` screenshots; the capture itself drags the number down. Watch the overlay on the device.
