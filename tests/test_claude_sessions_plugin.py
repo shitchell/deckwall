@@ -703,12 +703,16 @@ class TestRemoteControl(Base):
 
     def test_bridge_with_only_a_title_is_shown(self):
         self.add("t", 13, "claude", RC_HOST, RC_HEAD + [CUSTOM("named")])
-        self.assertEqual([(r["name"], r["via"]) for r in self.rows()], [("named", "rc")])
+        self.assertEqual(
+            [(r["name"], r["via"]) for r in self.rows()], [("named", "rc")]
+        )
 
     def test_child_filed_under_its_own_pid(self):
         self.add("idle", 20, "claude.exe", RC_CHILD, RC_HEAD)
         self.add("busy", 21, "claude.exe", RC_CHILD, RC_HEAD + [user("hi"), asst("yo")])
-        self.assertEqual([(r["session"], r["via"]) for r in self.rows()], [("busy", "rc")])
+        self.assertEqual(
+            [(r["session"], r["via"]) for r in self.rows()], [("busy", "rc")]
+        )
 
     def test_sdk_url_equals_form(self):
         argv = RC_CHILD[:2] + ["--sdk-url=https://api.example/x"]
@@ -717,7 +721,9 @@ class TestRemoteControl(Base):
 
     def test_cli_session_is_cli_even_when_idle(self):
         # CLI transcripts carry session-owner too: not a Remote Control signal
-        self.add("cli", 30, "claude", ["claude", "--dangerously-skip-permissions"], RC_HEAD)
+        self.add(
+            "cli", 30, "claude", ["claude", "--dangerously-skip-permissions"], RC_HEAD
+        )
         self.add("nocmd", 31, "claude", None, [])
         self.assertEqual(
             sorted((r["session"], r["via"]) for r in self.rows()),
@@ -727,5 +733,6 @@ class TestRemoteControl(Base):
     def test_resume_rc_argument_is_cli(self):
         # "rc" as an argument (a session named rc), not the subcommand
         self.add("r", 15, "claude", ["claude", "--resume", "rc"], RC_HEAD)
-        self.assertEqual([(r["session"], r["via"]) for r in self.rows()], [("r", "cli")])
-
+        self.assertEqual(
+            [(r["session"], r["via"]) for r in self.rows()], [("r", "cli")]
+        )
