@@ -32,11 +32,14 @@ class Base(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root)
 
-    def proc_pid(self, pid, comm, started_epoch):
+    def proc_pid(self, pid, comm, started_epoch, argv=None):
         d = os.path.join(self.proc, str(pid))
         os.makedirs(d)
         with open(os.path.join(d, "comm"), "w") as f:
             f.write(comm + "\n")
+        if argv is not None:
+            with open(os.path.join(d, "cmdline"), "w") as f:
+                f.write("\0".join(argv) + "\0")
         with open(os.path.join(d, "stat"), "w") as f:
             f.write(stat_line(pid, comm, int((started_epoch - BTIME) * HZ)))
 
@@ -74,6 +77,23 @@ class TestLiveness(Base):
         self.proc_pid(12, "bash", 1796569100)
         self.marker("a", 12, "2026-12-06T10:00:00-05:00")
         self.assertEqual(cs.collect(self.live, self.proc, "libre", hz=HZ)["total"], 0)
+
+    def test_remote_control_host_is_not_a_session(self):
+        # `claude rc` runs SessionStart in its own process but never takes a prompt
+        for pid, sub in ((13, "rc"), (14, "remote-control")):
+            self.proc_pid(
+                pid,
+                "claude",
+                1796569100,
+                argv=["/x/node", "/x/bin/claude", sub, "--spawn", "same-dir"],
+            )
+            self.marker("rc%d" % pid, pid, "2026-12-06T10:00:00-05:00")
+        self.proc_pid(
+            15, "claude", 1796569100, argv=["claude", "--resume", "rc"]
+        )  # "rc" as an argument, not the subcommand
+        self.marker("real", 15, "2026-12-06T10:00:00-05:00")
+        out = cs.collect(self.live, self.proc, "libre", hz=HZ)
+        self.assertEqual([r["session"] for r in out["items"]], ["real"])
 
     def test_reused_pid_started_after_marker(self):
         self.proc_pid(13, "node", 1796569300)  # 100 s after the marker

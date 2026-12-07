@@ -161,6 +161,12 @@ counts as `working`, with `since` = `started`.
    `started=` is truncated to the second. A pid reused within 60 s of a crash is
    implausible.
 
+A live marker whose process is `claude rc` or `claude remote-control` (the Remote Control
+host, read from `/proc/<pid>/cmdline`) is skipped too. That host runs the SessionStart hook
+in its own long-lived process but never takes a prompt, so it would show as an empty `~`
+session. The sessions it spawns for the phone or web have `cse_…` ids, not UUIDs, so the
+hook gives them no marker at all, and they don't appear either.
+
 **Read-only.** The plugin never deletes or edits markers. The markers left by crashed
 sessions are what session recovery (`session-live.sh list`) uses.
 

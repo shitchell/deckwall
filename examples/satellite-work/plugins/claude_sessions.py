@@ -135,6 +135,22 @@ def is_live(pid, started_iso, proc, hz, btime):
     return began <= marked + TOLERANCE
 
 
+# `claude rc` (Remote Control) runs SessionStart in its own long-lived process, so it
+# leaves a live marker, but it never takes a prompt: it isn't a session to show.
+NOT_SESSIONS = ("rc", "remote-control")
+
+
+def is_remote_control_host(pid, proc):
+    """True when /proc/<pid>/cmdline is `claude rc ...` / `claude remote-control ...`:
+    the argument right after the claude executable (argv may start with node)."""
+    raw = _read(os.path.join(proc, str(pid), "cmdline")) or ""
+    argv = [a for a in raw.split("\0") if a]
+    for i, arg in enumerate(argv[:-1]):
+        if os.path.basename(arg).startswith("claude"):
+            return argv[i + 1] in NOT_SESSIONS
+    return False
+
+
 def _project(cwd, home):
     if not cwd or cwd == "?":
         return "?"
@@ -343,6 +359,8 @@ def collect(
         base = name[: -len(".live")]
         pid = m.get("claude_pid") or (base.rsplit(".", 1)[1] if "." in base else "")
         if not is_live(pid, m.get("started"), proc, hz, btime):
+            continue
+        if is_remote_control_host(pid, proc):
             continue
         state = "needs-you" if m.get("state") == "needs-you" else "working"
         project = _project(m.get("cwd"), home)
