@@ -37,7 +37,12 @@ Shaun's list, verbatim, with notes on what already exists:
    - **Built:** per-card `focus`: `"expand"` (default), `"magnify"` (scale the card's own layout, centred, to fit the focus box) or `false` (a tap doesn't focus; the sheet hides "Focus"). [config](config.md#cards); design `docs/plans/2026-12-06-focus-magnify-and-overflow-fade-design.md`; e2e `tests/e2e/magnify.mjs`.
 7. *(Done 2026-12-06, same branch)* "can you add one more todo for adding a fade at the bottom of containers where there is overflow content to be shown?" (2026-12-06)
    - **Built:** `overflow.js` + a 2-stop `-webkit-mask-image` on `.fade-bottom`; theme var `--fade-size` (2em; 0 = off); card bodies and `logtail`. e2e `tests/e2e/overflow-fade.mjs`.
-   - **To check on the K88:** fps with masks (`?fps=1`) and text sharpness when magnified.
+   - **Checked on the K88 (2026-12-06):** magnify is sharp and centred (world clock); the fade shows on the ADO and Jira cards. Live cards set to `magnify`: world, btc, iss, load, weather, joke.
+   - **Masks cost nothing measurable:** with the fps overlay on `work` (glass theme), 20 fps with the fade vs 18 with `--fade-size: 0` on the two fading cards.
+
+**⚠️ fps is far below the 2026-12-04 numbers (found 2026-12-06, not investigated)**
+- The fps overlay read **11 fps on `main`** and **18–20 on `work`** (glass theme, idle), against 60 fps measured on `main` on 2026-12-04. The overflow fade is ruled out (the A/B above).
+- Caveat: each reading was taken around an adb-over-Wi-Fi screenshot, which may stall the GPU, and how the 2026-12-04 numbers were read isn't recorded. First step: watch the overlay by eye on the tablet (`settings.debug.fpsOverlay`, or `?fps=1`), no screenshots. Then bisect: glass vs a solid theme; the Claude card's spinners; slideshow; deckwall commits since 2026-12-04 (`git log --since=2026-12-04`).
 
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.
