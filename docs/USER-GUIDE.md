@@ -166,6 +166,8 @@ What a touch does is a rule, and rules can sit at three levels. The innermost on
 
 Row rules usually say `"when": "card.focused"`, so an unfocused card still just focuses on a tap and enters edit mode on a long-press. Once you've tapped it open, its rows take over.
 
+**Row buttons.** A table can have an `action` column: a small button on every row, such as the Unread card's ✓ that marks a message read. Tapping the button runs its action for that row (the row dims until it's done) instead of the row's own rules ([config.md → views](config.md#views)).
+
 **Panels.** A panel is a bottom sheet of buttons, defined in `menus/<id>.json` (`/settings` → Cards → Advanced → Menus, or `deckwall config set menus <id> @file.json`). Any rule opens one with `{"menu": "<id>"}`. Labels and titles are templates, so a row's panel can show that row (`{{item.title}}`). A `from` entry runs one of the card source's actions when the panel opens and adds one button per result, with `entry` in its templates. The card sheet itself is the menu `card` (`menus/card.json`): edit it to change what ⋯ shows.
 
 **Row details.** Give the card an `items.detail` (a markdown template over the row) and a rule that does `"expand"`. A tap then opens the detail under the row (in a table, as a full-width row below it), and a second tap closes it. One row is open at a time unless `items.expandMany` is `true`. Open rows close when you leave the card.

@@ -29,6 +29,11 @@ NEW_ACCESS = "access-NEW-bbbb"
 OLD_REFRESH = "refresh-OLD-cccc"
 NEW_REFRESH = "refresh-NEW-dddd"
 ME = "user-me"
+ORG_TENANT = "0f6d1c2b-3a4e-4b5c-8d9e-112233445566"  # GET /organization's id
+GUID_TENANT = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"  # a GUID [auth] tenant
+CHAT_ID = "19:3f2a_b7c1-9d@unq.gbl.spaces"
+GROUP_ID = "19:meeting_NzY0ZTk-x_y@thread.v2"
+MAIL_ID = "AAMkAGI2T-x_yAAA="
 
 MESSAGES = [
     {
@@ -162,9 +167,38 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, {"@odata.count": 1048, "value": MESSAGES[:top]})
         if u.path == "/graph/v1.0/me/chats":
             return self._send(200, {"value": self.server.chats})
+        if u.path == "/graph/v1.0/organization":
+            return self._send(200, {"value": [{"id": ORG_TENANT}]})
         self._send(404, {"error": {"code": "NotFound"}})
 
+    def _graph_write(self, method):
+        """A Graph write (mark-read): recorded raw (the path as sent, still encoded)."""
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n).decode()
+        self.server.requests.append(
+            {
+                "method": method,
+                "path": self.path,
+                "body": json.loads(raw) if raw else None,
+                "auth": self.headers.get("Authorization"),
+                "ctype": self.headers.get("Content-Type"),
+            }
+        )
+        if self.headers.get("Authorization") != "Bearer " + self.server.valid_access:
+            return self._send(401, {"error": {"code": "InvalidAuthenticationToken"}})
+        if self.server.mode == "write-fails":
+            return self._send(403, {"error": {"code": "Forbidden", "message": "no"}})
+        if self.server.mode == "write-json":
+            return self._send(200, {"id": "x", "isRead": True})
+        self.send_response(204)
+        self.end_headers()
+
+    def do_PATCH(self):
+        self._graph_write("PATCH")
+
     def do_POST(self):
+        if self.path.startswith("/graph/"):
+            return self._graph_write("POST")
         n = int(self.headers.get("Content-Length") or 0)
         form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
         self.server.requests.append({"method": "POST", "path": self.path, "form": form})
@@ -523,6 +557,118 @@ class M365Test(unittest.TestCase):
 
     def test_bad_what(self):
         self.assertIn("what", self.fetch_error(what="calendar"))
+
+    # ---------------------------------------------------------- mark-read action
+
+    def mark(self, args, **options):
+        fn = self.pm.get("m365-unread").ACTIONS["mark-read"]
+        return run(fn(dict(self.base, **options), args, self.ctx))
+
+    def mark_error(self, args):
+        with self.assertRaises(SourceError) as cm:
+            self.mark(args)
+        msg = str(cm.exception)
+        for secret in (OLD_ACCESS, OLD_REFRESH, NEW_ACCESS, NEW_REFRESH):
+            self.assertNotIn(secret, msg)
+        return msg
+
+    def writes(self):
+        return [
+            r
+            for r in self.server.requests
+            if r["method"] in ("PATCH", "POST") and r["path"].startswith("/graph/")
+        ]
+
+    def set_tenant(self, tenant):
+        with open(self.config_file, "w") as f:
+            f.write("[auth]\nclient_id = client-1\ntenant = %s\n" % tenant)
+
+    def test_mark_read_is_a_declared_action(self):
+        (entry,) = [e for e in self.pm.list() if e["kind"] == "m365-unread"]
+        self.assertIn("mark-read", entry["actions"])
+
+    def test_mark_read_email_patches_is_read(self):
+        out = self.mark({"id": MAIL_ID, "kind": "email"})
+        self.assertEqual(out, {"id": MAIL_ID, "kind": "email", "read": True})
+        (req,) = self.writes()
+        self.assertEqual(req["method"], "PATCH")
+        # the id is percent-encoded (its "=" too)
+        self.assertEqual(req["path"], "/graph/v1.0/me/messages/AAMkAGI2T-x_yAAA%3D")
+        self.assertEqual(req["body"], {"isRead": True})
+        self.assertEqual(req["auth"], "Bearer " + OLD_ACCESS)
+        self.assertEqual(req["ctype"], "application/json")
+
+    def test_mark_read_chat_with_a_guid_tenant(self):
+        self.set_tenant(GUID_TENANT)
+        out = self.mark({"id": CHAT_ID, "kind": "oneOnOne"})
+        self.assertEqual(out, {"id": CHAT_ID, "kind": "oneOnOne", "read": True})
+        (req,) = self.writes()
+        self.assertEqual(req["method"], "POST")
+        self.assertEqual(
+            req["path"],
+            "/graph/v1.0/chats/19%3A3f2a_b7c1-9d%40unq.gbl.spaces/markChatReadForUser",
+        )
+        self.assertEqual(req["body"], {"user": {"id": ME, "tenantId": GUID_TENANT}})
+        # the tenant came from the config: no /organization lookup
+        self.assertNotIn(
+            "/graph/v1.0/organization", [r["path"] for r in self.graph_gets()]
+        )
+
+    def test_mark_read_chat_looks_the_tenant_up_once(self):
+        # setUp's tenant is "tenant-1", not a GUID (could be a domain or "organizations")
+        for kind in ("group", "meeting", "chat"):
+            self.mark({"id": GROUP_ID, "kind": kind})
+        bodies = [r["body"] for r in self.writes()]
+        self.assertEqual(bodies, [{"user": {"id": ME, "tenantId": ORG_TENANT}}] * 3)
+        paths = [r["path"] for r in self.graph_gets()]
+        self.assertEqual(paths.count("/graph/v1.0/organization"), 1)
+        self.assertEqual(paths.count("/graph/v1.0/me"), 1)
+        self.assertEqual(self.graph_gets()[1]["query"], {"$select": "id"})
+
+    def test_mark_read_takes_a_json_answer_too(self):
+        self.server.mode = "write-json"
+        out = self.mark({"id": MAIL_ID, "kind": "email"})
+        self.assertEqual(out["read"], True)
+
+    def test_mark_read_refreshes_a_rejected_token_once(self):
+        self.server.valid_access = "revoked"
+        self.mark({"id": MAIL_ID, "kind": "email"})
+        writes = self.writes()
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(writes[1]["auth"], "Bearer " + NEW_ACCESS)
+
+    def test_mark_read_graph_error(self):
+        self.server.mode = "write-fails"
+        msg = self.mark_error({"id": MAIL_ID, "kind": "email"})
+        self.assertIn("m365 mark-read", msg)
+        self.assertIn("403", msg)
+
+    def test_mark_read_validates_before_calling_graph(self):
+        bad = [
+            None,
+            {},
+            {"kind": "email"},
+            {"id": "", "kind": "email"},
+            {"id": 12, "kind": "email"},
+            {"id": MAIL_ID},
+            {"id": MAIL_ID, "kind": "teams"},
+            {"id": MAIL_ID, "kind": ["email"]},
+            {"id": "../me", "kind": "email"},
+            {"id": "a/b", "kind": "email"},
+            {"id": "a b", "kind": "email"},
+            {"id": MAIL_ID + "\n", "kind": "email"},
+            {"id": "x" * 600, "kind": "email"},
+            {"id": "19:a@b", "kind": "email"},  # a chat id is not a message id
+            {"id": MAIL_ID, "kind": "oneOnOne"},  # nor the other way round
+            {"id": "19:a/b@thread.v2", "kind": "group"},
+            {"id": "19:a@thread.v2?x=1", "kind": "group"},
+            {"id": "19:a@thread.v2\n", "kind": "group"},
+        ]
+        for args in bad:
+            with self.subTest(args=args):
+                msg = self.mark_error(args)
+                self.assertIn("m365 mark-read", msg)
+        self.assertEqual(self.server.requests, [])
 
 
 if __name__ == "__main__":

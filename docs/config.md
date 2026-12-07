@@ -487,7 +487,7 @@ off-screen cards can change ([sources](#sources)).
 | `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). `extra` may also be a value rule spec over the card context, e.g. a °C/°F switch: `["…|round:0}}°F", {"when": "ui.celsius", "value": "…|celsius|round:0}}°C"}]`; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text), `sort` (display order; see [sorting rows](#sorting-rows)) |
-| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis}]` (dotted keys ok; default: every key seen). `type`: `status` (a badge by value, case-insensitive: ✓ for `succeeded` `success` `successful` `passed` `pass` `ok` `done` `true`; ✗ for `failed` `failure` `fail` `error` `errored` `broken` `false`; ! for `partiallySucceeded` `partial` `warning` `warn` `unstable`; – for `canceled` `cancelled` `skipped` `aborted` `idle`; a spinner for `inProgress` `notStarted` `running` `queued` `pending` `started` `waiting` `cancelling` `postponed` or empty (one turn per `--spin-duration`, default 2s); a pulsing two-squares mark (`--pulse-duration`) for work running elsewhere, in the background: `background` `backgrounded` `delegated` `subagents`; ? for anything else), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `sub: "<key>"` shows that key's value as a muted, smaller second line under the cell's own (e.g. a chat's name under its sender; nothing when empty). `lines: n` wraps the cell but cuts it at `n` lines with `…` (the full text is the tooltip), for long text that should neither push other rows away nor shrink to one line. `sort`: display order (see [sorting rows](#sorting-rows)) |
+| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis}]` (dotted keys ok; default: every key seen). `type`: `status` (a badge by value, case-insensitive: ✓ for `succeeded` `success` `successful` `passed` `pass` `ok` `done` `true`; ✗ for `failed` `failure` `fail` `error` `errored` `broken` `false`; ! for `partiallySucceeded` `partial` `warning` `warn` `unstable`; – for `canceled` `cancelled` `skipped` `aborted` `idle`; a spinner for `inProgress` `notStarted` `running` `queued` `pending` `started` `waiting` `cancelling` `postponed` or empty (one turn per `--spin-duration`, default 2s); a pulsing two-squares mark (`--pulse-duration`) for work running elsewhere, in the background: `background` `backgrounded` `delegated` `subagents`; ? for anything else), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below), `action` (a button per row that runs an action for that row; see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `sub: "<key>"` shows that key's value as a muted, smaller second line under the cell's own (e.g. a chat's name under its sender; nothing when empty). `lines: n` wraps the cell but cuts it at `n` lines with `…` (the full text is the tooltip), for long text that should neither push other rows away nor shrink to one line. `sort`: display order (see [sorting rows](#sorting-rows)). A table's last row has no bottom rule (the card's edge, or a `stack` divider, ends it) |
 | `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. Or `each`: a dotted path over the card context to a list (e.g. `data.sources`) gives one tile per element instead of `items`, from `tile` (`{icon, value, label, when}`; every string a template, `when` an expression, all with the card context plus `item` (the element) and `index`). The default `tile` reads the [`sources` convention](satellites.md#the-sources-convention): `{"icon": "{{item.icon}}", "value": "{{item.count}}", "label": "{{item.label}}"}`. Each tile's `data-key` is the element's `id`/`key`/index, and a tapped tile's `item` is its element. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
 | `stack` | anything holding a list | one section per element of a list, each a header over a child view of that element's data; the number of sections follows the data. `each`: a dotted path over the card context to the list (e.g. `data.sources`). `divider: true` draws a rule between sections. `section`: `header` (a markdown template with the card context plus `item`, the element, and `index`; rendered by the safe markdown renderer), `view` (any view but `stack`: one level of nesting), `data` (a dotted path on the element, `item.items` or `items`; absent: the element itself), `options` (the child view's options, e.g. a table's `columns` and `sort`), `empty` (text shown instead of the child view when its data has no rows; the header still shows). Rows in a section keep their own `data-item`/`data-key`, so the card's `items.on` rules and `items.detail` act on the touched row of that section. See the example below |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
@@ -510,13 +510,29 @@ A table `icon` column shows one of the built-in icons (the `counters` set: `mail
 
 The raw value is the icon's tooltip and accessible name. Icon columns shrink to their content.
 
+A table `action` column puts a small button in every row:
+`{"type": "action", "icon": "check", "label": "Mark read", "do": <action>}`.
+
+- `icon`: any icon name above (default `check`); `label` is the button's tooltip and
+  accessible name, and the column's header cell stays blank.
+- A **tap** on the button runs `do` with that row's context (`item`, the card, its source:
+  the same context the card's `items.on` rules get, inside a `stack` section too) **instead
+  of** the row's own rules. A tap anywhere else on the row is unchanged. A long-press or
+  swipe on the button is the row's, as before.
+- While it runs, the row is dimmed. After a success it stays dimmed until new data
+  re-renders the table (a source action refreshes its source, so a marked-read row
+  usually just leaves); after a failure the error toasts and the row is undimmed. A list
+  of actions stops at the first failure.
+- `do` comes from the card, so it can't run `js` actions.
+
 An Unread card for any source following the
 [`sources` convention](satellites.md#the-sources-convention) (here the `m365-unread`
 plugin with `what: all`): compact, one tile per source; focused, one section per source,
 `Chats ∙ 3` over a headerless table of time, kind, sender (with the chat or subject under
 it) and up to three lines of the message, newest first, with a rule between sections. A
-tap on a row opens its link. A plugin that adds a source adds a tile and a section with no
-change here.
+tap on a row opens its link, and its left-most ✓ marks it read (the `m365-unread` plugin's
+[`mark-read` action](satellites.md#plugin-actions), which its source declares, below). A
+plugin that adds a source adds a tile and a section with no change here.
 
 ```json
 {"id": "m365", "source": "m365", "title": "Unread",
@@ -528,6 +544,8 @@ change here.
      "view": "table", "data": "item.items", "empty": "Nothing unread",
      "options": {"header": false, "sort": {"by": "at", "desc": true, "as": "time"},
        "columns": [
+         {"type": "action", "icon": "check", "label": "Mark read",
+          "do": {"action": "mark-read", "args": {"id": "{{item.id}}", "kind": "{{item.kind}}"}}},
          {"key": "at", "type": "ago", "nowrap": true},
          {"key": "kind", "type": "icon", "fallback": "chat",
           "icons": {"oneOnOne": "user", "group": "users", "meeting": "video",
@@ -536,6 +554,10 @@ change here.
          {"key": "text", "lines": 3}]}}}},
  "items": {"on": [{"gesture": "tap", "when": "card.focused", "do": {"open": "{{item.url}}"}}]}}
 ```
+
+For the ✓, the `m365` source declares the action, on the satellite's copy and the home
+copy alike: `"actions": {"mark-read": {"plugin": "mark-read"}}`. No `"refresh"` is needed
+in `do`: the server refreshes the source after the action.
 
 The same counters with fixed tiles, against the plugin's older per-channel keys:
 
@@ -770,7 +792,7 @@ the keys above plus
 
 A gesture rule: `{"gesture": G, "when": EXPR, "do": ACTION}`. `G` is `"tap"`,
 `"longpress"`, `"swipe"` (add `"fingers": 2` in the object form for a two-finger swipe; rules without `fingers` match one finger), `"circle"` (one finger draws a circle anywhere; a glitter trail follows once the stroke curves; `gesture.dir` is `cw`/`ccw`), or `{type, dir?, zone?}` (`dir`: `left|right|up|down`).
-Gestures bubble like DOM events, innermost first: the touched row's rules (the card's `items.on`; only when the finger landed on a row), then the card's `on` rules, then `settings.gestures`. The first tier with a matching rule wins; within a tier the last match wins. Exception: a gesture that starts in an edge zone tries the `settings.gestures` rules aimed at an edge zone first, so the edge Back gesture works over any card or row. Only `settings.gestures` rules may run `js` actions.
+A tap on a table `action` column's button runs that column's `do` and nothing else. Otherwise, gestures bubble like DOM events, innermost first: the touched row's rules (the card's `items.on`; only when the finger landed on a row), then the card's `on` rules, then `settings.gestures`. The first tier with a matching rule wins; within a tier the last match wins. Exception: a gesture that starts in an edge zone tries the `settings.gestures` rules aimed at an edge zone first, so the edge Back gesture works over any card or row. Only `settings.gestures` rules may run `js` actions.
 
 `gesture.zones` (also matched by `zone`): `left-edge`, `right-edge`, `top-edge`,
 `bottom-edge` (24 px), `left-third`, `center-third`, `right-third`, the corners of the card under the finger `card-tl`, `card-tr`, `card-bl`, `card-br` (64 px; e.g. make a corner chip tappable), screen corners `tl`, `tr`,

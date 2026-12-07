@@ -13,13 +13,21 @@
 //      "<label> ∙ <count>", an hr.stack-divider between sections only, rows newest first
 //      (across UTC offsets), nothing overflowing the card body sideways;
 //   3. a tap on the first row of section 2 toasts that row's own id and url (items.on);
-//   4. after a PUT of the source with a third source: 3 tiles, 3 sections, 2 dividers, and
+//   4. the `action` column (first, a ✓ button per row): a tap on the ✓ of section 2's
+//      first row POSTs `mark-read` with that row's own id and kind (not another row's),
+//      runs no row rule (no tap toast), and dims the row while it runs; a failing one
+//      toasts the error and undims its row. The source's `mark-read` is an http action
+//      to a local stub (a static source has no plugin), slow enough to see the dimming;
+//   5. every section's last row has no bottom border (the divider or the card edge ends
+//      it); the other rows keep theirs;
+//   6. after a PUT of the source with a third source: 3 tiles, 3 sections, 2 dividers, and
 //      the empty source shows its header and the `empty` text;
-//   5. no console errors.
+//   7. no console errors.
 // Card screenshots: unread-<compact|focused>-<2|3>-<build>.png in $UNREAD_SHOTS (default
 // tests/e2e/out). Env: CHROMIUM_PATH (only that build), SHOT_TAG, PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -127,8 +135,33 @@ const MENTIONS = { id: 'mentions', label: 'Mentions', icon: 'bell', count: 0, it
 // Newest first, per source (what the stack's sort must give).
 const ORDER = { teams: ['c-1on1', 'c-grp', 'c-meet'], mail: ['m-new', 'm-mid', 'm-old'], mentions: [] };
 
-const SRC2 = { id: 'm365', kind: 'static', value: { value: 1051, label: 'unread', sources: [CHATS, MAIL] } };
-const SRC3 = { id: 'm365', kind: 'static', value: { value: 1051, label: 'unread', sources: [CHATS, MAIL, MENTIONS] } };
+// The source's actions: `mark-read` is an http action to the local stub (set in main).
+const ACTIONS = {};
+const SRC2 = { id: 'm365', kind: 'static', value: { value: 1051, label: 'unread', sources: [CHATS, MAIL] }, actions: ACTIONS };
+const SRC3 = { id: 'm365', kind: 'static', value: { value: 1051, label: 'unread', sources: [CHATS, MAIL, MENTIONS] }, actions: ACTIONS };
+
+// The mark-read stub: records each call, answers after STUB_MS (so the dimmed row can be
+// seen), and fails (500) for the ids in `failIds`.
+const STUB_MS = 1500;
+function startStub() {
+  const calls = [];
+  const failIds = new Set();
+  const srv = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      let parsed = null;
+      try { parsed = JSON.parse(body); } catch { /* recorded as null */ }
+      calls.push(parsed);
+      setTimeout(() => {
+        const bad = parsed && failIds.has(parsed.id);
+        res.writeHead(bad ? 500 : 204, bad ? { 'content-type': 'application/json' } : {});
+        res.end(bad ? JSON.stringify({ error: 'stub refused' }) : undefined);
+      }, STUB_MS);
+    });
+  });
+  return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({ srv, calls, failIds, port: srv.address().port })));
+}
 
 // The recommended card (docs/config.md, "stack"), except that a row tap toasts what it
 // resolved instead of opening the url.
@@ -149,6 +182,7 @@ const CARD = {
           header: false,
           sort: { by: 'at', desc: true, as: 'time' },
           columns: [
+            { type: 'action', icon: 'check', label: 'Mark read', do: { action: 'mark-read', args: { id: '{{item.id}}', kind: '{{item.kind}}' } } },
             { key: 'at', type: 'ago', nowrap: true },
             { key: 'kind', type: 'icon', icons: { oneOnOne: 'user', group: 'users', meeting: 'video', channel: 'hash', email: 'mail' }, fallback: 'chat' },
             { key: 'from', strong: true, sub: 'context' },
@@ -225,6 +259,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   fs.mkdirSync(SHOTS, { recursive: true });
+  const stub = await startStub();
+  ACTIONS['mark-read'] = {
+    method: 'POST', url: `http://127.0.0.1:${stub.port}/mark`, body: { id: '{{args.id}}', kind: '{{args.kind}}' },
+  };
   const dataDir = makeData();
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -233,6 +271,7 @@ async function main() {
   const cleanup = async () => {
     if (browser) await browser.close().catch(() => {});
     await stopServer(server.child);
+    stub.srv.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   };
   for (const [sig, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
@@ -248,6 +287,7 @@ async function main() {
       browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
       console.log(`\n# ${name}: Chromium ${browser.version()}`);
       const errors = [];
+      let expected502 = 0;
       const ctx = await browser.newContext({ viewport: { width: 601, height: 961 }, deviceScaleFactor: 1.33125 });
       const page = await ctx.newPage();
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -300,9 +340,65 @@ async function main() {
         check(toast.includes('tap m-new https://example.invalid/mail/m-new') && !toast.includes('c-'),
           `${tag}: a tap on section 2's first row resolves to that row (${toast})`);
         await page.evaluate(() => { for (const t of document.querySelectorAll('.chrome-toast')) t.remove(); });
+
+        // 5. no bottom border under each section's last row; the others keep theirs
+        const borders = await page.evaluate(() => [...document.querySelectorAll('#grid > [data-card="m365"] .stack-section tbody')]
+          .map((tb) => [...tb.querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => getComputedStyle(td).borderBottomWidth))));
+        const lastOk = borders.every((rows) => rows[rows.length - 1].every((w) => w === '0px'));
+        const restOk = borders.every((rows) => rows.slice(0, -1).every((tds) => tds.every((w) => w === '1px')));
+        check(borders.length === 2 && lastOk && restOk, `${tag}: last rows have no bottom border, the others 1px (${JSON.stringify(borders.map((r) => r.map((t) => t[0])))})`);
+
+        if (n !== 2) continue;
+        // 4. the ✓ on section 2's first row marks that row read
+        const rowSel = '#grid > [data-card="m365"] .stack-section[data-section="1"] tbody tr:first-child';
+        const sent = [];
+        const onReq = (r) => { if (r.method() === 'POST' && r.url().includes('/actions/')) sent.push([r.url(), r.postDataJSON()]); };
+        page.on('request', onReq);
+        stub.calls.length = 0;
+        await page.click(`${rowSel} .cell-action-btn`);
+        const dimmed = await waitFor('the pending row', () => page.evaluate((sel) => {
+          const tr = document.querySelector(sel);
+          const o = tr && tr.classList.contains('pending') ? Number(getComputedStyle(tr).opacity) : 1;
+          return o < 1 && o; // (it fades in: the first frames still read 1)
+        }, rowSel), 1000).catch((e) => e.message);
+        check(Number(dimmed) < 1, `${tag}: the row dims while mark-read runs (opacity ${dimmed})`);
+        await waitFor('the stub call', () => stub.calls.length === 1);
+        check(same(stub.calls[0], { id: 'm-new', kind: 'email' }), `${tag}: mark-read ran with that row's own id and kind (${JSON.stringify(stub.calls[0])})`);
+        check(sent.length === 1 && sent[0][0].endsWith('/api/sources/m365/actions/mark-read') && same(sent[0][1].args, { id: 'm-new', kind: 'email' }) && sent[0][1].item?.id === 'm-new',
+          `${tag}: the screen POSTed /actions/mark-read with args {id, kind} and the row as item (${JSON.stringify(sent.map((x) => x[1].args))})`);
+        await sleep(STUB_MS + 800);
+        const toasts = await page.evaluate(() => document.querySelector('.chrome-toasts')?.textContent || '');
+        check(!toasts.includes('tap '), `${tag}: the ✓ ran no row rule (toasts: ${JSON.stringify(toasts)})`);
+        check(!/fail|error|500/i.test(toasts), `${tag}: no failure toast after a successful mark-read`);
+        // a failing mark-read (section 1's newest chat): the error toasts and the row undims
+        const chatSel = '#grid > [data-card="m365"] .stack-section[data-section="0"] tbody tr:first-child';
+        stub.failIds.add('c-1on1');
+        stub.calls.length = 0;
+        await page.evaluate(() => { for (const t of document.querySelectorAll('.chrome-toast')) t.remove(); });
+        await page.click(`${chatSel} .cell-action-btn`);
+        const dim2 = await waitFor('the pending chat row', () => page.evaluate((sel) => document.querySelector(sel)?.classList.contains('pending'), chatSel), 1000).catch(() => false);
+        check(dim2 === true, `${tag}: the chat row dims while its mark-read runs`);
+        const failToast = await waitFor('the failure toast', async () => {
+          const t = await page.evaluate(() => document.querySelector('.chrome-toasts')?.textContent || '');
+          return /500/.test(t) && t;
+        }, STUB_MS + 6000).catch((e) => e.message);
+        check(/500/.test(failToast), `${tag}: a failed mark-read toasts the error (${failToast})`);
+        const undimmed = await page.evaluate((sel) => !document.querySelector(sel).classList.contains('pending'), chatSel);
+        check(undimmed && same(stub.calls[0], { id: 'c-1on1', kind: 'oneOnOne' }), `${tag}: the failed row undims (${JSON.stringify(stub.calls[0])})`);
+        expected502 += 1; // the browser logs the failed POST's 502 as a console error
+        stub.failIds.clear();
+        page.off('request', onReq);
+        await page.evaluate(() => { for (const t of document.querySelectorAll('.chrome-toast')) t.remove(); });
       }
       await screen(base, { focus: null });
       await ctx.close();
+      // Only the failed mark-read's own 502s are expected; anything else is an error.
+      for (let i = errors.length - 1; i >= 0 && expected502 > 0; i -= 1) {
+        if (/status of 502/.test(errors[i])) {
+          errors.splice(i, 1);
+          expected502 -= 1;
+        }
+      }
       check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
       await browser.close();
       browser = null;

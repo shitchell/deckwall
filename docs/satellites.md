@@ -27,7 +27,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
 
-The plugins are read-only, except for the Jira transition actions (see [Plugin actions](#plugin-actions)). The example holds **no secrets**.
+The plugins are read-only, except for the Jira transition actions and the m365 `mark-read` action (see [Plugin actions](#plugin-actions)). The example holds **no secrets**.
 
 ### Plugin options
 
@@ -98,14 +98,26 @@ out; the counts, senders and subjects still go.
 |---|---|---|---|
 | `jira-search` | `transitions` | `{key}` (e.g. `OPS-12`) | `[{id, name, to}]`: the transitions the issue can take now; `to` is the target status name (`GET /rest/api/3/issue/{key}/transitions`) |
 | | `transition` | `{key, id}` (`id` from `transitions`, digits; an int is fine) | `{key, id}`, after `POST /rest/api/3/issue/{key}/transitions` (Jira answers 204) |
+| `m365-unread` | `mark-read` | `{id, kind}`: a `sources` item's own `id` and `kind` | `{id, kind, read: true}`. `email`: `PATCH /me/messages/{id}` `{"isRead": true}`; a chat kind (`oneOnOne`, `group`, `meeting`, `chat`): `POST /chats/{id}/markChatReadForUser` for the signed-in user (Graph answers 204) |
 
 `key` must match `PROJ-123` exactly (no trailing newline) and `id` must be ASCII digits,
-else the action fails without calling Jira. A plugin
+else the action fails without calling Jira. `mark-read` checks `kind`, and that `id` looks
+like Graph's for that kind (a chat `19:<id>@<domain>`; a message id URL-safe base64:
+letters, digits, `-`, `_`, `=`; at most 512 characters), else it fails without calling
+Graph. It needs the sign-in's `Mail.ReadWrite` and `Chat.ReadWrite` scopes. A chat is
+marked read in the tenant of the o365 config's `[auth] tenant` when that is a GUID, else
+the one `GET /organization` names (looked up once). A plugin
 action has to be declared in the source's `actions`, on the satellite's source **and** on
 the home copy (see step 3 of [Pairing](#pairing-from-the-home-node)):
 
 ```json
 "actions": {"transitions": {"plugin": "transitions", "refresh": false}, "transition": {"plugin": "transition"}}
+```
+
+and for the Unread ✓ (the refresh that follows shows the item gone):
+
+```json
+"actions": {"mark-read": {"plugin": "mark-read"}}
 ```
 
 `"refresh": false` skips the source refresh that normally follows an action (listing the

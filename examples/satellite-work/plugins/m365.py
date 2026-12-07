@@ -1,4 +1,4 @@
-"""Microsoft 365 unread counters (Microsoft Graph), read-only.
+"""Microsoft 365 unread counters (Microsoft Graph), plus a mark-read action.
 
 ``options.what``:
 - ``mail``: unread messages in the Focused Inbox, newest first.
@@ -30,6 +30,15 @@ channels without naming them (Teams first, then mail):
   ``kind`` ``email``.
 - ``at`` is ISO-8601 in UTC with ``Z``; ``text`` a plain-text preview (HTML stripped,
   up to 200 characters); ``url`` the Teams/Outlook web link, or null.
+
+Actions (declare them in the source's ``actions``, on the satellite and the home copy):
+- ``mark-read`` ``{id, kind}`` (a ``sources`` item's own ``id`` and ``kind``): marks it
+  read. ``email``: ``PATCH /me/messages/{id}`` ``{"isRead": true}``; a chat kind
+  (``oneOnOne``, ``group``, ``meeting``, ``chat``): ``POST /chats/{id}/markChatReadForUser``
+  for the signed-in user, in the config's tenant (``GET /organization`` when that isn't a
+  GUID). Needs ``Mail.ReadWrite`` and ``Chat.ReadWrite``. Returns ``{id, kind, read: true}``.
+  The id must look like Graph's (a chat id ``19:…@…``; a message id URL-safe base64),
+  else the action fails without calling Graph.
 
 ``options.previews: false`` leaves the message text out (``text`` and the old
 ``preview``): previews go to every node that polls this source.
@@ -99,6 +108,14 @@ PREVIEW_CHARS = 200
 CHAT_KINDS = ("oneOnOne", "group", "meeting")  # Graph chatType values passed through
 _lock = threading.Lock()  # one refresh at a time (mail and teams share the file)
 _me = {}  # graph_url -> my user id
+_tenant = {}  # graph_url -> the tenant id, when the config's tenant isn't a GUID
+GUID_RE = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+# Ids as Graph hands them out (used with fullmatch). A chat id is "19:<id>@<domain>"
+# (e.g. "19:<a>_<b>@unq.gbl.spaces" for 1:1 chats, "19:meeting_<x>@thread.v2"); a
+# message id is URL-safe base64 ("AAMkAG...AAA=", with "-" and "_").
+CHAT_ID_RE = re.compile(r"[0-9]+:[A-Za-z0-9._-]+@[A-Za-z0-9.-]+")
+MESSAGE_ID_RE = re.compile(r"[A-Za-z0-9_=-]+")
+MAX_ID = 512
 
 
 def _opt(options, name):
@@ -230,22 +247,30 @@ async def _token(options, stale=None):
     return tokens["access_token"]
 
 
-async def _graph(options, path, headers=None):
-    """GET a Graph path; on a 401, refresh the token once and retry."""
+async def _graph(options, path, headers=None, method="GET", body=None):
+    """Call a Graph path (GET by default); on a 401, refresh the token once and retry.
+
+    A write (``body`` given) may answer 204 with no body, so its result is the parsed
+    JSON when there is some, else ``None``."""
     url = str(_opt(options, "graph_url")).rstrip("/") + "/v1.0" + path
     access = await _token(options)
+    write = body is not None
     for attempt in (1, 2):
         h = {"Authorization": "Bearer " + access, "Accept": "application/json"}
         h.update(headers or {})
+        spec = {"method": method, "url": url, "headers": h, "timeout": 20}
+        if write:
+            spec["body"] = body  # a dict: sent as JSON
         try:
-            return await _http.request(
-                {"url": url, "headers": h, "timeout": 20}, strict_json=True
-            )
+            out = await _http.request(spec, strict_json=not write)
         except SourceError as e:
             if attempt == 1 and str(e).startswith("HTTP 401"):
                 access = await _token(options, stale=access)
                 continue
+            if write and str(e) == "invalid JSON response":
+                return None  # an empty (or non-JSON) 2xx answer: done
             raise SourceError("m365: %s" % str(e)[:200])
+        return out if not write or isinstance(out, (dict, list)) else None
 
 
 class _Plain(HTMLParser):
@@ -376,6 +401,22 @@ async def _me_id(options):
     return _me[key]
 
 
+async def _tenant_id(options):
+    """The tenant's GUID: the o365 config's ``[auth] tenant`` when it is one, else
+    ``GET /organization`` (the tenant may be a domain or ``organizations``), cached."""
+    _, tenant = _auth_config(_path(_opt(options, "config_file")))
+    if GUID_RE.fullmatch(tenant):
+        return tenant
+    key = str(_opt(options, "graph_url"))
+    if key not in _tenant:
+        orgs = (await _graph(options, "/organization?$select=id")).get("value") or []
+        tid = orgs[0].get("id") if orgs and isinstance(orgs[0], dict) else None
+        if not isinstance(tid, str) or not GUID_RE.fullmatch(tid):
+            raise SourceError("m365 mark-read: Graph returned no tenant id")
+        _tenant[key] = tid
+    return _tenant[key]
+
+
 def _ignored(options):
     raw = options.get("ignore")
     if raw in (None, ""):
@@ -487,3 +528,52 @@ async def fetch(options, ctx):
     raise SourceError(
         "option 'what' must be 'mail', 'teams' or 'all', got %r" % (what,)
     )
+
+
+def _mark_args(args):
+    args = args if isinstance(args, dict) else {}
+    kind = args.get("kind")
+    if not isinstance(kind, str) or kind not in CHAT_KINDS + ("chat", "email"):
+        raise SourceError("m365 mark-read: bad kind %r" % (kind,))
+    item_id = args.get("id")
+    pattern = MESSAGE_ID_RE if kind == "email" else CHAT_ID_RE
+    if (
+        not isinstance(item_id, str)
+        or len(item_id) > MAX_ID
+        or not pattern.fullmatch(item_id)
+    ):
+        shown = item_id[:40] if isinstance(item_id, str) else item_id
+        raise SourceError("m365 mark-read: bad %s id %r" % (kind, shown))
+    return item_id, kind
+
+
+async def mark_read(options, args, ctx):
+    """Mark one ``sources`` item read: an email (``PATCH /me/messages/{id}``) or a
+    Teams chat (``POST /chats/{id}/markChatReadForUser``)."""
+    item_id, kind = _mark_args(args)
+    quoted = urllib.parse.quote(item_id, safe="")
+    try:
+        if kind == "email":
+            await _graph(
+                options, "/me/messages/" + quoted, method="PATCH", body={"isRead": True}
+            )
+        else:
+            me = await _me_id(options)
+            tenant = await _tenant_id(options)
+            await _graph(
+                options,
+                "/chats/%s/markChatReadForUser" % quoted,
+                method="POST",
+                body={"user": {"id": me, "tenantId": tenant}},
+            )
+    except SourceError as e:
+        msg = str(e)
+        if msg.startswith("m365 mark-read"):
+            raise
+        if msg.startswith("m365: "):
+            msg = msg[len("m365: ") :]
+        raise SourceError("m365 mark-read: %s" % msg) from None
+    return {"id": item_id, "kind": kind, "read": True}
+
+
+ACTIONS = {"mark-read": mark_read}

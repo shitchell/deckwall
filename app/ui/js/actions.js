@@ -1,8 +1,10 @@
 // Actions: what gestures, menus and chrome do (contract: v0 plan §1.10).
 // createActions({store, api, chrome, win}) ->
-//   {run(action, ctx, {trusted, fromHistory, throwErrors, fallback}), open(url, target?, {fallback}), back, reportTap}.
+//   {run(action, ctx, {trusted, fromHistory, throwErrors, failFast, fallback}), open(url, target?, {fallback}), back, reportTap}.
 // `run` never throws: failures become toasts (and it returns undefined), unless
-// `throwErrors` is set (a menu's `from` fetch shows the error inline instead). Otherwise
+// `throwErrors` is set (a menu's `from` fetch shows the error inline instead), or
+// `failFast` is: a failure still toasts, but the rest of an action list is skipped and
+// `run` rejects (a table `action` column's button undims its row). Otherwise
 // it returns what the action returned: a source action resolves to the response's
 // `result` (a menu's `from` list); `open` to true when the URL was sent or shown, false
 // when not. `fallback: false` keeps a failed send to a node from opening the local
@@ -29,6 +31,13 @@ export function uiPath(k) {
 }
 
 const enc = encodeURIComponent;
+
+// An error already shown as a toast: a failFast caller rethrows it without a second one.
+const reported = (e) => {
+  const err = e instanceof Error ? e : new Error(String(e));
+  err.reported = true;
+  return err;
+};
 
 export function createActions({ store, api, chrome, edit = null, win = globalThis }) {
   const toast = (t) => chrome.toast(String(t));
@@ -112,12 +121,14 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
    * {action, args?, toast?}: POST the context source's action. `toast` (a template,
    * rendered against ctx) is shown only when the action succeeded.
    */
-  async function sourceAction(a, ctx, throwErrors) {
+  async function sourceAction(a, ctx, throwErrors, failFast) {
     const srcId = ctx.source?.id ?? store.get(`config.cards.${ctx.card?.id}`)?.source;
     if (!srcId) {
       const msg = `action ${a.action}: card has no source`;
       if (throwErrors) throw new Error(msg);
-      return toast(msg);
+      toast(msg);
+      if (failFast) throw reported(msg);
+      return undefined;
     }
     const args = isObj(a.args) ? render_obj(a.args, ctx) : {};
     const spec = store.get(`config.sources.${srcId}.actions.${a.action}`);
@@ -134,6 +145,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       if (undo && store.get(undo.path) === undo.next) store.set(undo.path, undo.prev);
       if (throwErrors) throw e;
       fail(e, `action ${a.action}`);
+      if (failFast) throw reported(e);
     }
   }
 
@@ -288,6 +300,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
   async function run(action, ctx = store.context(), opts = {}) {
     const trusted = isObj(opts) && has(opts, 'trusted') && opts.trusted === true;
     const throwErrors = isObj(opts) && opts.throwErrors === true;
+    const failFast = isObj(opts) && opts.failFast === true;
     try {
       if (Array.isArray(action)) {
         for (const a of action) await run(a, ctx, opts);
@@ -320,7 +333,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       }
       if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
       if (has(action, 'theme')) return await theme(String(action.theme ?? ''));
-      if (has(action, 'action')) return await sourceAction(action, ctx, throwErrors);
+      if (has(action, 'action')) return await sourceAction(action, ctx, throwErrors, failFast);
       if (has(action, 'open')) {
         const target = has(action, 'in') ? render(action.in, ctx) : undefined;
         return await open(render(action.open, ctx), target, { fallback: !(isObj(opts) && opts.fallback === false) });
@@ -338,7 +351,8 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       toast(`unknown action: ${JSON.stringify(action).slice(0, 60)}`);
     } catch (e) {
       if (throwErrors) throw e;
-      fail(e, 'action');
+      if (!(e && e.reported)) fail(e, 'action');
+      if (failFast) throw reported(e);
     }
   }
 

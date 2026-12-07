@@ -12,7 +12,10 @@ import {
   dispatch,
   itemFromElement,
   cardRulesFor,
+  columnAction,
+  runColumnAction,
 } from '../../app/ui/js/gestures.js';
+import { installFakeDOM } from './fakedom.mjs';
 
 function fakeTimers() {
   let now = 0;
@@ -464,4 +467,62 @@ test('cardRulesFor: card and row rules from the effective card (focused overlay)
   assert.deepEqual(cardRulesFor(card, true, true), { cardRules: card.on, itemRules: card.focused.items.on });
   assert.deepEqual(cardRulesFor(card, true, false), { cardRules: card.on, itemRules: [] }, 'no row: no row rules');
   assert.deepEqual(cardRulesFor(undefined, true, true), { cardRules: [], itemRules: [] });
+});
+
+test('columnAction: a tap on a row\'s action button -> that column\'s `do`; elsewhere undefined', () => {
+  const doc = installFakeDOM();
+  const table = doc.createElement('table');
+  const tbody = doc.createElement('tbody');
+  const tr = doc.createElement('tr');
+  const td = doc.createElement('td');
+  const btn = doc.createElement('button');
+  btn.setAttribute('data-col-action', '0');
+  const svg = doc.createElement('span'); // the icon inside the button
+  const td2 = doc.createElement('td');
+  btn.appendChild(svg);
+  td.appendChild(btn);
+  tr.append(td, td2);
+  tbody.appendChild(tr);
+  table.appendChild(tbody);
+  const mark = [{ action: 'mark-read' }];
+  table.__colActions = [mark];
+  assert.equal(columnAction(svg, tr), mark, 'the icon inside the button');
+  assert.equal(columnAction(btn, tr), mark);
+  assert.equal(columnAction(td, tr), undefined, 'the cell around the button is the row');
+  assert.equal(columnAction(td2, tr), undefined);
+  assert.equal(columnAction(tr, tr), undefined);
+  assert.equal(columnAction(btn, null), undefined, 'no row: no action');
+  // a button outside the touched row does nothing
+  const tr2 = doc.createElement('tr');
+  tbody.appendChild(tr2);
+  assert.equal(columnAction(btn, tr2), undefined);
+  // an index with no spec, a bad index, or no spec list
+  btn.setAttribute('data-col-action', '3');
+  assert.equal(columnAction(btn, tr), undefined);
+  btn.setAttribute('data-col-action', '__proto__');
+  assert.equal(columnAction(btn, tr), undefined);
+  btn.setAttribute('data-col-action', '0');
+  table.__colActions = undefined;
+  assert.equal(columnAction(btn, tr), undefined);
+});
+
+test('runColumnAction: the row dims while it runs; stays dim on success, undims on failure', async () => {
+  const doc = installFakeDOM();
+  const tr = doc.createElement('tr');
+  const calls = [];
+  let settle;
+  const run = (a, ctx, opts) => {
+    calls.push([a, ctx, opts]);
+    return new Promise((res, rej) => { settle = { res, rej }; });
+  };
+  const p = runColumnAction(tr, 'x', { item: { id: 1 } }, run);
+  assert.ok(tr.classList.contains('pending'));
+  assert.deepEqual(calls, [['x', { item: { id: 1 } }, { trusted: false, failFast: true }]]);
+  settle.res();
+  await p;
+  assert.ok(tr.classList.contains('pending'), 'stays dimmed until new data re-renders the row');
+  const q = runColumnAction(tr, 'x', {}, run);
+  settle.rej(new Error('nope'));
+  await q; // never rejects: run already toasted
+  assert.ok(!tr.classList.contains('pending'));
 });

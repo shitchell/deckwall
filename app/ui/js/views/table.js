@@ -12,6 +12,11 @@
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
 //   icon    an icon (icons.js) per value: {icons: {value: name}, colors?: {value: css},
 //           fallback?: name or text}; the raw value is the tooltip and aria-label
+//   action  a small button per row, {icon?: name (default check), label, do: <action>}:
+//           a tap on it runs `do` with that row's context instead of the row's tap
+//           rules (gestures.js columnAction); `label` is its aria-label and tooltip, and
+//           its header cell is blank. The table element keeps the specs by column index
+//           (table.__colActions); each button carries its index (data-col-action).
 // Other options: header: false (no header row); per column strong: true (bold),
 // nowrap: true (one line) and ellipsis: true (one line, takes the remaining width,
 // trails off with "…"), sub: "<key>" (that key's value as a muted second line under
@@ -34,6 +39,11 @@ function column(c) {
   if (c.fallback !== undefined && c.fallback !== null && c.fallback !== '') col.fallback = toStr(c.fallback);
   if (typeof c.sub === 'string' && c.sub) col.sub = c.sub;
   if (Number.isInteger(c.lines) && c.lines > 0) col.lines = c.lines;
+  if (col.type === 'action') {
+    col.label = toStr(c.label);
+    if (typeof c.icon === 'string' && c.icon) col.icon = c.icon;
+    if (c.do !== undefined && c.do !== null) col.do = c.do;
+  }
   return col;
 }
 
@@ -159,6 +169,23 @@ function iconCell(td, v, c) {
   td.appendChild(box);
 }
 
+// ---------------------------------------------------------------- action
+// A real <button> (focusable, named) inside the row, so the gesture layer still sees
+// the row's data-item; type=button, as it never submits anything.
+function actionCell(td, c, index) {
+  if (c.do === undefined) return;
+  const btn = h('button', 'cell-action-btn');
+  btn.setAttribute('type', 'button');
+  btn.setAttribute('data-col-action', String(index));
+  if (c.label) {
+    btn.setAttribute('aria-label', c.label);
+    btn.setAttribute('title', c.label);
+  }
+  const icon = iconElement(c.icon || 'check');
+  if (icon) btn.appendChild(icon);
+  td.appendChild(btn);
+}
+
 // ---------------------------------------------------------------- render
 // The classes a column's header and body cells share (widths line up); `strong` is the
 // body's only, so the header label stays plain.
@@ -170,8 +197,8 @@ function colClass(c) {
   return out.join(' ') || null;
 }
 
-function cell(c, r) {
-  const td = typedCell(c, r);
+function cell(c, r, index) {
+  const td = typedCell(c, r, index);
   if (c.lines && !c.type) {
     // A clamped box: a td itself can't take -webkit-line-clamp.
     const text = td.textContent;
@@ -200,7 +227,12 @@ function cell(c, r) {
   return td;
 }
 
-function typedCell(c, r) {
+function typedCell(c, r, index) {
+  if (c.type === 'action') {
+    const td = h('td', 'cell-action');
+    actionCell(td, c, index);
+    return td;
+  }
   const v = isObj(r) ? getPath(r, c.key) : undefined;
   if (c.type === 'icon') {
     const td = h('td', 'cell-icon');
@@ -237,7 +269,7 @@ function render(el, data, card, ctx) {
   if (o.header !== false) {
     thead = h('thead');
     const htr = h('tr');
-    for (const c of cols) htr.appendChild(h('th', colClass(c), c.label));
+    for (const c of cols) htr.appendChild(h('th', colClass(c), c.type === 'action' ? '' : c.label));
     thead.appendChild(htr);
   }
   const tbody = h('tbody');
@@ -247,12 +279,12 @@ function render(el, data, card, ctx) {
     const key = itemKey(r, i);
     tr.setAttribute('data-item', String(i));
     tr.setAttribute('data-key', key);
-    for (const c of cols) {
+    cols.forEach((c, ci) => {
       // data-col: the column key, verbatim (dotted too), so a `field` cue can find the cell.
-      const td = cell(c, r);
+      const td = cell(c, r, ci);
       td.setAttribute('data-col', c.key);
       tr.appendChild(td);
-    }
+    });
     tbody.appendChild(tr);
     if (expanded && expanded.includes(key)) {
       // Same data-item/data-key as its row, so a tap on the detail acts on that row
@@ -269,6 +301,8 @@ function render(el, data, card, ctx) {
       details.push([key, box]);
     }
   }
+  // The action columns' `do`, by column index, for gestures.js columnAction.
+  if (cols.some((c) => c.do !== undefined)) table.__colActions = cols.map((c) => c.do);
   if (thead) table.appendChild(thead);
   table.appendChild(tbody);
   const top = el.scrollTop;

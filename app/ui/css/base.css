@@ -658,6 +658,12 @@ body[data-focus-mode] .card.focused.magnify {
   border-bottom: 1px solid rgba(127, 127, 127, 0.15);
 }
 
+/* No rule under a table's last row: the card's edge, or a stack's divider (hr) between
+   sections, already ends it. A row's detail, when it is the last row, ends it instead. */
+.view-table tbody > tr:last-child > td {
+  border-bottom: 0;
+}
+
 .view-table th,
 .view-kv .k {
   color: var(--muted);
@@ -727,7 +733,8 @@ body[data-focus-mode] .card.focused.magnify {
 .view-table .cell-status,
 .view-table .cell-avatar,
 .view-table .cell-ago,
-.view-table .cell-icon {
+.view-table .cell-icon,
+.view-table .cell-action {
   width: 1%;
   white-space: nowrap;
 }
@@ -779,6 +786,46 @@ body[data-focus-mode] .card.focused.magnify {
 .view-table .cell-icon-box .icon {
   width: 1.2em;
   height: 1.2em;
+}
+
+/* An action column's button (e.g. "mark read"): a quiet icon with a finger-sized box. */
+.view-table .cell-action {
+  padding: 0 0.1em 0 0;
+  text-align: center;
+}
+
+.view-table .cell-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  height: 2em;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.view-table .cell-action-btn:active {
+  color: var(--accent);
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.view-table .cell-action-btn .icon {
+  width: 1.3em;
+  height: 1.3em;
+}
+
+/* A row whose action is running (or done, until new data re-renders the table). */
+.view-table tr.pending {
+  opacity: 0.4;
+  transition: opacity var(--motion-fast) ease-out;
 }
 
 .view-table .cell-status,

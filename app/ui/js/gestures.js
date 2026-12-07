@@ -1,8 +1,9 @@
 // Gestures: a pure recogniser (tap / longpress / swipe), screen zones, rule
 // matching and dispatch (contract: v0 plan §1.10), plus the DOM binding.
 //
-// Dispatch order (bubbling, innermost first): the touched row's `items.on` rules, the
-// target card's `on` rules, then settings.gestures; the first tier with a match wins,
+// Dispatch order (bubbling, innermost first): a tap on a table `action` column's button
+// runs that column's `do` (and nothing else); otherwise the touched row's `items.on`
+// rules, the target card's `on` rules, then settings.gestures; the first tier with a match wins,
 // the last match within a tier. Only settings rules are `trusted`
 // (allowed to run `js` actions).
 import { matches } from './expr.js';
@@ -290,6 +291,45 @@ export function cardRulesFor(card, focused, hasItem) {
   return { cardRules: c?.on || [], itemRules: hasItem ? c?.items?.on || [] : [] };
 }
 
+/**
+ * A table `action` column (views/table.js): when `target` is inside an action button
+ * (`data-col-action=<column index>`) that sits in `row`, -> that column's `do`, read
+ * from the nearest ancestor holding the specs (`__colActions`, the table); else
+ * undefined. Walks parentNode only, so it works for any view that renders the button.
+ */
+export function columnAction(target, row) {
+  if (!row) return undefined;
+  let idx = null;
+  let n = target;
+  for (; n && n !== row; n = n.parentNode) {
+    if (typeof n.getAttribute !== 'function') return undefined;
+    if (idx === null) idx = n.getAttribute('data-col-action');
+  }
+  if (n !== row || idx === null || !/^[0-9]+$/.test(idx)) return undefined; // outside the row
+  for (let t = row; t; t = t.parentNode) {
+    if (Array.isArray(t.__colActions)) {
+      const spec = t.__colActions[Number(idx)];
+      return spec === null ? undefined : spec;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Run a column's `do` for `row`: the row gets `pending` (dimmed) at once. On success it
+ * stays so until new data re-renders the table (the item usually leaves it); on failure
+ * (`run` has toasted it: failFast) the class goes. Never rejects. Column actions come
+ * from a card, so they are never trusted (no `js`).
+ */
+export async function runColumnAction(row, action, ctx, run) {
+  row.classList.add('pending');
+  try {
+    await run(action, ctx, { trusted: false, failFast: true });
+  } catch {
+    row.classList.remove('pending');
+  }
+}
+
 // ---------------------------------------------------------------- DOM binding
 
 /**
@@ -334,9 +374,11 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     let ctx;
     let cardRules = [];
     let itemRules = [];
+    let colDo;
+    let row = null;
     if (cardId) {
       const base = cardContext(cardId);
-      const row = target.closest('[data-item]');
+      row = target.closest('[data-item]');
       // Inside a stack section (or a counters `each` grid) the row indexes that scope.
       const item = itemFromElement(row, row ? scopeData(row, base.data) : base.data);
       // The row's identity as the view rendered it (views/util.js itemKey): `expand` keys
@@ -346,6 +388,8 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
       // The touched row's tier, then the card's, as the effective card has them.
       ({ cardRules, itemRules } = cardRulesFor(store.get(`config.cards.${cardId}`), ctx.card?.focused, !!item));
       if (g.type === 'tap') onCardTap(cardId, item);
+      // A tap on a row's action button (only a tap: a long-press or swipe there is the row's).
+      if (g.type === 'tap' && item) colDo = columnAction(target, row);
     } else {
       ctx = store.context({ item: null });
     }
@@ -353,6 +397,10 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
       type: g.type, dir: g.dir ?? null, zones: g.zones, fingers: g.fingers ?? 1,
       x: g.x, y: g.y, cx: g.cx ?? g.x, cy: g.cy ?? g.y, pointerId: g.pointerId ?? null, held: !!g.held,
     };
+    if (colDo !== undefined) {
+      runColumnAction(row, colDo, ctx, run);
+      return;
+    }
     const hit = dispatch(g, { itemRules, cardRules, globalRules: settings().gestures, ctx });
     if (hit) run(hit.do, ctx, { trusted: hit.trusted });
   }

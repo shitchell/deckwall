@@ -564,3 +564,32 @@ test('{"edit": "card"} enters edit mode; a long-press still held hands its point
     ['a', { pointerId: 7, x: 17, y: 24 }],
   ]);
 });
+
+test('run(..., {failFast: true}): a failed source action toasts once, skips the rest of the list and rejects', async () => {
+  const s = setup({ fail: 'm365 mark-read: HTTP 403', status: 502 });
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: { id: 'c1', kind: 'group' } });
+  const list = [{ action: 'mark-read', args: { id: '{{item.id}}', kind: '{{item.kind}}' } }, 'refresh'];
+  const p = s.actions.run(list, ctx, { failFast: true });
+  s.release();
+  await assert.rejects(p, /HTTP 403/);
+  assert.deepEqual(s.toasts, ['m365 mark-read: HTTP 403'], 'the usual failure toast, once');
+  assert.deepEqual(s.calls.map((c) => c.path), ['/api/sources/todo/actions/mark-read'], 'refresh skipped');
+  assert.deepEqual(s.calls[0].body.args, { id: 'c1', kind: 'group' });
+  // No source: toasted and rejected too.
+  await assert.rejects(s.actions.run({ action: 'x' }, {}, { failFast: true }), /card has no source/);
+  assert.equal(s.toasts.length, 2);
+  // Without failFast nothing changes: toast, go on, resolve.
+  const t = setup({ fail: 'nope' });
+  withTodo(t);
+  const q = t.actions.run(list, ctx);
+  t.release();
+  await q;
+  assert.deepEqual(t.calls.map((c) => c.path), ['/api/sources/todo/actions/mark-read', '/api/sources/todo/refresh']);
+  // Success resolves.
+  const ok = setup();
+  withTodo(ok);
+  await ok.actions.run(list, ctx, { failFast: true });
+  assert.equal(ok.calls.length, 2);
+  assert.deepEqual(ok.toasts, []);
+});

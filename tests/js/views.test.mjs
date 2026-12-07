@@ -1201,3 +1201,39 @@ test('icons: user, users, video and hash exist (chat kinds)', () => {
     assert.equal(iconElement(n).getAttribute('data-icon'), n);
   }
 });
+
+test('table action column: a button per row with the icon and label; the table keeps each column\'s `do`', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const mark = [{ action: 'mark-read', args: { id: '{{item.id}}' } }];
+  const columns = [{ type: 'action', icon: 'check', label: 'Mark read', do: mark }, 'from', { type: 'action', label: '<b>x</b>', do: 'expand' }];
+  views.table.render(el, [{ id: 'a', from: 'Ada' }, { id: 'b', from: 'Bob' }], card('table', { columns }), {});
+  const table = el.querySelector('table');
+  const rows = el.querySelector('tbody').querySelectorAll('tr');
+  assert.equal(rows.length, 2);
+  const tds = rows[0].querySelectorAll('td');
+  assert.ok(tds[0].classList.contains('cell-action'));
+  const btn = tds[0].querySelector('button');
+  assert.ok(btn.classList.contains('cell-action-btn'));
+  assert.equal(btn.getAttribute('type'), 'button');
+  assert.equal(btn.getAttribute('data-col-action'), '0');
+  assert.equal(btn.getAttribute('aria-label'), 'Mark read');
+  assert.equal(btn.getAttribute('title'), 'Mark read');
+  assert.equal(btn.querySelector('svg').getAttribute('data-icon'), 'check');
+  assert.equal(tds[1].textContent, 'Ada');
+  // no icon: check by default; the label goes in as text only
+  const other = tds[2].querySelector('button');
+  assert.equal(other.getAttribute('data-col-action'), '2');
+  assert.equal(other.querySelector('svg').getAttribute('data-icon'), 'check');
+  assert.equal(other.getAttribute('aria-label'), '<b>x</b>');
+  // the specs, by column index, for the gesture layer
+  assert.equal(table.__colActions[0], mark);
+  assert.equal(table.__colActions[1], undefined);
+  assert.equal(table.__colActions[2], 'expand');
+  // the header of an action column is blank (the label is the button's)
+  views.table.render(el, [{ id: 'a' }], card('table', { columns: [{ type: 'action', label: 'Mark read', do: 'expand' }, 'id'] }), {});
+  assert.deepEqual(el.querySelectorAll('th').map((th) => th.textContent), ['', 'id']);
+  // a column without a `do` renders no button
+  views.table.render(el, [{ id: 'a' }], card('table', { columns: [{ type: 'action', label: 'x' }] }), {});
+  assert.equal(el.querySelector('button'), null);
+});
