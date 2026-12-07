@@ -15,7 +15,7 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 - *(Done 2026-12-06)* Fully's Start URL is `http://localhost:8088/`.
 
 **LAN-only operation of the K88** (done 2026-12-04)
-- Deploys, a shell and logs go over ssh (Termux sshd :8022, started at boot): `k88-tablet/tablet/deploy`, `tablet/tx`. Screens reload themselves after a deploy that changes the UI. Screenshots and starting Fully use adb over Wi-Fi (`tablet/shot`, `tablet/adbw`), which needs USB once after each reboot (`adb tcpip 5555`).
+- Deploys, a shell and logs go over ssh (Termux sshd :8022, started at boot): `k88-tablet/tablet/deploy`, `tablet/tx`. Screens reload themselves after a deploy that changes the UI. Screenshots and starting Fully use adb over Wi-Fi (`tablet/shot`, `tablet/adb`, which pins the tablet by serial), and Wi-Fi adb needs USB once after each reboot (`tablet/adb tcpip 5555`).
 
 **⏭️ NEXT (requested by Shaun 2026-12-06, for a new session)**
 
