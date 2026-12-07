@@ -4,6 +4,7 @@ import { render as renderTpl, nowInterval } from './template.js';
 import { truthy } from './expr.js';
 import { views as registry } from './views/index.js';
 import { focusModeOf, syncMagnify } from './magnify.js';
+import { watchOverflow, refreshOverflow, unwatchOverflow } from './overflow.js';
 
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 
@@ -91,6 +92,7 @@ function destroyBody(state) {
 /** Remove a card element, running its view's cleanup. */
 export function disposeCard(el) {
   destroyBody(el.__dwBody);
+  unwatchOverflow(el.__dwFrame?.body);
   el.__dwBody = null;
   el.remove();
 }
@@ -98,6 +100,7 @@ export function disposeCard(el) {
 /** Show an error in place of the card; the next renderCard rebuilds the frame. */
 export function resetCard(el, message) {
   destroyBody(el.__dwFrame?.body?.__dwState ?? el.__dwBody);
+  unwatchOverflow(el.__dwFrame?.body);
   el.__dwBody = null;
   el.__dwFrame = null;
   el.textContent = message;
@@ -117,6 +120,8 @@ function ensureFrame(el) {
     chips[c] = box;
   }
   el.append(title, body, ...Object.values(chips));
+  // The overflow fade (overflow.js): .card-body is the scroller (overflow: auto).
+  watchOverflow(body);
   el.__dwFrame = { title, body, chips };
   return el.__dwFrame;
 }
@@ -165,21 +170,22 @@ function renderChips(frame, chips, ctx) {
   }
 }
 
+/** -> true when the body was (re-)rendered, false when it was already up to date. */
 function renderBody(body, card, data, ctx, key) {
   const prev = body.__dwState;
-  if (prev && prev.view === card.view && prev.card === card && prev.data === data && prev.key === key) return;
+  if (prev && prev.view === card.view && prev.card === card && prev.data === data && prev.key === key) return false;
   const view = viewFor(card.view);
   try {
     if (!view) {
       destroyBody(prev);
       body.textContent = `unknown view: ${card.view}`;
       body.__dwState = { view: card.view, card, data, key, destroy: null };
-      return;
+      return true;
     }
     if (prev && prev.view === card.view && typeof view.update === 'function') {
       view.update(body, data, card, ctx);
       body.__dwState = { ...prev, card, data, key };
-      return;
+      return true;
     }
     destroyBody(prev);
     body.textContent = '';
@@ -191,12 +197,14 @@ function renderBody(body, card, data, ctx, key) {
     else if (out && typeof out.destroy === 'function') fns.push(() => out.destroy());
     const destroy = fns.length ? () => fns.forEach((f) => f()) : null;
     body.__dwState = { view: card.view, card, data, key, destroy };
+    return true;
   } catch (e) {
     console.error(`card ${card.id}: view ${card.view} failed`, e);
     destroyBody(prev);
     body.textContent = `error: ${e.message}`;
     const destroy = typeof view?.destroy === 'function' ? () => view.destroy(body) : null;
     body.__dwState = { view: card.view, card, data, key, destroy };
+    return true;
   }
 }
 
@@ -235,6 +243,7 @@ export function renderCard(el, card, ctx) {
       destroyBody(body.__dwState);
       body.__dwState = null;
       body.textContent = '';
+      refreshOverflow(body); // stop observing the removed content
     }
     el.__dwBody = null;
     syncMagnify(el, false);
@@ -255,7 +264,7 @@ export function renderCard(el, card, ctx) {
   // A card with row details re-renders when its own expanded rows change (and only then).
   const expanded = typeof card.items?.detail === 'string' ? JSON.stringify(ctx.ui?.expanded?.[card.id] ?? null) : '';
   const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}|${expanded}`;
-  renderBody(frame.body, card, ctx.data ?? null, ctx, key);
+  if (renderBody(frame.body, card, ctx.data ?? null, ctx, key)) refreshOverflow(frame.body);
   el.__dwBody = frame.body.__dwState;
   // focus "magnify": scale the card's own layout up to the focus box (magnify.js).
   syncMagnify(el, !!ctx.card?.focused && focusModeOf(card) === 'magnify');

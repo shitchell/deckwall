@@ -54,6 +54,7 @@
 
     "--card-radius": {"label": "Card corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "14px", "units": ["px", "rem"], "min": 0, "max": 40, "step": 1, "help": "How rounded card corners are (0 = square)"},
     "--card-pad": {"label": "Card padding", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "14px", "units": ["px", "rem"], "min": 0, "max": 48, "step": 1, "help": "Space between a card's edge and its contents"},
+    "--fade-size": {"label": "Overflow fade height", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "2em", "units": ["em", "rem", "px"], "min": 0, "max": 8, "step": 0.5, "help": "How tall the fade at the bottom of a card with more to scroll is (0 = no fade)"},
     "--gap": {"label": "Space between cards", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "10px", "units": ["px", "rem"], "min": 0, "max": 48, "step": 1, "help": "Gap between cards and around the screen edge"},
     "--counter-min": {"label": "Counter tile width", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "5.5em", "units": ["em", "rem", "px"], "min": 2, "max": 20, "step": 0.5, "help": "Narrowest a tile of the counters view gets before its tiles wrap into another row"},
     "--radius-s": {"label": "Small corner roundness", "group": "Shape & spacing", "type": "size", "level": "advanced", "default": "8px", "units": ["px", "rem"], "min": 0, "max": 40, "step": 1, "help": "Corners of buttons, fields and badges"},

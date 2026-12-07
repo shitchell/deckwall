@@ -689,12 +689,19 @@ main ones:
 | Cards | `--card-style` (`solid`, `tonal`, `outlined`, `glass`), `--card-bg`, `--card-fg`, `--chip-bg`, `--shadow`, `--surface-1..3`, `--outline` |
 | Text & fonts | `--fg`, `--muted`, `--font`, `--font-mono`, `--font-size-body/display/title/label`, `--title-size`, `--chip-size` |
 | Accent & status | `--accent`, `--ok`, `--warn`, `--bad`, `--cue-tint` (the [update cue](#update-cues) wash) |
-| Shape & spacing | `--card-radius`, `--card-pad`, `--gap`, `--radius-s/m/l`, `--elevation-1..3`, `--auto-cols`, `--auto-row` |
+| Shape & spacing | `--card-radius`, `--card-pad`, `--gap`, `--fade-size` (the overflow fade, below), `--radius-s/m/l`, `--elevation-1..3`, `--auto-cols`, `--auto-row` |
 | Motion | `--transition`, `--motion-fast/medium/slow`, `--ease` (motion is off under `prefers-reduced-motion`), `--cue-fade` (fallback fade time of a cue highlight; each cue sets its own `for`) |
 | Glass | `--glass-blur` (`0px` turns the blur off, for slow devices), `--glass-tint`, `--glass-border` |
 
 The background image sits in its own fixed layer, so `--bg-blur` never re-blurs the
 cards. Glass cards need `backdrop-filter`; without it they fall back to solid.
+
+**Overflow fade.** When a card's content goes past its bottom edge, the
+bottom `--fade-size` (default `2em`) of the card body fades out, so it's clear there is more
+to scroll; the fade goes once it is scrolled to the end, and cards whose content fits are
+unchanged. A `logtail` card fades its own scrolling text the same way. It is a mask, so it
+works on every card style, glass included. `0` turns it off; set it in a theme's `vars` or
+in one card's `style`.
 
 **`--card-style` is read from `:root` only.** Set it in `vars` (theme-wide) or in a
 card's `style` (one card). A `--card-style` inside a selector in the theme's `css`

@@ -1384,6 +1384,19 @@ drafting the design are in its decision record.
 * **Rationale** (Claude's): message previews are the most sensitive part of the data, and the default only makes sense on a trusted LAN; an off switch mirrors `claude-sessions`' `last_message: false`, so the same privacy trade-off has the same kind of knob.
 * **Source**: `examples/satellite-work/plugins/m365.py`; `tests/test_m365_plugin.py`; `docs/satellites.md`
 
+### Overflow fade: a mask at the bottom of a card with more to scroll
+* **Status**: Accepted
+* **Context**: Item 7 of the 2026-12-06 list in `docs/STATUS.md`. Card bodies scroll (`overflow: auto`) with nothing showing there is more below. The K88 runs WebView 106 on an Adreno 405, which draws 3-stop gradients wrong; Chromium 106 has no scroll-driven animations, `:has()` is off-limits in critical paths, and unprefixed `mask-image` only arrived in Chromium 120.
+* **Decision**:
+  - A helper (`app/ui/js/overflow.js`) watches a scroller and toggles the class `fade-bottom` while `scrollHeight - clientHeight - scrollTop > 1`. It re-checks when the scroller or one of its direct children is resized (`ResizeObserver`), on scroll (passive, at most once per animation frame) and after each body render (which re-observes the current children).
+  - `card.js` applies it to every `.card-body`, once per frame, and releases it in `disposeCard`/`resetCard`; `logtail` applies it to its own `<pre>`, which scrolls itself, and releases it in its `destroy`.
+  - CSS: `-webkit-mask-image` (and the unprefixed `mask-image`) `linear-gradient(to bottom, #000 calc(100% - var(--fade-size)), transparent)`: exactly 2 stops.
+  - A theme variable `--fade-size` (default `2em`; `0` turns the fade off), registered in `spec/registry.json`.
+* **Decided by**: Shaun approved the orchestrator's (Claude's) design (mask, 2 stops, `-webkit-` prefix, JS overflow detection, `--fade-size`).
+* **Rationale**: Shaun: "can you add one more todo for adding a fade at the bottom of containers where there is overflow content to be shown?" User rationale for the design: TBD.
+  Claude's: a mask works on every card style, glass over photos included, unlike an overlay gradient, which must match the card background. The detection is in JS because Chromium 106 has no scroll-driven animations or `:has()`. Observing the direct children as well as the scroller catches rows added to a list or table whose scroller keeps its size, without a MutationObserver.
+* **Source**: `docs/plans/2026-12-06-focus-magnify-and-overflow-fade-design.md` §2; `app/ui/js/overflow.js`, `app/ui/js/card.js`, `app/ui/js/views/logtail.js`, `app/ui/css/base.css`, `spec/registry.json`; `tests/js/overflow.test.mjs`, `tests/js/card-overflow.test.mjs`, `tests/e2e/overflow-fade.mjs`; `docs/config.md` ("Overflow fade")
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"

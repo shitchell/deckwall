@@ -14,6 +14,8 @@
   --card-fg: var(--fg);
   --card-radius: 14px;
   --card-pad: 14px;
+  /* The overflow fade at the bottom of a card with more to scroll (0 = none). */
+  --fade-size: 2em;
   --gap: 10px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
@@ -303,6 +305,17 @@ body.paging-noblur .card {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+}
+
+/* The overflow fade (js/overflow.js): a scroller with more content below its bottom edge
+   fades out over its bottom --fade-size, until scrolled to the end. A mask (not an
+   overlay), so it works on every card style, glass included. Exactly 2 colour stops (the
+   K88's Adreno 405 draws 3-stop gradients wrong). The -webkit- form is the one Chromium
+   106 reads (unprefixed mask-image arrived in Chromium 120). --fade-size: 0 makes the calc
+   invalid, so there is no mask at all; 0px leaves it fully opaque. */
+.fade-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-size)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade-size)), transparent);
 }
 
 .chips {
