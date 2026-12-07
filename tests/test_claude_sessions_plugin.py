@@ -272,10 +272,30 @@ TOOL = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}
 THINK = {"type": "thinking", "thinking": "hmm"}
 
 
+def user(content, **extra):
+    entry = {"type": "user", "message": {"role": "user", "content": content}}
+    entry.update(extra)
+    return entry
+
+
+# the title entries Claude Code writes (seen in real transcripts, 2026-12)
+def CUSTOM(title):  # /rename, or a session started with a name
+    return {"type": "custom-title", "customTitle": title, "sessionId": "s"}
+
+
+def AI(title):  # the automatic title
+    return {"type": "ai-title", "aiTitle": title, "sessionId": "s"}
+
+
+def SUMMARY(text):  # older Claude Code versions
+    return {"type": "summary", "summary": text, "leafUuid": "u"}
+
+
 class TestLastMessage(Base):
     def setUp(self):
         super().setUp()
         cs._CACHE.clear()
+        cs._HEAD.clear()
         self.proc_pid(50, "claude", 1796569100)
         self.transcript = os.path.join(self.root, "t.jsonl")
 
@@ -323,17 +343,16 @@ class TestLastMessage(Base):
         self.write([asst("short")])
         self.assertEqual(self.row(last_chars=5)["last_text"], "short")
 
-    def test_last_message_false_reads_nothing(self):
-        self.write([asst("hi")])
-        calls = []
-        real = cs._tail
-        cs._tail = lambda path, n: calls.append(path) or real(path, n)
-        try:
-            row = self.row(last_message=False)
-        finally:
-            cs._tail = real
+    def test_last_message_false_keeps_titles_drops_prompt_text(self):
+        # no last_text, and the name never falls back to the first prompt's text
+        self.write([user("secret prompt"), asst("hi")])
+        row = self.row(last_message=False)
         self.assertEqual((row["last_text"], row["last_at"]), ("", None))
-        self.assertEqual(calls, [])
+        self.assertEqual(row["name"], "deckwall")
+        cs._CACHE.clear()
+        cs._HEAD.clear()
+        self.write([user("secret prompt"), asst("hi"), CUSTOM("mine")])
+        self.assertEqual(self.row(last_message=False)["name"], "mine")
 
     def test_missing_transcript_and_no_key(self):
         row = self.row(transcript=os.path.join(self.root, "nope.jsonl"))
@@ -451,3 +470,163 @@ class TestLastMessage(Base):
     def test_options_documented(self):
         self.assertIs(cs.OPTIONS["last_message"]["default"], True)
         self.assertEqual(cs.OPTIONS["last_chars"]["default"], 1500)
+
+
+class TestNameAndUpdated(TestLastMessage):
+    def name(self, entries, **kw):
+        cs._CACHE.clear()
+        cs._HEAD.clear()
+        self.write(entries)
+        return self.row(**kw)["name"]
+
+    def test_custom_title_beats_auto_titles(self):
+        self.assertEqual(
+            self.name([user("hi"), SUMMARY("sum"), CUSTOM("mine"), AI("auto")]),
+            "mine",
+        )
+
+    def test_latest_of_several(self):
+        self.assertEqual(self.name([CUSTOM("one"), asst("x"), CUSTOM("two")]), "two")
+        self.assertEqual(self.name([AI("old"), asst("x"), AI("new")]), "new")
+        # ai-title and summary are one tier: the later wins
+        self.assertEqual(self.name([AI("ai"), SUMMARY("sum")]), "sum")
+        self.assertEqual(self.name([SUMMARY("sum"), AI("ai")]), "ai")
+
+    def test_auto_title_beats_prompt(self):
+        self.assertEqual(self.name([user("do the thing"), AI("Auto")]), "Auto")
+        self.assertEqual(self.name([SUMMARY("Fix bug"), user("do it")]), "Fix bug")
+
+    def test_first_prompt_string(self):
+        self.assertEqual(
+            self.name([user("  fix   the\nbuild  "), asst("ok"), user("later")]),
+            "fix the build",
+        )
+
+    def test_first_prompt_blocks(self):
+        blocks = [
+            {"type": "text", "text": "look at"},
+            {"type": "image", "source": {}},
+            {"type": "text", "text": "this"},
+        ]
+        self.assertEqual(self.name([user(blocks)]), "look at this")
+
+    def test_first_prompt_skips_meta_commands_and_tool_results(self):
+        entries = [
+            user("<local-command-caveat>x</local-command-caveat>", isMeta=True),
+            user("<command-name>/clear</command-name>"),
+            user("<local-command-stdout></local-command-stdout>"),
+            user([{"type": "tool_result", "tool_use_id": "t", "content": "out"}]),
+            user("the real ask"),
+        ]
+        self.assertEqual(self.name(entries), "the real ask")
+
+    def test_first_prompt_truncated(self):
+        name = self.name([user("w" * 100)])
+        self.assertEqual(name, "w" * 60 + "\u2026")
+
+    def test_project_fallback(self):
+        self.assertEqual(self.name([asst("no prompt, no title")]), "deckwall")
+        self.assertEqual(self.name([]), "deckwall")
+        row = self.row(transcript=os.path.join(self.root, "nope.jsonl"))
+        self.assertEqual(row["name"], "deckwall")
+        self.marker("s", 50, "2026-12-06T10:00:00-05:00")  # no transcript=
+        row = cs.collect(self.live, self.proc, "libre", hz=HZ)["items"][0]
+        self.assertEqual(row["name"], "deckwall")
+
+    def test_ignores_malformed_and_empty_titles(self):
+        entries = [
+            user("ask"),
+            b"{bad json",
+            b'{"type": "custom-title", "customTitle": 5}',
+            b'{"type": "custom-title", "customTitle": "   "}',
+            b'{"type": "ai-title"}',
+            b"\xff\xfe",
+            b'["custom-title"]',
+        ]
+        self.assertEqual(self.name(entries), "ask")
+
+    def test_head_finds_title_beyond_the_tail(self):
+        real = cs.WINDOWS
+        cs.WINDOWS = (300,)
+        try:
+            entries = [user("ask"), CUSTOM("early")] + [asst("x" * 50)] * 10
+            self.assertEqual(self.name(entries), "early")
+            # a newer title in the tail beats the head's
+            self.assertEqual(self.name(entries + [CUSTOM("late")]), "late")
+        finally:
+            cs.WINDOWS = real
+
+    def test_oversized_first_line_is_skipped(self):
+        real = cs.HEAD
+        cs.HEAD = 100
+        try:
+            self.assertEqual(self.name([user("z" * 200), asst("ok")]), "deckwall")
+        finally:
+            cs.HEAD = real
+
+    def test_updated_is_mtime_with_offset(self):
+        import datetime, re
+
+        self.write([asst("x")])
+        os.utime(self.transcript, (1796569200, 1796569200))
+        updated = self.row()["updated"]
+        self.assertRegex(updated, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+        self.assertEqual(
+            datetime.datetime.fromisoformat(updated).timestamp(), 1796569200
+        )
+
+    def test_updated_falls_back_to_since(self):
+        row = self.row(transcript=os.path.join(self.root, "nope.jsonl"))
+        self.assertEqual(row["updated"], row["since"])
+        self.marker(
+            "s", 50, "2026-12-06T10:00:00-05:00", state_at="2026-12-06T11:00:00-05:00"
+        )
+        row = cs.collect(self.live, self.proc, "libre", hz=HZ)["items"][0]
+        self.assertEqual(row["updated"], "2026-12-06T11:00:00-05:00")
+
+    def test_cache_no_reread_when_unchanged(self):
+        self.write([user("ask"), asst("a")])
+        heads, tails = [], []
+        real_h, real_t = cs._head, cs._tail
+        cs._head = lambda path, n: heads.append(n) or real_h(path, n)
+        cs._tail = lambda path, n: tails.append(n) or real_t(path, n)
+        try:
+            self.assertEqual(self.row()["name"], "ask")
+            self.assertEqual(self.row()["name"], "ask")
+            self.assertEqual((len(heads), len(tails)), (1, 1))
+            # appended: the tail is re-read, the head (prompt found) is not
+            self.write([user("ask"), asst("a"), AI("Titled")])
+            self.assertEqual(self.row()["name"], "Titled")
+            self.assertEqual((len(heads), len(tails)), (1, 2))
+            # rewritten smaller: the head is read again
+            self.write([user("new")])
+            self.assertEqual(self.row()["name"], "new")
+            self.assertEqual((len(heads), len(tails)), (2, 3))
+        finally:
+            cs._head, cs._tail = real_h, real_t
+
+    def test_head_rereads_while_short_and_promptless(self):
+        self.write([asst("a")])
+        heads = []
+        real = cs._head
+        cs._head = lambda path, n: heads.append(n) or real(path, n)
+        try:
+            self.assertEqual(self.row()["name"], "deckwall")
+            self.assertEqual(self.row()["name"], "deckwall")
+            self.assertEqual(len(heads), 1)
+            self.write([asst("a"), user("now")])
+            self.assertEqual(self.row()["name"], "now")
+            self.assertEqual(len(heads), 2)
+            self.write([asst("a"), user("now"), asst("b")])
+            self.row()
+            self.assertEqual(len(heads), 2)  # prompt found: head is settled
+        finally:
+            cs._head = real
+
+    def test_head_cache_drops_unseen_paths(self):
+        self.write([user("ask")])
+        self.row()
+        self.assertIn(self.transcript, cs._HEAD)
+        os.remove(os.path.join(self.live, "s.50.live"))
+        cs.collect(self.live, self.proc, "libre", hz=HZ)
+        self.assertEqual(cs._HEAD, {})

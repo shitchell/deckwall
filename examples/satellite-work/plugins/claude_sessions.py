@@ -20,6 +20,18 @@ Each row also carries the session's last message (last_text, last_at): the newes
 "assistant" entry with text blocks in the tail of the marker's transcript= JSONL.
 Only the last WINDOWS[0] bytes are read (then WINDOWS[1], then give up), and the
 result is cached per transcript by (size, mtime), so an idle session costs a stat.
+
+name is the session's display name: the latest custom title ("custom-title", from
+/rename or a named start), else the latest automatic title ("ai-title", or the older
+"summary"), else the first real user prompt (cut to NAME_CHARS), else the project.
+Claude Code re-appends its title entries as the session goes on, so the latest is
+normally near the end: the same tail pass that finds last_text picks it up. The head
+(the first HEAD bytes) supplies the first prompt and any early titles. It is read
+once per transcript and cached by path; it is read again only while it is not yet
+settled (a short file with no prompt yet, re-read when the file grows) or when the
+file is replaced or shrinks (inode change, smaller size). Titles between the head and
+the tail window are not seen. updated is the transcript's mtime (local ISO-8601 with
+an offset), or since if there is no transcript.
 """
 
 import asyncio
@@ -50,7 +62,17 @@ OPTIONS = {
 COMMS = ("claude", "node")
 TOLERANCE = 60.0
 WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
-_CACHE = {}  # transcript path -> ((size, mtime_ns), (text, timestamp))
+HEAD = 64 * 1024  # head bytes to scan for the first prompt and early titles
+NAME_CHARS = 60
+_CACHE = {}  # transcript path -> ((size, mtime_ns), tail result: see _scan)
+_HEAD = {}  # transcript path -> (inode, size, settled, head result: see _scan_head)
+# title entry type -> (field, tier); within a tier the latest entry wins
+TITLES = {
+    "custom-title": ("customTitle", "custom"),
+    "ai-title": ("aiTitle", "auto"),
+    "summary": ("summary", "auto"),
+}
+NOT_PROMPTS = ("<command-", "<local-command-")  # slash-command echo entries
 
 
 def _read(path):
@@ -154,43 +176,141 @@ def _text_of(entry):
     return "\n\n".join(texts), ts if isinstance(ts, str) else None
 
 
+def _title(entry):
+    """(tier, title) of a title entry with a non-blank title, else None."""
+    spec = TITLES.get(entry.get("type")) if isinstance(entry, dict) else None
+    value = entry.get(spec[0]) if spec else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return spec[1], " ".join(value.split())
+
+
+def _prompt(entry):
+    """A real user prompt's text (whitespace collapsed), else None."""
+    if not isinstance(entry, dict) or entry.get("type") != "user":
+        return None
+    if entry.get("isMeta"):
+        return None
+    message = entry.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):  # text blocks; tool_result entries have none
+        content = " ".join(
+            b["text"]
+            for b in content
+            if isinstance(b, dict)
+            and b.get("type") == "text"
+            and isinstance(b.get("text"), str)
+        )
+    if not isinstance(content, str):
+        return None
+    text = " ".join(content.split())
+    if not text or text.startswith(NOT_PROMPTS):
+        return None
+    return text
+
+
+def _parse(line):
+    try:
+        return json.loads(line.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+
+
 def _scan(data, partial):
+    """{"text": (text, ts) or None, "custom": str or None, "auto": str or None}:
+    the newest assistant text and the latest title of each tier in a tail window."""
+    out = {"text": None, "custom": None, "auto": None}
     lines = data.split(b"\n")
     if partial:
         lines = lines[1:]  # the window starts mid-line
     for line in reversed(lines):
-        if b'"assistant"' not in line:
+        wants_text = out["text"] is None and b'"assistant"' in line
+        if not (wants_text or b'-title"' in line or b'"summary"' in line):
             continue
-        try:
-            found = _text_of(json.loads(line.decode("utf-8", errors="replace")))
-        except ValueError:
-            continue
-        if found:
-            return found
-    return None
+        entry = _parse(line)
+        if wants_text:
+            out["text"] = _text_of(entry)
+        found = _title(entry)
+        if found and out[found[0]] is None:
+            out[found[0]] = found[1]
+        if None not in out.values():
+            break
+    return out
 
 
-def read_last(path):
-    """(text, timestamp) of the transcript's newest assistant text, or ("", None)."""
+def _head(path, n):
+    """The first n bytes of path, or None if unreadable."""
     try:
-        st = os.stat(path)
-    except (OSError, TypeError, ValueError):
-        return "", None
+        with open(path, "rb") as f:
+            return f.read(n)
+    except OSError:
+        return None
+
+
+def _scan_head(data, n):
+    """{"custom", "auto": latest title of each tier, "prompt": first prompt}."""
+    out = {"custom": None, "auto": None, "prompt": None}
+    lines = data.split(b"\n")
+    if len(data) >= n:
+        lines = lines[:-1]  # the window ends mid-line
+    for line in lines:
+        is_user = out["prompt"] is None and b'"user"' in line
+        if not (is_user or b'-title"' in line or b'"summary"' in line):
+            continue
+        entry = _parse(line)
+        if is_user:
+            out["prompt"] = _prompt(entry)
+        found = _title(entry)
+        if found:
+            out[found[0]] = found[1]
+    return out
+
+
+def _read_tail(path, st):
     key = (st.st_size, st.st_mtime_ns)
     hit = _CACHE.get(path)
     if hit and hit[0] == key:
         return hit[1]
-    found = None
+    result = {"text": None, "custom": None, "auto": None}
     for n in WINDOWS:
         got = _tail(path, n)
         if got is None:
             break
-        found = _scan(*got)
-        if found or not got[1]:  # found, or the window already covered the file
+        result = _scan(*got)
+        if result["text"] or not got[1]:  # found, or the window covered the file
             break
-    result = found or ("", None)
     _CACHE[path] = (key, result)
     return result
+
+
+def _read_head(path, st):
+    hit = _HEAD.get(path)
+    if (
+        hit
+        and hit[0] == st.st_ino
+        and st.st_size >= hit[1]  # smaller: rewritten
+        and (hit[2] or st.st_size == hit[1])  # unsettled: re-read once it grows
+    ):
+        return hit[3]
+    data = _head(path, HEAD) or b""
+    result = _scan_head(data, HEAD)
+    settled = result["prompt"] is not None or len(data) >= HEAD
+    _HEAD[path] = (st.st_ino, st.st_size, settled, result)
+    return result
+
+
+def read_transcript(path):
+    """(mtime, tail result, head result) of a transcript, or None if it is missing."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return st.st_mtime, _read_tail(path, st), _read_head(path, st)
+
+
+def _iso_local(epoch):
+    utc = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
+    return utc.astimezone().isoformat(timespec="seconds")
 
 
 def _clip(text, n):
@@ -225,21 +345,39 @@ def collect(
         if not is_live(pid, m.get("started"), proc, hz, btime):
             continue
         state = "needs-you" if m.get("state") == "needs-you" else "working"
-        text, at = "", None
+        project = _project(m.get("cwd"), home)
+        since = m.get("state_at") or m.get("started")
+        text, at, name, updated = "", None, project, since
         transcript = m.get("transcript")
-        if last_message and transcript:
+        info = read_transcript(transcript) if transcript else None
+        if info:
             seen.add(transcript)
-            text, at = read_last(transcript)
+            mtime, tail, head = info
+            if last_message and tail["text"]:
+                text, at = tail["text"]
+            # the prompt is message text: last_message=false leaves it out too
+            prompt = head["prompt"] if last_message else None
+            name = (
+                tail["custom"]
+                or head["custom"]
+                or tail["auto"]
+                or head["auto"]
+                or (_clip(prompt, NAME_CHARS) if prompt else None)
+                or project
+            )
+            updated = _iso_local(mtime)
         items.append(
             {
                 "id": base,
                 "session": m.get("session_id", base.split(".")[0]),
-                "project": _project(m.get("cwd"), home),
+                "name": name,
+                "project": project,
                 "cwd": m.get("cwd"),
                 "state": state,
                 # for the table view's `status` column type: ! / spinner
                 "status": "warn" if state == "needs-you" else "running",
-                "since": m.get("state_at") or m.get("started"),
+                "since": since,
+                "updated": updated,
                 "started": m.get("started"),
                 "model": m.get("model"),
                 "tmux": m.get("tmux"),
@@ -248,8 +386,9 @@ def collect(
                 "last_at": at,
             }
         )
-    for path in [p for p in _CACHE if p not in seen]:
-        del _CACHE[path]
+    for cache in (_CACHE, _HEAD):
+        for path in [p for p in cache if p not in seen]:
+            del cache[path]
     items.sort(key=lambda r: (r["state"] != "needs-you", _epoch(r["since"]) or 0))
     needs = sum(1 for r in items if r["state"] == "needs-you")
     return {
