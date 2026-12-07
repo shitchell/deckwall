@@ -1047,7 +1047,12 @@ class TestShells(Base):
         ):
             self.assertFalse(rx.search(cmd), cmd)
         # still a command when it is one
-        for cmd in ("watch -n 5 ls", "ls | grep foo", "x; while true; do :; done", "(sleep 9)"):
+        for cmd in (
+            "watch -n 5 ls",
+            "ls | grep foo",
+            "x; while true; do :; done",
+            "(sleep 9)",
+        ):
             self.assertTrue(rx.search(cmd), cmd)
 
     def test_fetch_threads_shell_options(self):
