@@ -40,6 +40,14 @@ Shaun's list, verbatim, with notes on what already exists:
 6. "fixing some of the cards to not maximize if there is no benefit / adding a thing so that maximized cards zoom (e.g.: tapping on the world clock right now just fills the whole screen with a lot of dead space and a tiny clock; wouldn't be so bad if the clock zoomed in)"
    - **Exists:** tap-to-focus is the global rule `{"gesture": "tap", "when": "card.id && !card.focused", "do": "focus"}`, and the focus modes are `zoom` and `fullscreen` (`settings.focus.mode`). Container-query sizing (`fitFontSize`, cq units) already shrinks `bignum`; the same approach could scale clock and text views up when focused.
    - **Needs:** a per-card `focus` option (`false`, or `"zoom"` to scale the content), per the "ask → config" rule.
+7. "can you add one more todo for adding a fade at the bottom of containers where there is overflow content to be shown?" (2026-12-06)
+   - **Idea:** when a card body (or a stack section, list or table) has more content than fits, fade its bottom edge so it's clear there's more. Show the fade only while there's hidden content below, and drop it once scrolled to the end.
+   - **Device constraints:**
+     - Adreno 405: the gradient must have exactly 2 stops, e.g. `mask-image: linear-gradient(to bottom, #000 calc(100% - 2em), transparent)`, or 4+. Never 3.
+     - Chromium 106 has no scroll-driven animations or `:has()`. Detect overflow in JS (`scrollHeight > clientHeight`, re-checked by a `ResizeObserver` and on render/scroll) and toggle a class such as `overflowing` / `at-end`.
+     - Prefer `mask-image` over an overlay, so it works on every card style including glass.
+     - Check cost on the K88: masks on many cards can hurt fps, so measure with `?fps=1`.
+   - **Where:** generic in the card body (one helper used by `renderCard`), so every view gets it. Add a theme var for the fade height, with a registry entry.
 
 **Element actions** (built overnight 2026-12-05; design and plan in `docs/plans/2026-12-05-element-actions*.md`)
 - Live on the K88. The Jira card: tap a row opens it (`links.openIn`, default the local viewer); long-press opens `menus/jira-ticket` (Open, plus live transitions). ADO builds: tap a failed build to expand why it failed; long-press opens `menus/ado-build`.
