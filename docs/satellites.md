@@ -22,7 +22,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority, category, category_name, updated}]` (see [below](#jira-fields)) |
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
-| `plugins/m365.py` | `m365-unread` | `{value, label, count, items}` (`all`: `{teams, mail, value, label}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}` |
+| `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention) |
 | `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, needs_you, host, items}`; items `{id, session, project, cwd, state, status, since, started, model, tmux, host}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
@@ -45,9 +45,52 @@ The plugins are read-only, except for the Jira transition actions (see [Plugin a
 | `m365-unread` | `what` | `mail` (Focused Inbox unread), `teams` (unread chats) or `all` (`{teams, mail, value}`) |
 | | `max` | 5 items (0–25); the count is always the full count |
 | | `ignore` | `[]`: Teams chats to skip, by name (topic, or the other members' names; any case) or chat id. Graph can't see muted chats, so list them here |
+| | `previews` | `true`; `false` leaves the message text out (`text` in `sources` items, `preview` in the old items). See the privacy note under [the `sources` convention](#the-sources-convention) |
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
 | `claude-sessions` | `dir` | `~/.claude/live` (the live markers) |
 | | `host` | `""`: the machine's hostname; sets `host` in the output and in each item |
+
+### The `sources` convention
+
+A plugin (or any source) that reports **several channels of things to look at**, such as
+unread chats and unread mail, can return them as `sources`: one entry per channel, each
+carrying everything a card shows about it. Cards then repeat over the list instead of
+naming channels, so a plugin that adds a channel needs no card change. `m365-unread`
+returns it; any future plugin can return the same shape.
+
+```json
+{"sources": [
+  {"id": "teams", "label": "Chats", "icon": "chat", "count": 3,
+   "items": [{"id": "19:abc…", "at": "2026-12-06T21:04:11.52Z", "from": "Ada Lovelace",
+              "context": "", "kind": "oneOnOne", "text": "Got a minute?",
+              "url": "https://teams.microsoft.com/l/chat/…"}]},
+  {"id": "mail", "label": "Emails", "icon": "mail", "count": 1048, "items": […]}]}
+```
+
+| field | meaning |
+|---|---|
+| `id` | the channel's stable id; a counters tile's and a stack section's identity |
+| `label` | its human name, for headers and tooltips |
+| `icon` | a built-in icon name ([icons](config.md#views)) or any short text |
+| `count` | the full count (may exceed the items shown) |
+| `items` | up to the plugin's `max` items, newest first |
+| item `id` | the item's stable id (rows' `data-key`, so update cues and `expand` follow it) |
+| item `at` | ISO-8601 **with** an offset or `Z`, so `ago` columns and `"as": "time"` sorting read it |
+| item `from` | who it is from (a name) |
+| item `context` | where it sits, beyond the sender: a chat's topic or members, a mail's subject; empty when the sender is the whole context (a 1:1 chat) |
+| item `kind` | what it is, for an icon column; m365: `oneOnOne`, `group`, `meeting`, `chat` (another chat type), `email`; `channel` is reserved for channel posts |
+| item `text` | a plain-text preview (HTML stripped), about 200 characters at most; absent when the plugin's previews are off |
+| item `url` | a link to open it, or `null` |
+
+Fields may be missing or `null`; views show nothing for them. The keys mean the same in
+every plugin, so one card config fits them all: `counters` with
+[`each`](config.md#views) for the compact tiles and a [`stack`](config.md#views) of
+tables for the focused view (the card JSON is in [config.md](config.md#views)).
+
+**Privacy:** item `text` (message previews) goes to whatever polls the source. Deployed as
+below, that is the tablet, which serves it on its open LAN API like any other source data,
+as with the Claude sessions' `last_text`. `m365-unread`'s `previews: false` leaves the text
+out; the counts, senders and subjects still go.
 
 ### Plugin actions
 
@@ -146,6 +189,33 @@ it:
 the tablet, which serves it on its LAN API like any other source data. Set `last_message` to
 `false` if that's not acceptable.
 
+**Name and updated.** Each row also has `name`, the session's display name, and `updated`,
+when its transcript last changed. `name` comes from the transcript, in this order:
+
+1. the latest `{"type": "custom-title", "customTitle": ...}` entry (from `/rename`, or a
+   session started with a name);
+2. the latest automatic title: `{"type": "ai-title", "aiTitle": ...}`, or
+   `{"type": "summary", "summary": ...}` from older Claude Code versions (the later of the
+   two wins);
+3. the text of the first real user prompt, whitespace collapsed, cut to 60 characters with
+   `…`. Entries marked `isMeta`, slash-command echoes (`<command-...>`,
+   `<local-command-...>`) and tool results are skipped. With `last_message: false` this
+   step is skipped, since it is message text;
+4. `project`.
+
+Claude Code re-appends its title entries as a session goes on, so the latest one is
+normally near the end of the file; the same tail read that finds `last_text` picks it up,
+under the same size-and-mtime cache. The first prompt and any early titles come from the
+transcript's first 64 KiB. That head is read once and cached by path. It is read again only
+while it isn't settled (the file is still under 64 KiB and has no prompt yet, so it's read
+again when the file grows) or when the file is replaced or shrinks. A first prompt longer
+than 64 KiB is skipped. Titles that sit between the head and the tail window aren't seen.
+No poll reads a whole multi-MB transcript.
+
+`updated` is the transcript's mtime as local ISO-8601 with an offset (for example
+`2026-12-06T14:03:11-05:00`), or `since` if the marker has no `transcript=` or the file is
+missing. Sorting on it puts the most recently active sessions first.
+
 **Known limitation:** no hook fires when a permission is *granted*. The state goes back to
 `working` only at the tool's `PostToolUse`. So after an approval, a long-running tool still
 shows `needs-you` until it finishes.
@@ -170,16 +240,27 @@ satellite's `/api/sources/{id}/run` by source id (sending its `options`), and th
 satellite runs its own copy.
 
 The card, on the tablet: a status table with a "need you" chip, a red background while the
-satellite is unreachable, and a ping plus a pulse when a session starts waiting for you. Once
-the card is focused, tapping a row expands it to show the session's last message (see "Row
-details" in [config.md](config.md)):
+satellite is unreachable, and a ping plus a pulse when a session starts waiting for you. The
+compact card shows each session's status, name, host and last activity, most recent first.
+The focused overlay adds a header row and the project after the name. Once the card is
+focused, tapping a row expands it to show the session's last message (see "Row details"
+and "Focused overlays" in [config.md](config.md)):
 
 ```json
 {"id": "claude-status", "source": "claude-libre", "view": "table",
  "title": "Claude · {{data.total}}", "size": "t",
- "options": {"columns": [{"key": "status", "type": "status", "label": ""},
-                         {"key": "project", "label": "Project"},
-                         {"key": "since", "type": "ago", "label": ""}]},
+ "options": {"header": false,
+             "sort": {"by": "updated", "desc": true, "as": "time"},
+             "columns": [{"key": "status", "type": "status", "label": ""},
+                         {"key": "name", "label": "Name", "strong": true, "ellipsis": true},
+                         {"key": "host", "label": "Host"},
+                         {"key": "updated", "type": "ago", "label": "Updated", "nowrap": true}]},
+ "focused": {"options": {"header": true,
+                         "columns": [{"key": "status", "type": "status", "label": ""},
+                                     {"key": "name", "label": "Name", "strong": true},
+                                     {"key": "project", "label": "Project"},
+                                     {"key": "host", "label": "Host"},
+                                     {"key": "updated", "type": "ago", "label": "Updated"}]}},
  "items": {"detail": "{{item.last_text}}",
            "on": [{"gesture": "tap", "when": "card.focused", "do": "expand"}]},
  "chips": [{"corner": "tr", "when": "data.needs_you > 0",
@@ -250,7 +331,10 @@ hollow, half and checked circle for to do, in progress and done.
 - Teams: `GET /v1.0/me` once (your id), then `GET /v1.0/me/chats?$expand=members,lastMessagePreview&$orderby=lastMessagePreview/createdDateTime desc&$top=50`.
   A chat is unread when its last message is newer than `viewpoint.lastMessageReadDateTime`,
   isn't from you, is a `message` (not a system event), and the chat isn't hidden. Only
-  the 50 most recent chats are checked.
+  the 50 most recent chats are checked. `sources` items need nothing more: the chat's
+  `chatType`, `topic` and `webUrl`, and the last message's `from.user.displayName` and
+  `body` (HTML, stripped with `html.parser`) come with that request; mail's `id`,
+  `subject`, `bodyPreview` (plain text) and `webLink` with its `$select`.
 - Token refresh: `POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`
   (`grant_type=refresh_token`, the token file's scopes plus `offline_access`), when the
   token is within 5 minutes of expiry or Graph answers 401.

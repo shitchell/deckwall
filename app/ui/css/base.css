@@ -859,6 +859,59 @@ body[data-focus-mode="fullscreen"] .card.focused {
   display: none;
 }
 
+/* A sub line under a table cell's value (column `sub`), e.g. a chat name under its
+   sender: muted, smaller, on its own line. */
+.view-table .cell-sub {
+  display: block;
+  font-size: 0.82em;
+  font-weight: normal;
+  color: var(--muted);
+}
+
+/* A wrapped cell clamped to `lines` lines (the count is set inline as
+   -webkit-line-clamp). */
+.view-table .cell-lines {
+  white-space: normal;
+}
+
+.view-table .cell-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* stack view: repeated sections, each a markdown header over a child view. */
+.view-stack .stack-section + .stack-section {
+  margin-top: 0.6em;
+}
+
+.view-stack .stack-header {
+  padding: 0.15em 0.4em 0.25em;
+}
+
+.view-stack .stack-divider {
+  height: 0;
+  margin: 0.7em 0 0.5em;
+  border: 0;
+  border-top: 1px solid rgba(127, 127, 127, 0.35);
+}
+
+.view-stack .stack-divider + .stack-section {
+  margin-top: 0;
+}
+
+.view-stack .stack-empty {
+  padding: 0.25em 0.4em;
+  color: var(--muted);
+}
+
+/* Inside a section the table cells align their tops: a clamped message beside a
+   one-line time. */
+.view-stack .view-table td {
+  vertical-align: top;
+}
+
 .view-logtail {
   margin: 0;
   font-family: var(--font-mono);

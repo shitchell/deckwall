@@ -18,6 +18,22 @@ card later, without touching this plugin:
 - teams: ``[{chat, from, preview, at, url}]`` (``chat`` is the topic, else the
   other members' names)
 
+Every shape also carries ``sources``, the generic unread shape (docs/satellites.md,
+"The ``sources`` convention"): one entry per channel, so a card can show any number of
+channels without naming them (Teams first, then mail):
+``[{id, label, icon, count, items: [{id, at, from, context, kind, text, url}]}]``
+- Teams: ``{id: "teams", label: "Chats", icon: "chat"}``; ``context`` is the chat's
+  topic, else the other members' names, and empty for a 1:1 chat (whose sender is its
+  context); ``kind`` is Graph's ``chatType`` (``oneOnOne``, ``group``, ``meeting``),
+  else ``chat``. One item per unread chat, about its last message.
+- mail: ``{id: "mail", label: "Emails", icon: "mail"}``; ``context`` is the subject,
+  ``kind`` ``email``.
+- ``at`` is ISO-8601 in UTC with ``Z``; ``text`` a plain-text preview (HTML stripped,
+  up to 200 characters); ``url`` the Teams/Outlook web link, or null.
+
+``options.previews: false`` leaves the message text out (``text`` and the old
+``preview``): previews go to every node that polls this source.
+
 Auth reuses the o365 CLI's sign-in (github.com/shitchell/o365-cli): the token
 file ``options.token_file`` (``~/.config/o365/tokens.json``) and the client id
 and tenant in ``options.config_file`` (``~/.config/o365/config``, ``[auth]``).
@@ -28,7 +44,6 @@ deckwall secrets; tokens never appear in errors.
 
 import asyncio
 import configparser
-import html
 import json
 import os
 import re
@@ -36,6 +51,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+from html.parser import HTMLParser
 
 from app.sources import SourceError
 from app.sources import http as _http
@@ -49,6 +65,11 @@ OPTIONS = {
         "type": "list",
         "default": [],
         "label": "Teams chats to skip (e.g. muted): names or chat ids",
+    },
+    "previews": {
+        "type": "bool",
+        "default": True,
+        "label": "Include message previews (text); they go to every polling node",
     },
     "token_file": {
         "type": "string",
@@ -75,6 +96,7 @@ OPTIONS = {
 SIGN_IN = "run `o365 auth login` on the satellite"
 EARLY = 300  # refresh this many seconds before expiry
 PREVIEW_CHARS = 200
+CHAT_KINDS = ("oneOnOne", "group", "meeting")  # Graph chatType values passed through
 _lock = threading.Lock()  # one refresh at a time (mail and teams share the file)
 _me = {}  # graph_url -> my user id
 
@@ -226,10 +248,70 @@ async def _graph(options, path, headers=None):
             raise SourceError("m365: %s" % str(e)[:200])
 
 
-def _text(s, limit=PREVIEW_CHARS):
-    s = html.unescape(re.sub(r"<[^>]*>", " ", str(s or "")))
+class _Plain(HTMLParser):
+    """HTML -> its text: tags dropped (block tags and ``<br>`` become spaces), entities
+    decoded, script/style content dropped, an ``<emoji alt=…>`` (Teams) as its alt."""
+
+    BREAKS = {"br", "p", "div", "li", "tr", "td", "th", "h1", "h2", "h3", "blockquote"}
+    SKIP = {"script", "style"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+        self.skipping = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping += 1
+        elif tag in self.BREAKS:
+            self.out.append(" ")
+        elif tag == "emoji":
+            self.out.append(dict(attrs).get("alt") or "")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skipping = max(0, self.skipping - 1)
+        elif tag in self.BREAKS:
+            self.out.append(" ")
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.out.append(data)
+
+
+def _text(s, html_body=False, limit=PREVIEW_CHARS):
+    """A plain-text preview: HTML stripped when ``html_body``, whitespace collapsed,
+    cut to ``limit`` characters with an ellipsis."""
+    s = str(s or "")
+    if html_body:
+        p = _Plain()
+        p.feed(s)
+        p.close()
+        s = "".join(p.out)
     s = re.sub(r"\s+", " ", s).strip()
     return s if len(s) <= limit else s[: limit - 1].rstrip() + "…"
+
+
+_OFFSET = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2})$")
+
+
+def _iso(v):
+    """Graph's times are UTC; one without an offset gets ``Z``, so it is never read as
+    local (the ``ago`` column and ``as: "time"`` sorting require an offset)."""
+    if not isinstance(v, str) or not v:
+        return None
+    return v if _OFFSET.search(v) else v + "Z"
+
+
+def _previews(options):
+    v = options.get("previews")
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "no", "off", "0", "")
+    return OPTIONS["previews"]["default"] if v is None else bool(v)
+
+
+def _source(sid, label, icon, count, items):
+    return {"id": sid, "label": label, "icon": icon, "count": count, "items": items}
 
 
 async def _mail(options, n):
@@ -241,30 +323,50 @@ async def _mail(options, n):
             "$orderby": "receivedDateTime desc",
             "$count": "true",
             "$top": str(max(n, 1)),
-            "$select": "from,subject,bodyPreview,receivedDateTime,webLink",
+            "$select": "id,from,subject,bodyPreview,receivedDateTime,webLink",
         },
         quote_via=urllib.parse.quote,
     )
     data = await _graph(
         options, "/me/mailFolders/inbox/messages?" + q, {"ConsistencyLevel": "eventual"}
     )
-    items = []
+    previews = _previews(options)
+    items, generic = [], []
     for m in (data.get("value") or [])[:n]:
         addr = ((m.get("from") or {}).get("emailAddress")) or {}
-        items.append(
-            {
-                "from": addr.get("name") or addr.get("address") or "",
-                "address": addr.get("address") or "",
-                "subject": m.get("subject") or "(no subject)",
-                "preview": _text(m.get("bodyPreview")),
-                "at": m.get("receivedDateTime"),
-                "url": m.get("webLink"),
-            }
-        )
+        sender = addr.get("name") or addr.get("address") or ""
+        subject = m.get("subject") or "(no subject)"
+        text = _text(m.get("bodyPreview"))  # Graph's bodyPreview is plain text
+        item = {
+            "from": sender,
+            "address": addr.get("address") or "",
+            "subject": subject,
+            "at": m.get("receivedDateTime"),
+            "url": m.get("webLink"),
+        }
+        one = {
+            "id": m.get("id"),
+            "at": _iso(m.get("receivedDateTime")),
+            "from": sender,
+            "context": subject,
+            "kind": "email",
+            "url": m.get("webLink") or None,
+        }
+        if previews:
+            item["preview"] = text
+            one["text"] = text
+        items.append(item)
+        generic.append(one)
     count = data.get("@odata.count")
     if not isinstance(count, int):
         count = len(data.get("value") or [])
-    return {"value": count, "label": "unread", "count": count, "items": items}
+    return {
+        "value": count,
+        "label": "unread",
+        "count": count,
+        "items": items,
+        "source": _source("mail", "Emails", "mail", count, generic),
+    }
 
 
 async def _me_id(options):
@@ -287,6 +389,7 @@ def _ignored(options):
 
 async def _teams(options, n):
     skip = _ignored(options)
+    previews = _previews(options)
     me = await _me_id(options)
     q = urllib.parse.urlencode(
         {
@@ -322,35 +425,65 @@ async def _teams(options, n):
         title = c.get("topic") or ", ".join(others) or "Chat"
         if title.casefold() in skip or str(c.get("id")).casefold() in skip:
             continue
-        unread.append(
-            {
-                "chat": title,
-                "from": names.get(sender) or "",
-                "preview": _text((last.get("body") or {}).get("content")),
-                "at": last["createdDateTime"],
-                "url": c.get("webUrl"),
-            }
+        kind = c.get("chatType")
+        kind = kind if kind in CHAT_KINDS else "chat"
+        body = last.get("body") or {}
+        sender_name = (
+            names.get(sender)
+            or ((last.get("from") or {}).get("user") or {}).get("displayName")
+            or ""
         )
-    unread.sort(key=lambda it: it["at"], reverse=True)
+        text = _text(body.get("content"), html_body=body.get("contentType") != "text")
+        item = {
+            "chat": title,
+            "from": sender_name,
+            "at": last["createdDateTime"],
+            "url": c.get("webUrl"),
+        }
+        one = {
+            "id": c.get("id"),
+            "at": _iso(last["createdDateTime"]),
+            "from": sender_name,
+            "context": (
+                "" if kind == "oneOnOne" else c.get("topic") or ", ".join(others)
+            ),
+            "kind": kind,
+            "url": c.get("webUrl") or None,
+        }
+        if previews:
+            item["preview"] = text
+            one["text"] = text
+        unread.append((item, one))
+    unread.sort(key=lambda pair: pair[0]["at"], reverse=True)
     return {
         "value": len(unread),
         "label": "unread chats",
         "count": len(unread),
-        "items": unread[:n],
+        "items": [item for item, _ in unread[:n]],
+        "source": _source(
+            "teams", "Chats", "chat", len(unread), [one for _, one in unread[:n]]
+        ),
     }
 
 
 async def fetch(options, ctx):
     what = str(_opt(options, "what")).strip().lower()
     n = _max(options)
-    if what == "mail":
-        return await _mail(options, n)
-    if what == "teams":
-        return await _teams(options, n)
+    if what in ("mail", "teams"):
+        out = await (_mail(options, n) if what == "mail" else _teams(options, n))
+        out["sources"] = [out.pop("source")]
+        return out
     if what == "all":
         teams, mail = await asyncio.gather(_teams(options, n), _mail(options, n))
         total = teams["count"] + mail["count"]
-        return {"value": total, "label": "unread", "teams": teams, "mail": mail}
+        sources = [teams.pop("source"), mail.pop("source")]
+        return {
+            "value": total,
+            "label": "unread",
+            "teams": teams,
+            "mail": mail,
+            "sources": sources,
+        }
     raise SourceError(
         "option 'what' must be 'mail', 'teams' or 'all', got %r" % (what,)
     )

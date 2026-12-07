@@ -486,8 +486,9 @@ off-screen cards can change ([sources](#sources)).
 | `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). `extra` may also be a value rule spec over the card context, e.g. a °C/°F switch: `["…|round:0}}°F", {"when": "ui.celsius", "value": "…|celsius|round:0}}°C"}]`; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text), `sort` (display order; see [sorting rows](#sorting-rows)) |
-| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `sort`: display order (see [sorting rows](#sorting-rows)) |
-| `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
+| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis}]` (dotted keys ok; default: every key seen). `type`: `status` (✓ ✗ ! – badge, spinner while in progress or empty), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `sub: "<key>"` shows that key's value as a muted, smaller second line under the cell's own (e.g. a chat's name under its sender; nothing when empty). `lines: n` wraps the cell but cuts it at `n` lines with `…` (the full text is the tooltip), for long text that should neither push other rows away nor shrink to one line. `sort`: display order (see [sorting rows](#sorting-rows)) |
+| `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. Or `each`: a dotted path over the card context to a list (e.g. `data.sources`) gives one tile per element instead of `items`, from `tile` (`{icon, value, label, when}`; every string a template, `when` an expression, all with the card context plus `item` (the element) and `index`). The default `tile` reads the [`sources` convention](satellites.md#the-sources-convention): `{"icon": "{{item.icon}}", "value": "{{item.count}}", "label": "{{item.label}}"}`. Each tile's `data-key` is the element's `id`/`key`/index, and a tapped tile's `item` is its element. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
+| `stack` | anything holding a list | one section per element of a list, each a header over a child view of that element's data; the number of sections follows the data. `each`: a dotted path over the card context to the list (e.g. `data.sources`). `divider: true` draws a rule between sections. `section`: `header` (a markdown template with the card context plus `item`, the element, and `index`; rendered by the safe markdown renderer), `view` (any view but `stack`: one level of nesting), `data` (a dotted path on the element, `item.items` or `items`; absent: the element itself), `options` (the child view's options, e.g. a table's `columns` and `sort`), `empty` (text shown instead of the child view when its data has no rows; the header still shows). Rows in a section keep their own `data-item`/`data-key`, so the card's `items.on` rules and `items.detail` act on the touched row of that section. See the example below |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
 | `image` | a URL, or `{src, fit}` | `fit` (any CSS object-fit: `cover`, `contain`, `fill`, `none`, `scale-down`; `data.fit` wins; default `contain`), `letterbox` (`black`/`transparent`/`blur`; default: no fill). Not affected by the `photos.*` settings; see [photo fit](#photo-fit) |
@@ -497,7 +498,8 @@ off-screen cards can change ([sources](#sources)).
 
 A table `icon` column shows one of the built-in icons (the `counters` set: `mail`, `chat`,
 `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`, plus `circle` (hollow),
-`circle-half` and `circle-check` for status categories) per cell value:
+`circle-half` and `circle-check` for status categories, and `user`, `users`, `video` and
+`hash` for kinds of conversation) per cell value:
 
 - `icons`: `{value: iconName}`, e.g. `{"new": "circle", "indeterminate": "circle-half", "done": "circle-check"}`;
 - `colors` (optional): `{value: css colour or var}`, e.g. `{"done": "var(--ok)"}`; the
@@ -507,20 +509,45 @@ A table `icon` column shows one of the built-in icons (the `counters` set: `mail
 
 The raw value is the icon's tooltip and accessible name. Icon columns shrink to their content.
 
-A `counters` card for the `m365-unread` plugin with `what: all`, whose value is
-`{teams: {count, items}, mail: {count, items}, value, label}`:
+An Unread card for any source following the
+[`sources` convention](satellites.md#the-sources-convention) (here the `m365-unread`
+plugin with `what: all`): compact, one tile per source; focused, one section per source,
+`Chats ∙ 3` over a headerless table of time, kind, sender (with the chat or subject under
+it) and up to three lines of the message, newest first, with a rule between sections. A
+tap on a row opens its link. A plugin that adds a source adds a tile and a section with no
+change here.
 
 ```json
 {"id": "m365", "source": "m365", "title": "Unread",
- "view": "counters", "options": {"items": [
-   {"icon": "chat", "value": "{{data.teams.count}}", "label": "Teams"},
-   {"icon": "mail", "value": "{{data.mail.count}}", "label": "Outlook"}]}}
+ "view": "counters", "options": {"each": "data.sources"},
+ "focused": {"view": "stack", "options": {
+   "each": "data.sources", "divider": true,
+   "section": {
+     "header": "**{{item.label}}** ∙ {{item.count}}",
+     "view": "table", "data": "item.items", "empty": "Nothing unread",
+     "options": {"header": false, "sort": {"by": "at", "desc": true, "as": "time"},
+       "columns": [
+         {"key": "at", "type": "ago", "nowrap": true},
+         {"key": "kind", "type": "icon", "fallback": "chat",
+          "icons": {"oneOnOne": "user", "group": "users", "meeting": "video",
+                    "channel": "hash", "email": "mail"}},
+         {"key": "from", "strong": true, "sub": "context"},
+         {"key": "text", "lines": 3}]}}}},
+ "items": {"on": [{"gesture": "tap", "when": "card.focused", "do": {"open": "{{item.url}}"}}]}}
 ```
 
-Tiles carry `data-item` (the index in `items`) and `data-key`, like list rows, so
+The same counters with fixed tiles, against the plugin's older per-channel keys:
+
+```json
+"options": {"items": [
+  {"icon": "chat", "value": "{{data.teams.count}}", "label": "Teams"},
+  {"icon": "mail", "value": "{{data.mail.count}}", "label": "Outlook"}]}
+```
+
+Tiles carry `data-item` (the index in `items`, or in the `each` list) and `data-key`, like list rows, so
 `items.on` gesture rules and update cues can target a tile. A gesture's `item` is
 `{index}`, or the source value's row at that index when the value is a list or has
-`items`.
+`items`; with `each`, it is the tile's element of that list.
 
 #### Sorting rows
 

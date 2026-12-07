@@ -15,7 +15,7 @@ import { abbreviateCount, countText } from '../../app/ui/js/views/counters.js';
 import { ICON_NAMES, iconElement } from '../../app/ui/js/icons.js';
 import { itemFromElement } from '../../app/ui/js/gestures.js';
 
-const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock', 'counters'];
+const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock', 'counters', 'stack'];
 const views = {};
 for (const n of NAMES) views[n] = (await import(`../../app/ui/js/views/${n}.js`)).default;
 
@@ -788,7 +788,7 @@ test('countText: dash when empty, abbreviation optional, full number for the too
 test('icons: a built-in SVG set (stroke, currentColor), unknown names render as text', () => {
   assert.deepEqual(
     [...ICON_NAMES].sort(),
-    ['alert', 'bell', 'build', 'calendar', 'chat', 'check', 'circle', 'circle-check', 'circle-half', 'mail', 'star', 'ticket'],
+    ['alert', 'bell', 'build', 'calendar', 'chat', 'check', 'circle', 'circle-check', 'circle-half', 'hash', 'mail', 'star', 'ticket', 'user', 'users', 'video'],
   );
   const doc = installFakeDOM();
   for (const name of ICON_NAMES) {
@@ -1136,4 +1136,45 @@ test('icons: circle, circle-half and circle-check exist', () => {
 test('agoText reads the jira plugin\'s normalised updated (milliseconds, ±hh:mm offset)', () => {
   const now = Date.UTC(2026, 11, 6, 16, 15, 31) / 1000; // 16:15:31Z = 11:15:31-05:00
   assert.equal(agoText('2026-12-06T10:15:30.123-05:00', now), '1h ago');
+});
+
+test('table column sub: a muted second line under the value from another key; none when empty', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const rows = [{ from: 'Bob', context: 'Release <crew>' }, { from: 'Ada', context: '' }, { from: 'Cy' }];
+  views.table.render(el, rows, card('table', { columns: [{ key: 'from', strong: true, sub: 'context' }] }), {});
+  const tds = el.querySelector('tbody').querySelectorAll('td');
+  assert.equal(tds[0].querySelector('.cell-main').textContent, 'Bob');
+  assert.equal(tds[0].querySelector('.cell-sub').textContent, 'Release <crew>');
+  assert.ok(el.innerHTML.includes('Release &lt;crew&gt;'));
+  assert.ok(tds[0].classList.contains('cell-strong'));
+  assert.equal(tds[1].querySelector('.cell-sub'), null);
+  assert.equal(tds[1].textContent, 'Ada');
+  assert.equal(tds[2].querySelector('.cell-sub'), null);
+});
+
+test('table column lines: wraps up to n lines (a clamped box), the full text as tooltip', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const long = 'word '.repeat(60).trim();
+  views.table.render(el, [{ text: long }, { text: '' }], card('table', { columns: [{ key: 'text', lines: 3 }, { key: 'text', lines: 'x' }] }), {});
+  const [a, b] = el.querySelector('tbody').querySelectorAll('tr')[0].querySelectorAll('td');
+  const box = a.querySelector('.cell-clamp');
+  assert.equal(box.textContent, long);
+  assert.equal(box.style.webkitLineClamp, '3');
+  assert.equal(a.getAttribute('title'), long);
+  assert.ok(a.classList.contains('cell-lines'));
+  // not a positive whole number: plain cell
+  assert.equal(b.querySelector('.cell-clamp'), null);
+  // an empty value has no tooltip
+  const empty = el.querySelector('tbody').querySelectorAll('tr')[1].querySelector('td');
+  assert.equal(empty.getAttribute('title'), null);
+});
+
+test('icons: user, users, video and hash exist (chat kinds)', () => {
+  installFakeDOM();
+  for (const n of ['user', 'users', 'video', 'hash']) {
+    assert.ok(ICON_NAMES.includes(n), n);
+    assert.equal(iconElement(n).getAttribute('data-icon'), n);
+  }
 });

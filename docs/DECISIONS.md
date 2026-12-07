@@ -1332,6 +1332,58 @@ drafting the design are in its decision record.
 * **Rationale** (Claude's): ISO-8601's extended form (`±hh:mm`) is what browsers reliably parse; `-0500` is outside the format `Date.parse` is specified to accept, so a table's `ago` column could show nothing on some engines. deckwall's own time sort accepts both (`spec/sort.md`), but normalising at the source makes every consumer (views, templates, other clients) see one form.
 * **Source**: `examples/satellite-work/plugins/jira.py`; `tests/test_work_plugins.py`; `spec/sort-vectors.json`
 
+### Unread: a generic `sources` shape, rendered by generic views (counters `each`, `stack`)
+* **Status**: Accepted
+* **Context**: The Unread card showed two fixed counters (`{{data.teams.count}}`, `{{data.mail.count}}`). The `m365-unread` plugin already returned names, snippets, times and links per channel, kept in reach of card JSON at Shaun's request ("let's make that data accessible so that in the future we need only modify the card json", in "Outlook and Teams unread counters via the o365 CLI's sign-in"). The card `focused` overlay could already swap in a different view.
+* **Decision**:
+  - Plugins that report several channels return `sources: [{id, label, icon, count, items: [{id, at, from, context, kind, text, url}]}]`, a convention documented in `docs/satellites.md` for any plugin, not m365 only. `m365-unread` emits one source per channel (Teams chats `{teams, "Chats", chat}`, then Focused-inbox mail `{mail, "Emails", mail}`), honouring `what`, `ignore` and `max`, and keeps its old `teams` / `mail` / `items` keys.
+  - The compact view stays `counters`, now with `each: "data.sources"` (one tile per element; the default tile reads `icon`, `count`, `label`). The focused view is a new generic `stack` view: one section per element, a markdown header (`**{{item.label}}** ∙ {{item.count}}`) over a child view (a headerless table of the element's `items`), with an optional rule between sections and an `empty` text.
+  - Rows inside a section resolve for gestures through a `data-scope` path on the section body (`data.sources.1.items`, `gestures.js scopeData`), so `items.on` and `items.detail` act on the touched row of the right section. The counters `each` grid carries one too, so a tapped tile's `item` is its source.
+  - One level of nesting only: a `stack` section can't hold a `stack`.
+* **Decided by**: Shaun (a focused view substantially different from the counters: one section per channel with its count, a headerless table of timestamp, sender/chat name and content, rules between sections; any number of sources, each supplying all the data both views use, in a generic, extensible format); orchestrator (Claude) for the field names, `counters.each`, the `stack` view and its `data-scope` gesture resolution.
+* **Rationale**: Shaun: "in the expanded view, have it instead show a substantially different view which, instead of simple counters it instead shows something more like:
+  ```
+  <b>Chats</b> &#8729; {unreadChatCount}
+
+  [[insert headerless table with columns for Timestamp, From / Chat name (whether 1:1, group, teams meeting, etc...), and content]]
+
+  <hr />
+
+  <b>Emails</b> &#8729; {unreadEmailCount}
+
+  [[ditto]]
+  ```" and "well, ideally, the unread plugin supports any arbitrary number of sources. the "2 sections" shouldn't be hardcoded, each source should supply all of the data used in both views in some generic, extensible format".
+  Claude's: with the data generic and the views repeating over it, a new channel (a plugin adding Jira mentions, say) is a new element in `sources` and shows up as a tile and a section with no card change. `stack` and `counters.each` are generic views rather than an Unread-specific one, so any list-of-groups data can use them; the header goes through the safe markdown renderer, so Shaun's bold-label-dot-count layout needs no HTML. Encoding the section's data path in the DOM (`data-scope`), like `data-item` already is, keeps gesture resolution view-agnostic: `gestures.js` needs no knowledge of `stack`. One level of nesting covers the need without growing a layout engine.
+* **Source**: `examples/satellite-work/plugins/m365.py`, `app/ui/js/views/stack.js`, `app/ui/js/views/counters.js`, `app/ui/js/gestures.js`; `tests/test_m365_plugin.py`, `tests/js/stack.test.mjs`, `tests/e2e/unread.mjs`; `docs/satellites.md` ("The `sources` convention"), `docs/config.md`
+
+### `sources` item fields for chats and mail
+* **Status**: Accepted
+* **Context**: Shaun asked for "From / Chat name (whether 1:1, group, teams meeting, etc...)". Teams message bodies are HTML; Graph times end in `Z`, sometimes with seven fractional digits.
+* **Decision**:
+  - `context` is a chat's topic, else the other members' names; it is **empty for a 1:1 chat**, whose sender is its whole context. For mail it is the subject.
+  - `kind` passes Graph's `chatType` through (`oneOnOne`, `group`, `meeting`), else `chat`; mail is `email`; `channel` is reserved. The recommended card maps kinds to icons (`user`, `users`, `video`, `hash`, `mail`; four icons added).
+  - `text` is HTML stripped with `html.parser` (block tags and `<br>` become spaces, `<script>`/`<style>` content dropped, Teams' `<emoji alt>` kept as its alt, entities decoded), whitespace collapsed, cut at 200 characters with `…`. A `text`-typed body and mail's `bodyPreview` are plain text and only have their whitespace collapsed. The old `preview` fields use the same stripping.
+  - `at` gets `Z` appended when Graph omits an offset. `from` falls back to the message's `from.user.displayName` when the sender isn't in the member list. No extra Graph requests or `$select` fields are needed beyond mail's `id`.
+* **Decided by**: orchestrator (Claude).
+* **Rationale** (Claude's): with the sender and the chat name in one cell, a 1:1 chat would otherwise read "Ada Lovelace / Ada Lovelace"; an empty `context` lets the view show the name once while the kind icon still says it's a 1:1. A real HTML parser handles attributes containing `>`, entities and script content that the old `<[^>]*>` regex got wrong, and plain-text bodies aren't parsed at all, so a literal `a <b> c` survives. Appending `Z` follows "No silent UTC" in reverse: Graph documents these times as UTC, so `Z` states a known offset rather than guessing one, and the `ago` column and `as: "time"` sort require an offset.
+* **Source**: `examples/satellite-work/plugins/m365.py`; `tests/test_m365_plugin.py`; `app/ui/js/icons.js`
+
+### Table `sub` and `lines` columns; the Unread message column wraps to 3 lines
+* **Status**: Accepted
+* **Context**: The focused Unread table needs a sender with its chat name or subject, and a message preview of up to 200 characters, on the K88's 601-CSS-px-wide focused card.
+* **Decision**: A table column may take `sub: "<key>"` (that key's value as a muted, smaller second line under the cell's own; nothing when empty) and `lines: n` (the cell wraps but is clamped at `n` lines with `…`, the full text as its tooltip; `-webkit-line-clamp` on an inner div). The recommended Unread columns are time (`ago`, `nowrap`), kind (`icon`), sender (`strong`, `sub: "context"`) and text (`lines: 3`), in Shaun's order: timestamp, from / chat name, content.
+* **Decided by**: orchestrator (Claude).
+* **Rationale** (Claude's): two separate columns for sender and chat name would leave less than half the width for the message on a portrait tablet, and repeat the sender for 1:1 chats; a second line keeps "who" and "where" together, the way chat apps list conversations. For the content, one ellipsized line fits only about 45 characters at that width, too little to read a message; full wrapping lets one long mail push the next section off-screen. Three lines (about 130 characters) show most chat messages whole and keep every row a predictable height. Both options are generic table features, not Unread-specific.
+* **Source**: `app/ui/js/views/table.js`, `app/ui/css/base.css`; `tests/js/views.test.mjs`; `tests/e2e/unread.mjs`
+
+### `previews: false` keeps message text off the tablet
+* **Status**: Accepted
+* **Context**: Source values go to whatever node polls them; the tablet serves them on its open-LAN API (see "A home node without a PIN is open to the LAN"), as with the Claude sessions' `last_text`.
+* **Decision**: `m365-unread` takes `previews` (default `true`); `false` leaves out `text` in `sources` items and `preview` in the old items. Counts, senders, subjects and links still go.
+* **Decided by**: orchestrator (Claude), as asked in the task brief.
+* **Rationale** (Claude's): message previews are the most sensitive part of the data, and the default only makes sense on a trusted LAN; an off switch mirrors `claude-sessions`' `last_message: false`, so the same privacy trade-off has the same kind of knob.
+* **Source**: `examples/satellite-work/plugins/m365.py`; `tests/test_m365_plugin.py`; `docs/satellites.md`
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"

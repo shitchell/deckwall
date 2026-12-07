@@ -161,7 +161,7 @@ class _Handler(BaseHTTPRequestHandler):
             top = int(req["query"].get("$top", "10"))
             return self._send(200, {"@odata.count": 1048, "value": MESSAGES[:top]})
         if u.path == "/graph/v1.0/me/chats":
-            return self._send(200, {"value": CHATS})
+            return self._send(200, {"value": self.server.chats})
         self._send(404, {"error": {"code": "NotFound"}})
 
     def do_POST(self):
@@ -204,6 +204,7 @@ class M365Test(unittest.TestCase):
         self.server.requests = []
         self.server.mode = "ok"
         self.server.valid_access = OLD_ACCESS
+        self.server.chats = CHATS
         threading.Thread(
             target=self.server.serve_forever, args=(0.05,), daemon=True
         ).start()
@@ -374,6 +375,151 @@ class M365Test(unittest.TestCase):
         self.assertEqual(out["mail"]["items"][0]["from"], "Ada Lovelace")
         self.assertEqual(out["value"], 1050)
         self.assertEqual(out["label"], "unread")
+
+    # ------------------------------------------------ the generic `sources` shape
+
+    def test_all_emits_one_source_per_channel_chats_first(self):
+        out = self.fetch(what="all", max=5)
+        teams, mail = out["sources"]
+        self.assertEqual(
+            {k: teams[k] for k in ("id", "label", "icon", "count")},
+            {"id": "teams", "label": "Chats", "icon": "chat", "count": 2},
+        )
+        self.assertEqual(
+            {k: mail[k] for k in ("id", "label", "icon", "count")},
+            {"id": "mail", "label": "Emails", "icon": "mail", "count": 1048},
+        )
+        # the old keys stay, for cards written against them
+        self.assertEqual(out["teams"]["count"], 2)
+        self.assertEqual(out["mail"]["count"], 1048)
+
+    def test_one_channel_emits_one_source(self):
+        self.assertEqual(
+            [s["id"] for s in self.fetch(what="mail")["sources"]], ["mail"]
+        )
+        self.assertEqual(
+            [s["id"] for s in self.fetch(what="teams")["sources"]], ["teams"]
+        )
+
+    def test_chat_items_shape(self):
+        (src,) = self.fetch(what="teams", max=5)["sources"]
+        a, b = src["items"]
+        self.assertEqual(
+            a,
+            {
+                "id": "c1",
+                "at": "2026-12-04T12:00:00Z",
+                "from": "Ada Lovelace",
+                # a 1:1 chat has no name of its own: the sender is the context
+                "context": "",
+                "kind": "oneOnOne",
+                "text": "Can you look at & this?",
+                "url": "https://teams.microsoft.com/l/chat/c1",
+            },
+        )
+        self.assertEqual(b["context"], "Release crew")
+        self.assertEqual(b["kind"], "group")
+        self.assertEqual(b["from"], "Bob")
+
+    def test_mail_items_shape(self):
+        (src,) = self.fetch(what="mail", max=5)["sources"]
+        first, second = src["items"]
+        self.assertEqual(first["id"], "m1")
+        self.assertEqual(first["at"], "2026-12-04T15:00:00Z")
+        self.assertEqual(first["from"], "Ada Lovelace")
+        self.assertEqual(first["context"], "Quarterly numbers")
+        self.assertEqual(first["kind"], "email")
+        self.assertEqual(first["url"], "https://outlook.office365.com/owa/?ItemID=m1")
+        self.assertTrue(first["text"].startswith("Hi Shaun, attached"))
+        self.assertLessEqual(len(first["text"]), 200)
+        self.assertTrue(first["text"].endswith("…"))
+        # missing sender and subject
+        self.assertEqual(second["from"], "")
+        self.assertEqual(second["context"], "(no subject)")
+        self.assertEqual(second["text"], "")
+        q = self.graph_gets()[0]["query"]
+        self.assertIn("id", q["$select"].split(","))
+
+    def test_chat_kinds_html_and_missing_fields(self):
+        meeting = chat(
+            "c7",
+            None,
+            "2026-12-04T13:00:00.1234567Z",
+            "user-gus",
+            [member(ME, "Me"), member("user-gus", "Gus")],
+            topic="Sprint review",
+        )
+        meeting["chatType"] = "meeting"
+        meeting["lastMessagePreview"]["body"]["content"] = (
+            "<div><p>Notes&nbsp;are <at id='0'>Shaun</at> up</p>"
+            "<script>alert(1)</script><style>p{}</style>"
+            "<emoji alt='👍'></emoji><br>next&lt;line&gt;"
+            '<attachment id="x"></attachment></div>'
+        )
+        bare = chat(
+            "c8",
+            None,
+            "2026-12-04T06:00:00",  # no offset: Graph times are UTC
+            "user-hal",
+            [member(ME, "Me")],  # the sender isn't in the member list
+            topic=None,
+        )
+        bare["chatType"] = "group"
+        del bare["webUrl"]
+        bare["lastMessagePreview"]["from"]["user"]["displayName"] = "Hal"
+        bare["lastMessagePreview"]["body"] = None
+        text_body = chat(
+            "c9",
+            None,
+            "2026-12-04T05:00:00Z",
+            "user-ivy",
+            [member(ME, "Me"), member("user-ivy", "Ivy")],
+        )
+        text_body["chatType"] = "someFutureType"
+        text_body["lastMessagePreview"]["body"] = {
+            "contentType": "text",
+            "content": "a <b> is   not a tag here",
+        }
+        self.server.chats = [meeting, bare, text_body]
+        (src,) = self.fetch(what="teams", max=5)["sources"]
+        m, b, t = src["items"]
+        self.assertEqual(m["kind"], "meeting")
+        self.assertEqual(m["context"], "Sprint review")
+        self.assertEqual(m["text"], "Notes are Shaun up 👍 next<line>")
+        self.assertEqual(m["at"], "2026-12-04T13:00:00.1234567Z")
+        self.assertEqual(b["at"], "2026-12-04T06:00:00Z")
+        self.assertEqual(b["from"], "Hal")
+        self.assertEqual(b["kind"], "group")
+        self.assertEqual(b["context"], "")
+        self.assertEqual(b["text"], "")
+        self.assertIsNone(b["url"])
+        self.assertEqual(t["kind"], "chat")  # an unknown chatType: generic
+        self.assertEqual(t["text"], "a <b> is not a tag here")
+
+    def test_sources_honour_ignore_and_max(self):
+        out = self.fetch(what="all", max=1, ignore=["Ada Lovelace"])
+        teams, mail = out["sources"]
+        self.assertEqual(teams["count"], 1)
+        self.assertEqual([i["context"] for i in teams["items"]], ["Release crew"])
+        self.assertEqual(mail["count"], 1048)
+        self.assertEqual(len(mail["items"]), 1)
+        out = self.fetch(what="all", max=0)
+        self.assertEqual([s["items"] for s in out["sources"]], [[], []])
+        self.assertEqual(out["sources"][0]["count"], 2)
+
+    def test_previews_off_leaves_out_message_text(self):
+        out = self.fetch(what="all", previews=False)
+        for src in out["sources"]:
+            for item in src["items"]:
+                self.assertNotIn("text", item)
+                self.assertIn("from", item)
+        for item in out["teams"]["items"] + out["mail"]["items"]:
+            self.assertNotIn("preview", item)
+        self.assertNotIn("Can you", json.dumps(out))
+        out = self.fetch(what="teams", previews="false")  # a rendered template
+        self.assertNotIn("text", out["sources"][0]["items"][0])
+        out = self.fetch(what="teams", previews=True)
+        self.assertIn("text", out["sources"][0]["items"][0])
 
     def test_bad_what(self):
         self.assertIn("what", self.fetch_error(what="calendar"))

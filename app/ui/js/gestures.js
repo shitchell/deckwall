@@ -252,6 +252,29 @@ export function itemFromElement(el, data) {
 }
 
 /**
+ * The value a touched row's `data-item` indexes into: the card's data, unless the row
+ * sits inside an element with `data-scope` (a stack section, a counters `each` grid), a
+ * dotted path from the card context such as `data.sources.1.items`. The nearest scope
+ * inside the card wins; the walk stops at the card (`data-card`). Path segments must be
+ * own properties (objects or arrays), so a scope never reaches a prototype.
+ */
+export function scopeData(el, data) {
+  for (let n = el; n && typeof n.getAttribute === 'function'; n = n.parentNode) {
+    const scope = n.getAttribute('data-scope');
+    if (scope !== null) {
+      let cur = { data };
+      for (const seg of scope.split('.')) {
+        if (cur === null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, seg)) return undefined;
+        cur = cur[seg];
+      }
+      return cur;
+    }
+    if (n.getAttribute('data-card') !== null) break;
+  }
+  return data;
+}
+
+/**
  * The card's own gesture rules and, when a row was touched, its row rules, from the
  * effective card (the `focused` overlay applies while the card is focused).
  * -> {cardRules, itemRules}
@@ -302,7 +325,8 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     if (cardId) {
       const base = cardContext(cardId);
       const row = target.closest('[data-item]');
-      const item = itemFromElement(row, base.data);
+      // Inside a stack section (or a counters `each` grid) the row indexes that scope.
+      const item = itemFromElement(row, row ? scopeData(row, base.data) : base.data);
       // The row's identity as the view rendered it (views/util.js itemKey): `expand` keys
       // on it, since an object row's data element doesn't carry its own index.
       const itemKey = item && row ? row.getAttribute('data-key') : null;

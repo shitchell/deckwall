@@ -13,7 +13,9 @@
 //           fallback?: name or text}; the raw value is the tooltip and aria-label
 // Other options: header: false (no header row); per column strong: true (bold),
 // nowrap: true (one line) and ellipsis: true (one line, takes the remaining width,
-// trails off with "…").
+// trails off with "…"), sub: "<key>" (that key's value as a muted second line under
+// the cell's own, e.g. a chat name under its sender; none when empty) and lines: n
+// (wraps, but at most n lines, then "…"; the full text is the tooltip).
 import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 import { sortedIndices } from '../sorting.js';
 import { iconElement } from '../icons.js';
@@ -29,6 +31,8 @@ function column(c) {
   if (isObj(c.icons)) col.icons = c.icons;
   if (isObj(c.colors)) col.colors = c.colors;
   if (c.fallback !== undefined && c.fallback !== null && c.fallback !== '') col.fallback = toStr(c.fallback);
+  if (typeof c.sub === 'string' && c.sub) col.sub = c.sub;
+  if (Number.isInteger(c.lines) && c.lines > 0) col.lines = c.lines;
   return col;
 }
 
@@ -165,6 +169,24 @@ function colClass(c) {
 
 function cell(c, r) {
   const td = typedCell(c, r);
+  if (c.lines && !c.type) {
+    // A clamped box: a td itself can't take -webkit-line-clamp.
+    const text = td.textContent;
+    const box = h('div', 'cell-clamp', text);
+    box.style.webkitLineClamp = String(c.lines);
+    td.replaceChildren(box);
+    td.classList.add('cell-lines');
+    if (text) td.setAttribute('title', text);
+  }
+  if (c.sub) {
+    const sub = isObj(r) ? getPath(r, c.sub) : undefined;
+    const subText = sub === null || sub === undefined ? '' : toStr(sub);
+    if (subText) {
+      const main = h('span', 'cell-main');
+      main.append(...td.childNodes);
+      td.replaceChildren(main, h('span', 'cell-sub', subText));
+    }
+  }
   if (c.strong) td.classList.add('cell-strong');
   if (c.nowrap) td.classList.add('cell-nowrap');
   if (c.ellipsis) {

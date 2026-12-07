@@ -7,12 +7,20 @@
 //            e.g. "{{data.teams.count}}"; a non-string is shown as it is
 //     label  the accessible name and tooltip (with the full count); the tile's data-key
 //     when   an expression over the card context; falsy hides the tile
+//   options.each: a dotted path over the card context (e.g. "data.sources") to an array;
+//     one tile per element instead of `items`, from options.tile ({icon, value, label,
+//     when}, every string a template; `when` an expression), evaluated with the card
+//     context plus {item, index}. The default tile reads the `sources` convention
+//     (docs/satellites.md): {icon: "{{item.icon}}", value: "{{item.count}}",
+//     label: "{{item.label}}"}. Each tile's data-item is the element's index and its
+//     data-key the element's itemKey (id, key, else index); the grid's data-scope is the
+//     path, so a tapped tile's `item` is its element (gestures.js scopeData).
 //   options.labels: true shows each label under its count.
 //   options.abbreviate: false turns off 1234 -> 1.2k (k, M, B, T).
 //   options.zero: "dim" (default), "hide" or "show" for tiles whose count is 0.
 // Empty values show as "–". Tiles carry data-item (the item's index in options.items) and
 // data-key (its label, else that index), so gestures and update cues can target them.
-import { h, toStr, opts, isObj, fitFontSize } from './util.js';
+import { h, toStr, opts, isObj, fitFontSize, getPath, itemKey } from './util.js';
 import { render as renderTemplate, nowInterval } from '../template.js';
 import { matches } from '../expr.js';
 import { iconElement } from '../icons.js';
@@ -96,6 +104,36 @@ function templateContext(data, card, ctx) {
   };
 }
 
+// The per-element tile for `each` when options.tile is absent: the `sources` convention.
+export const DEFAULT_TILE = Object.freeze({ icon: '{{item.icon}}', value: '{{item.count}}', label: '{{item.label}}' });
+
+const tpl = (v, c) => (typeof v === 'string' ? renderTemplate(v, c) : v);
+
+/**
+ * The tiles to draw -> [{index, key, icon, raw, label}]: from `each` (one per element of
+ * the array at that path, templated per element) when set, else from the fixed `items`.
+ * `when` filters either way; indexes stay the configured/array ones.
+ */
+export function tileSpecs(o, tctx) {
+  const out = [];
+  if (typeof o.each === 'string' && o.each) {
+    const list = getPath(tctx, o.each);
+    const tile = isObj(o.tile) ? o.tile : DEFAULT_TILE;
+    (Array.isArray(list) ? list : []).forEach((item, index) => {
+      const c = { ...tctx, item, index };
+      if (!matches(tile.when, c)) return;
+      out.push({ index, key: itemKey(item, index), icon: tpl(tile.icon, c), raw: tpl(tile.value, c), label: toStr(tpl(tile.label, c) ?? '') });
+    });
+    return out;
+  }
+  (Array.isArray(o.items) ? o.items : []).forEach((it, index) => {
+    if (!isObj(it) || !matches(it.when, tctx)) return;
+    const label = toStr(it.label ?? '');
+    out.push({ index, key: label || String(index), icon: it.icon, raw: tpl(it.value, tctx), label });
+  });
+  return out;
+}
+
 function render(el, data, card, ctx) {
   const o = opts(card);
   const abbreviate = o.abbreviate !== false;
@@ -105,16 +143,14 @@ function render(el, data, card, ctx) {
   const root = h('div', labels ? 'view-counters with-labels' : 'view-counters');
   const grid = h('div', 'counters-grid');
   root.appendChild(grid);
-  const items = Array.isArray(o.items) ? o.items : [];
-  items.forEach((it, i) => {
-    if (!isObj(it) || !matches(it.when, tctx)) return;
-    const raw = typeof it.value === 'string' ? renderTemplate(it.value, tctx) : it.value;
+  const each = typeof o.each === 'string' && o.each;
+  if (each) grid.setAttribute('data-scope', each);
+  for (const { index, key, icon: iconName, raw, label } of tileSpecs(o, tctx)) {
     const c = countText(raw, abbreviate);
-    if (c.zero && zero === 'hide') return;
-    const label = toStr(it.label ?? '');
+    if (c.zero && zero === 'hide') continue;
     const tile = h('div', c.zero && zero === 'dim' ? 'counter zero' : 'counter');
-    tile.setAttribute('data-item', String(i));
-    tile.setAttribute('data-key', label || String(i));
+    tile.setAttribute('data-item', String(index));
+    tile.setAttribute('data-key', key);
     const tip = label && c.full ? `${label}: ${c.full}` : label || c.full;
     if (tip) {
       tile.setAttribute('title', tip);
@@ -125,7 +161,7 @@ function render(el, data, card, ctx) {
     // tile is tall or square, a row when it is wider than tall) > icon, num, label. num is
     // a size container too, so the count fits its own box whichever way the body runs.
     const body = h('div', 'counter-body');
-    const icon = iconElement(it.icon);
+    const icon = iconElement(iconName);
     if (icon) {
       const box = h('span', 'counter-icon');
       box.appendChild(icon);
@@ -140,13 +176,18 @@ function render(el, data, card, ctx) {
     if (labels && label) body.appendChild(h('span', 'counter-label', label));
     tile.appendChild(body);
     grid.appendChild(tile);
-  });
+  }
   el.replaceChildren(root);
 }
 
 /** Re-render on the shared ticker when a value template renders `now`. */
 function tick(card) {
-  const items = opts(card).items;
+  const o = opts(card);
+  if (typeof o.each === 'string' && o.each) {
+    const tile = isObj(o.tile) ? o.tile : DEFAULT_TILE;
+    return nowInterval(tile.icon, tile.value, tile.label);
+  }
+  const items = o.items;
   return Array.isArray(items) ? nowInterval(...items.map((it) => (isObj(it) && typeof it.value === 'string' ? it.value : ''))) : 0;
 }
 

@@ -49,6 +49,22 @@ const SHAPES = {
     ['path', { d: 'M8.5 12.3l2.4 2.4 4.6-5.2' }],
   ],
   star: [['path', { d: 'M12 3.3l2.4 6.3 6.6.3-5.2 4.1 1.8 6.5-5.6-3.7-5.6 3.7 1.8-6.5L3 9.9l6.6-.3z' }]],
+  // Kinds of conversation (the `sources` convention's item `kind`): one person, a group,
+  // a meeting, a channel.
+  user: [
+    ['circle', { cx: 12, cy: 8, r: 4 }],
+    ['path', { d: 'M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1' }],
+  ],
+  users: [
+    ['circle', { cx: 9, cy: 8, r: 3.5 }],
+    ['path', { d: 'M2.5 20v-.5A5.5 5.5 0 0 1 8 14h2a5.5 5.5 0 0 1 5.5 5.5v.5' }],
+    ['path', { d: 'M15.5 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a5.5 5.5 0 0 1 3.5 5.3v.5' }],
+  ],
+  video: [
+    ['rect', { x: 2.5, y: 6, width: 13, height: 12, rx: 2 }],
+    ['path', { d: 'M15.5 10.5l6-3.5v10l-6-3.5z' }],
+  ],
+  hash: [['path', { d: 'M5 9h15M4 15h15M10 3 8 21M16 3l-2 18' }]],
 };
 
 export const ICON_NAMES = Object.freeze(Object.keys(SHAPES));
