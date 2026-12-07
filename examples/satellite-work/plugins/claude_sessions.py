@@ -106,9 +106,11 @@ OPTIONS = {
     },
     "shell_stuck_pattern": {
         "type": "string",
-        # whole words only: not inside a longer word or a --flag (--read-only)
-        "default": r"(?<![\w-])(grep|while|for|until|tail\s+-[a-zA-Z]*[fF]|watch"
-        r"|sleep|read|find|yes)(?![\w-])",
+        # whole words only: not inside a longer word, a --flag (--read-only), or a
+        # path or file name (watch.sh, ./grep.py, notes/for/x: `.` and `/` count as
+        # part of the word, unlike \b)
+        "default": r"(?<![\w./-])(grep|while|for|until|tail\s+-[a-zA-Z]*[fF]|watch"
+        r"|sleep|read|find|yes)(?![\w./-])",
         "label": "Regex for loop-prone shell commands (Python re, searched)",
     },
     "commands": {

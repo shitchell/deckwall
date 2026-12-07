@@ -1536,6 +1536,14 @@ drafting the design are in its decision record.
   - The default regex uses `(?<![\w-])` / `(?![\w-])` rather than `\b`, so words inside flags (`--read-only`, `--find-links`) don't count; it is case-sensitive, as shell commands are.
 * **Source**: dotfiles `packages/claude/.claude/hooks/session-live.sh` (+ `session-live.test.sh`); `examples/satellite-work/plugins/claude_sessions.py`, `tests/test_claude_sessions_plugin.py`; `app/ui/js/views/table.js`, `app/ui/css/base.css`, `tests/js/views.test.mjs`; `docs/satellites.md`, `docs/config.md`
 
+### Stuck-shell keywords don't match inside paths; grey shell, dark-red stuck
+* **Status**: Accepted
+* **Context**: Shaun (colour blind) saw `farm-pm` on `work` shown as a stuck shell: "i think i have a red shell on a session which has a watch.sh script running but no grep or while". The default `shell_stuck_pattern` matched `watch` inside `.../job-monitor/watch.sh` (only word characters and `-` counted as part of a word). He also asked: "can we switch to pulsing grey for normal shells and then dark red for the bad ones? :p"
+* **Decision**: the default pattern's lookarounds also treat `.` and `/` as part of the word (`(?<![\w./-])...(?![\w./-])`), so a keyword inside a path or file name (`watch.sh`, `./grep.py`, `notes/for/x`) doesn't count, while `watch -n 5`, `| grep`, `; while` and `(sleep` still do. The `shell` mark is a grey `>_` pulsing with `--pulse-duration`; the `stuck` badge is white `>_` on `--status-stuck-bg` (#8b1414, new advanced theme variable).
+* **Decided by**: Shaun (the colours); the pattern fix is the orchestrator's (Claude's), from his report.
+* **Rationale**: Claude's: `\b` (Shaun's first suggestion, "something like a `watch\b`") treats `.` as a boundary, so it would still match `watch.sh`. For the colours, Shaun's ask; Claude's: the two shell marks differ in brightness and shape (no background vs a solid dark badge), not only in hue, which matters for a colour-blind viewer.
+* **Source**: `examples/satellite-work/plugins/claude_sessions.py` (`OPTIONS.shell_stuck_pattern`), `tests/test_claude_sessions_plugin.py`; `app/ui/css/base.css`; `spec/registry.json`
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"

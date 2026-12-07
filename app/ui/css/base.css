@@ -46,6 +46,8 @@
   --spin-duration: 2s;
   /* One fade (in or out) of the background-work marker (status background). */
   --pulse-duration: 1.6s;
+  /* The stuck-shell badge (status stuck): dark red behind a white >_. */
+  --status-stuck-bg: #8b1414;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   /* Update cues (js/cues/): the highlight wash, the accent at low alpha (no color-mix()
      on Chromium 106, so themes with another accent set their own), and its fade time
@@ -920,12 +922,16 @@ body[data-focus-mode] .card.focused.magnify {
   letter-spacing: -0.06em;
 }
 
+/* A running shell: a grey >_ fading in and out (opacity only: compositor). A stuck one:
+   white >_ on a solid dark red, so the two differ in brightness and shape, not only in
+   hue (Shaun is colour blind). */
 .view-table .status.shell {
-  color: var(--accent);
+  color: var(--muted);
+  animation: table-pulse var(--pulse-duration) ease-in-out infinite alternate;
 }
 
 .view-table .status.stuck {
-  background: var(--bad);
+  background: var(--status-stuck-bg);
 }
 
 @keyframes table-pulse {
