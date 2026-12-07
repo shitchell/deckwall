@@ -1384,6 +1384,18 @@ drafting the design are in its decision record.
 * **Rationale** (Claude's): message previews are the most sensitive part of the data, and the default only makes sense on a trusted LAN; an off switch mirrors `claude-sessions`' `last_message: false`, so the same privacy trade-off has the same kind of knob.
 * **Source**: `examples/satellite-work/plugins/m365.py`; `tests/test_m365_plugin.py`; `docs/satellites.md`
 
+### Card `focus`: `expand`, `magnify` or `false`
+* **Status**: Accepted
+* **Context**: Item 6 of the 2026-12-06 list in `docs/STATUS.md`. Shaun: "fixing some of the cards to not maximize if there is no benefit / adding a thing so that maximized cards zoom (e.g.: tapping on the world clock right now just fills the whole screen with a lot of dead space and a tiny clock; wouldn't be so bad if the clock zoomed in)". Focus expanded every card to the focus box and its view laid out again; clocks, bignums and small templates kept their size in a much bigger box.
+* **Decision**:
+  - A per-card `focus`: `"expand"` (default, the old behaviour), `"magnify"` or `false`. Validated in `app/config.py`; not overridable in the `focused` overlay.
+  - `magnify` scales the card itself, like a picture: it keeps its grid size and layout and gets the largest `scale` that fits the focus box, centred. Asked "how should it grow?", Shaun picked **magnify** over **re-layout bigger** (each view re-sizing its content to the box).
+  - The focus box is measured, not computed: `magnify.js` reads the card's computed size as an expanded focus and as a grid card, in one task, so `settings.focus.mode` and `focus.margin` apply unchanged. Size, `scale` and a compensated `border-radius` are set inline; the measure runs in a microtask after the grid's render and again when the viewport or the card's placement changes.
+  - `false` is enforced in the `focus` action, so the global tap rule stays as it is.
+* **Decided by**: Shaun (magnify over re-layout; the three values and the live card split as proposed); the mechanics are the orchestrator's (Claude's), and the e2e subagent's two fixes.
+* **Rationale**: user rationale TBD (he picked the recommended option without giving a reason). Claude's, for recommending magnify: it works for every view with no per-view code (template cards are free-form HTML that can't be resized for them) and costs one GPU transform on the Adreno 405. Per the "ask → config" rule, the choice is a per-card setting rather than a hardcoded list. Measuring rather than computing the box keeps one source of truth for its geometry (`base.css` and `focusCss`). Computed sizes rather than `getBoundingClientRect`, because the focus-in animation starts at `scale(0.96)` and a rect includes it (the e2e caught cards 4% short of the box). The microtask defers the measure until every card has its new placement after a rotation (cards placed later could otherwise overflow into implicit tracks and squeeze this one).
+* **Source**: `docs/plans/2026-12-06-focus-magnify-and-overflow-fade-design.md` §1; `app/ui/js/magnify.js`, `card.js`, `actions.js`, `app.js`, `app/ui/css/base.css`, `app/config.py`; `tests/js/magnify.test.mjs`, `tests/js/actions.test.mjs`, `tests/test_config.py`, `tests/e2e/magnify.mjs`
+
 ### Overflow fade: a mask at the bottom of a card with more to scroll
 * **Status**: Accepted
 * **Context**: Item 7 of the 2026-12-06 list in `docs/STATUS.md`. Card bodies scroll (`overflow: auto`) with nothing showing there is more below. The K88 runs WebView 106 on an Adreno 405, which draws 3-stop gradients wrong; Chromium 106 has no scroll-driven animations, `:has()` is off-limits in critical paths, and unprefixed `mask-image` only arrived in Chromium 120.

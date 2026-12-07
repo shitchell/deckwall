@@ -136,7 +136,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has nine scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has ten scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -146,6 +146,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `table-focus.mjs` checks the table options (`header: false`, `icon`, `strong`, `ellipsis`) at the K88's card sizes, and the card `focused` overlay: focusing changes the columns, title or whole view, and unfocusing restores them.
   - `unread.mjs` checks the generic `sources` shape: a `counters` card with `each` and a `stack` focused overlay, on a static source with 2 then 3 sources: one tile and one section per source, headers with counts, dividers between sections, rows newest first, and a tap in section 2 resolving to that row.
   - `overflow-fade.mjs` checks the overflow fade: a long card's body fades at the bottom until scrolled to the end, a short one never does, a `logtail` fades its own scroller, `--fade-size: 0` turns it off, and new short data removes it.
+  - `magnify.mjs` checks card `focus`: a `magnify` card (tapped or focused over the API) is centred, keeps its shape and layout, and fits the focus box (zoom and fullscreen, and again after a rotation); `focus: false` doesn't focus; `expand` is unchanged.
 
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
 - **On the device:** after `scripts/deploy --adb-termux --worktree`, the Python suite runs on the tablet's Python 3.8.0 through `k88-tablet/tablet/tx`.

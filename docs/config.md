@@ -338,6 +338,7 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (see [row details](#gestures-and-actions)); `expandMany` (bool) allows several expanded rows at once |
 | `cues` | sounds, highlights and toasts when the card's source value changes; see [update cues](#update-cues) |
 | `focused` | an overlay applied while the card is focused: `{view, title, options, chips, items, style}` (all optional); see [focused overlay](#focused-overlay) |
+| `focus` | what focusing the card does: `"expand"` (default: the card fills the focus box and its view lays out again in it), `"magnify"` (the card keeps its grid size and layout and is scaled up, centred, to the largest size that fits the focus box, keeping its shape: for clocks, numbers and small templates that only gain dead space when expanded), or `false` (a tap doesn't focus it; other gestures still work). The focus box is `settings.focus.mode` / `focus.margin`. Not overridable in `focused` |
 
 ### Focused overlay
 

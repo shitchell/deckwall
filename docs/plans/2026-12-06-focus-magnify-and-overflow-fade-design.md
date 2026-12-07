@@ -25,9 +25,8 @@ The focus box is still set by `settings.focus.mode` (zoom with a margin, or full
 `settings.focus.margin`.
 
 **Mechanics.**
-- On focus of a magnify card, `renderCard` measures the card's grid rect before applying `.focused`, and sets `--focus-w`, `--focus-h` and `--focus-scale` on it.
-- CSS keeps the card at that size, centred, with `scale: var(--focus-scale)` (the individual `scale` property, Chromium 104+), so the existing focus-in keyframes on `transform` compose with it.
-- The corner radius is divided by the scale.
+- On focus of a magnify card, `renderCard` (via `magnify.js`) measures the card's layout size as an expanded focus (the box) and in the grid, and sets `width`, `height`, `scale` and a compensated `border-radius` inline. *(Built: inline styles rather than the `--focus-*` variables first planned, as runtime values don't belong in the theme registry; layout sizes from computed style rather than `getBoundingClientRect`, which includes the focus-in animation's `scale(0.96)`; the measure is deferred to a microtask, after the grid's render, so a rotation's new placement has settled.)*
+- CSS centres it (`translate: -50% -50%`); the individual `scale` property (Chromium 104+) composes with the existing focus-in keyframes on `transform`.
 - The scale is recomputed on resize (rotation) from the stored size.
 - `focus: false` is enforced in the `focus` action; the global tap rule is unchanged.
 - `focus` is a card key validated in `app/config.py` (`"expand" | "magnify" | false`) and is not one of the `focused` overlay's keys.
