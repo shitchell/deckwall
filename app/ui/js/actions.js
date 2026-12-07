@@ -310,12 +310,13 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
       if (has(action, 'edit')) {
         // {"edit": "card"}: edit the context card's place on the dashboard (editmode.js).
         // From a long-press whose finger is still down, that pointer is handed over, so
-        // dragging on without lifting moves the card.
+        // dragging on without lifting moves the card. It starts from where the finger is
+        // now (cx, cy), not where it landed: it may have drifted during the hold.
         if (!edit) return;
         if (!ctx.card?.id) return toast('edit: no card here');
         const g = ctx.gesture;
         const held = g && g.type === 'longpress' && g.held === true && g.pointerId != null;
-        return edit.enter(ctx.card.id, held ? { pointerId: g.pointerId, x: g.x, y: g.y } : undefined);
+        return edit.enter(ctx.card.id, held ? { pointerId: g.pointerId, x: g.cx ?? g.x, y: g.cy ?? g.y } : undefined);
       }
       if (has(action, 'dashboard')) return await dashboard(String(action.dashboard));
       if (has(action, 'theme')) return await theme(String(action.theme ?? ''));

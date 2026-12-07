@@ -2,7 +2,8 @@
 // that decides when to start the sparkle trail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { circleOf, turnOf, CIRCLE_MIN_R } from '../../app/ui/js/circle.js';
+import * as circleModule from '../../app/ui/js/circle.js';
+const { circleOf, turnOf, CIRCLE_MIN_R } = circleModule;
 
 // n points around (cx, cy), radius r (or rx/ry), from angle a0 sweeping `sweep` radians.
 function arc({ cx = 400, cy = 640, r = 120, rx = r, ry = r, a0 = 0, sweep = 2 * Math.PI, n = 40, ms = 900, jitter = 0 }) {
@@ -46,4 +47,49 @@ test('turnOf: total signed turning of a path, in radians', () => {
   assert.ok(Math.abs(turnOf(arc({ sweep: Math.PI / 2, n: 20 })) - Math.PI / 2) < 0.3);
   const line = Array.from({ length: 10 }, (_, i) => ({ x: i * 10, y: 0 }));
   assert.equal(turnOf(line), 0);
+});
+
+// bindCircle on a stand-in document: touch strokes in, the trail canvas and onCircle out.
+function fakeDoc() {
+  const on = {};
+  const canvases = [];
+  const doc = {
+    addEventListener: (type, fn) => (on[type] ||= []).push(fn),
+    createElement: () => {
+      const c = { style: {}, setAttribute() {}, getContext: () => ({ clearRect() {}, fillRect() {} }) };
+      canvases.push(c);
+      return c;
+    },
+    body: { appendChild() {} },
+  };
+  const fire = (type, e) => (on[type] || []).forEach((fn) => fn({ timeStamp: e.t ?? 0, ...e }));
+  return { doc, canvases, fire };
+}
+
+function strokeOf(fire, pts) {
+  const touch = (p) => ({ touches: [{ clientX: p.x, clientY: p.y }], t: p.t });
+  fire('touchstart', touch(pts[0]));
+  for (const p of pts.slice(1)) fire('touchmove', touch(p));
+  fire('pointerup', { pointerType: 'touch' });
+  fire('touchend', { touches: [] });
+}
+
+test('bindCircle: no trail and no circle for a stroke whose pointer a long-press holds (a card drag)', () => {
+  globalThis.window ??= { innerWidth: 800, innerHeight: 1280 };
+  globalThis.requestAnimationFrame ??= () => 1;
+  const { bindCircle } = circleModule;
+  for (const held of [false, true]) {
+    const { doc, canvases, fire } = fakeDoc();
+    const circles = [];
+    bindCircle({ doc, onCircle: (c) => circles.push(c), paused: () => held });
+    strokeOf(fire, arc({}));
+    const shown = canvases.some((c) => c.style.display === 'block');
+    if (held) {
+      assert.equal(circles.length, 0, 'held: no circle');
+      assert.equal(shown, false, 'held: no sparkle trail or burst');
+    } else {
+      assert.equal(circles.length, 1, 'not held: the circle is recognised (the harness works)');
+      assert.equal(shown, true, 'not held: the trail shows');
+    }
+  }
 });

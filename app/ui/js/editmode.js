@@ -10,7 +10,12 @@
 //
 // Long-press then drag: when edit mode is entered by a long-press whose finger is still
 // down (enter(id, {pointerId, x, y})), that finger moves the card as ✥ does, once it has
-// moved TAP_SLOP_PX; lifted without moving, it is plain edit mode. Both use beginMove.
+// moved TAP_SLOP_PX from where it was when the long-press fired (x, y: the gesture's
+// cx, cy); lifted without moving, it is plain edit mode. Both use beginMove.
+//
+// The app re-renders the grid from the stored layout on any config or screen event;
+// reapply() puts the edited layout back (an autoflow dashboard's frozen layout exists
+// only here until its first save), and leaves edit mode after a rotation.
 //
 // The frame, its edges, the snap outline and the scrim are chrome ([data-chrome]): the gesture recogniser
 // ignores them, and touch-action: none keeps the browser from panning mid-drag.
@@ -33,8 +38,8 @@ function mk(tag, cls, text) {
  *   send(method, path, body) -> Promise (the API); cardEl(id) -> the card element;
  *   openSheet(id) opens the card sheet; currentDashboard() -> the shown dashboard id.
  * -> {enter(id, handoff?), exit(), active() -> id | null, sync(), reapply()}
- *   handoff {pointerId, x, y}: a pointer still down (a long-press at x, y) that drags
- *   the card if it moves on.
+ *   handoff {pointerId, x, y}: a pointer still down (a long-press; x, y = where it is
+ *   now) that drags the card if it moves on.
  */
 export function createEditMode({ store, send, toast, grid, cardEl, openSheet, currentDashboard }) {
   const scrim = mk('div', 'edit-scrim');
@@ -62,22 +67,24 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
 
   const settings = () => store.get('config.settings') || {};
 
-  /** The grid's box for editlayout.js: its rect, padding, and the cards' margin. */
+  /**
+   * The grid's box for editlayout.js: its rect, padding, and the cards' margin. The margin
+   * equals the padding by construction (both --gap / 2, both 0 when bare: base.css), so
+   * it isn't read from a card, whose own inline margin would skew every snap. It forces
+   * a style recalc, so a drag measures it once (drag.box) and reuses it.
+   */
   function box() {
     const r = grid.getBoundingClientRect();
-    const cs = getComputedStyle(grid);
-    const card = grid.querySelector(':scope > .card:not(.focused)');
-    const margin = card ? parseFloat(getComputedStyle(card).marginLeft) || 0 : 0;
-    return { left: r.left, top: r.top, width: r.width, height: r.height, pad: parseFloat(cs.paddingLeft) || 0, margin };
+    const pad = parseFloat(getComputedStyle(grid).paddingLeft) || 0;
+    return { left: r.left, top: r.top, width: r.width, height: r.height, pad, margin: pad };
   }
 
-  /** Show the snap outline over place p ([col, row, colspan, rowspan]); null hides it. */
-  function showSnap(p, bad) {
+  /** Show the snap outline over place p ([col, row, colspan, rowspan]) in box b; null hides it. */
+  function showSnap(p, bad, b) {
     if (!p) {
       snap.hidden = true;
       return;
     }
-    const b = box();
     const cw = (b.width - 2 * b.pad) / state.grid[0];
     const ch = (b.height - 2 * b.pad) / state.grid[1];
     Object.assign(snap.style, {
@@ -146,26 +153,38 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
 
   /**
    * After the app re-rendered the grid from the stored layout (any config or screen
-   * event does): a resize in progress puts its placement back, so the dragged edge
-   * doesn't jump to the stored size until the next pointermove. Synchronous, so nothing
-   * is painted in between. (A move only transforms the card; its place is the stored one.)
+   * event does): put the edited placement back, grid template included. A resize in
+   * progress shows its own placement, so the dragged edge doesn't jump to the stored
+   * size until the next pointermove; otherwise the edited layout (state.place, which
+   * save() keeps equal to what was saved). That matters for an autoflow dashboard before
+   * its first save: its frozen layout exists only here, and the re-render restores
+   * autoflow, which would shift a card being moved (a transform from its base place)
+   * under the finger. Synchronous, so nothing is painted in between.
+   * After a rotation the layout being edited is the other orientation's: leave edit mode.
    */
   function reapply() {
-    if (id && state && drag && drag.kind === 'resize') applyAll(drag.next || drag.start);
+    if (!id || !state) return;
+    if (store.context().orientation !== state.orientation) return exit();
+    applyAll(drag && drag.kind === 'resize' ? drag.next || drag.start : state.place);
   }
 
   async function save(next) {
-    const lay = { grid: state.grid, place: next };
-    const dash = { ...state.dash, layouts: { ...(state.dash.layouts || {}), [state.orientation]: lay } };
-    const before = state.dash;
-    state.dash = dash;
-    state.place = { ...next };
-    store.set(`config.dashboards.${state.dashId}`, dash); // render now; the server echoes it
+    const st = state;
+    const lay = { grid: st.grid, place: next };
+    const dash = { ...st.dash, layouts: { ...(st.dash.layouts || {}), [st.orientation]: lay } };
+    const before = st.dash;
+    const prevPlace = st.place;
+    st.dash = dash;
+    st.place = { ...next };
+    store.set(`config.dashboards.${st.dashId}`, dash); // render now; the server echoes it
     try {
-      await send('PUT', `/api/config/dashboards/${encodeURIComponent(state.dashId)}`, dash);
+      await send('PUT', `/api/config/dashboards/${encodeURIComponent(st.dashId)}`, dash);
     } catch (e) {
-      store.set(`config.dashboards.${state.dashId}`, before);
-      state.dash = before;
+      // Back to the saved layout, the editor's copy too: else the re-render (reapply)
+      // would show the unsaved layout and a later save would persist it.
+      st.dash = before;
+      st.place = prevPlace;
+      store.set(`config.dashboards.${st.dashId}`, before);
       toast(`layout not saved: ${e && e.message ? e.message : e}`);
     }
   }
@@ -225,11 +244,11 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
       ev.preventDefault();
       if (drag && drag.kind === 'move') stopMove(); // a second finger: the new drag wins
       e.setPointerCapture(ev.pointerId);
-      drag = { kind: 'resize', edge: e.dataset.edge, pointer: ev.pointerId, start: { ...state.place }, next: null };
+      drag = { kind: 'resize', edge: e.dataset.edge, pointer: ev.pointerId, start: { ...state.place }, next: null, box: box() };
     });
     e.addEventListener('pointermove', (ev) => {
       if (!drag || drag.kind !== 'resize' || ev.pointerId !== drag.pointer) return;
-      const cell = cellAt(ev.clientX, ev.clientY, box(), state.grid);
+      const cell = cellAt(ev.clientX, ev.clientY, drag.box, state.grid);
       // Clamped: past a neighbour or the grid's edge the edge stops there (it used to
       // snap back to the start size, which flickered as the finger jittered).
       drag.next = resizeClamped(drag.start, state.grid, id, drag.edge, cell);
@@ -259,7 +278,8 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
    */
   function beginMove(pointer, x0, y0, handoff = false) {
     const r = cardEl(id).getBoundingClientRect();
-    drag = { kind: 'move', pointer, x0, y0, rect: r, next: null, pending: handoff, handoff };
+    // The grid doesn't move during a drag: measure it once (box() forces a style recalc).
+    drag = { kind: 'move', pointer, x0, y0, rect: r, box: box(), next: null, pending: handoff, handoff };
     if (handoff) {
       document.addEventListener('pointermove', moveTo);
       document.addEventListener('pointerup', endMove);
@@ -287,12 +307,12 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     cardEl(id).style.transform = t;
     frame.style.transform = t;
     const d = moveDrop({
-      place: state.place, grid: state.grid, id, rect: drag.rect, dx, dy, box: box(),
+      place: state.place, grid: state.grid, id, rect: drag.rect, dx, dy, box: drag.box,
       collision: settings().layoutEdit?.collision || 'swap',
     });
     drag.next = d.next;
     frame.classList.toggle('bad', d.bad);
-    showSnap(d.preview, d.bad);
+    showSnap(d.preview, d.bad, drag.box);
   }
 
   /** Undo a move drag's visuals and listeners. -> the drag that was in progress. */
@@ -350,7 +370,12 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     if (scrimDown && Math.hypot(ev.clientX - scrimDown.x, ev.clientY - scrimDown.y) < 12) exit();
     scrimDown = null;
   });
-  window.addEventListener('resize', () => requestAnimationFrame(sync));
+  // A rotation is also caught by reapply() (the app re-renders for it); this covers a
+  // resize that changes the orientation before the client state does.
+  window.addEventListener('resize', () => requestAnimationFrame(() => {
+    if (id && state && store.context().orientation !== state.orientation) exit();
+    else sync();
+  }));
 
   return { enter, exit, sync, reapply, active: () => id };
 }

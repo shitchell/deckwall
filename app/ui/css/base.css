@@ -203,6 +203,13 @@ body::before {
   grid-auto-flow: row;
 }
 
+/* Bare cards have no margins (below), so their autoflow rows are --auto-row, not + a gap.
+   (#grid.bare.autoflow outranks #grid.autoflow.) */
+#grid.bare.autoflow,
+#peek.bare.autoflow {
+  grid-auto-rows: minmax(var(--auto-row), 1fr);
+}
+
 /* settings.screen.dashboardPagerBlur = false: no backdrop blur while sliding (re-blurring
    every frame is the costly part on weak GPUs). */
 body.paging-noblur .card {

@@ -169,11 +169,13 @@ function createSparkles(doc) {
 }
 
 /**
- * bindCircle({onCircle, enabled}): track one-finger strokes on the document and call
+ * bindCircle({onCircle, enabled, paused}): track one-finger strokes on the document and call
  * onCircle({type: 'circle', x, y, r, dir, target}) for a circle. `enabled()` is read per
- * stroke (no trail and no gesture when it returns false).
+ * stroke (no trail and no gesture when it returns false). `paused()` is read as the stroke
+ * goes: once it returns true the stroke is dropped, trail and burst included (a long-press
+ * holds the pointer: edit mode drags the card with it).
  */
-export function bindCircle({ onCircle, enabled = () => true, doc = document }) {
+export function bindCircle({ onCircle, enabled = () => true, paused = () => false, doc = document }) {
   const sparkles = createSparkles(doc);
   let stroke = null; // {id, points, sparkling, done}
   let circledAt = -Infinity;
@@ -184,6 +186,10 @@ export function bindCircle({ onCircle, enabled = () => true, doc = document }) {
 
   function move(id, x, y, t) {
     if (!stroke || stroke.id !== id || stroke.done) return;
+    if (paused()) {
+      stroke.done = true; // the trail so far fades out on its own
+      return;
+    }
     stroke.points.push({ x, y, t });
     if (!stroke.sparkling && stroke.points.length > 6 && Math.abs(turnOf(stroke.points)) >= SPARKLE_TURN) {
       stroke.sparkling = true;
@@ -196,6 +202,7 @@ export function bindCircle({ onCircle, enabled = () => true, doc = document }) {
   function end(id) {
     if (!stroke || stroke.id !== id || stroke.done) return;
     stroke.done = true;
+    if (paused()) return;
     const c = circleOf(stroke.points);
     if (c) {
       circledAt = performance.now();

@@ -88,6 +88,23 @@ test('gestures carry the pointer id; a timer longpress says the finger is still 
   assert.ok(!out[1].held, 'a tap is emitted at release');
 });
 
+test('a held longpress carries where the finger is now (cx, cy) as well as where it landed', () => {
+  // The finger may drift up to TAP_SLOP_PX during the hold; a drag handed over by the
+  // long-press measures its own slop from the current point, not the landing point.
+  const { r, out, timers } = rec();
+  r.down({ id: 3, x: 100, y: 100, t: 0 });
+  r.move({ id: 3, x: 104, y: 103, t: 200 });
+  r.move({ id: 3, x: 106, y: 107, t: 400 }); // 9.2 px from the start: still a long-press
+  timers.advance(600);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].type, 'longpress');
+  assert.equal(out[0].held, true);
+  assert.equal(out[0].x, 100, 'x/y stay the landing point (zones, the target card)');
+  assert.equal(out[0].y, 100);
+  assert.equal(out[0].cx, 106, 'cx/cy: the latest position of the held pointer');
+  assert.equal(out[0].cy, 107);
+});
+
 test('longpress is recognised at release when no timer fired (late up)', () => {
   const { r, out } = rec({ setTimeout: () => 0, clearTimeout: () => {} });
   r.down({ id: 1, x: 10, y: 10, t: 0 });

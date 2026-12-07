@@ -26,6 +26,14 @@
 //      preview, edit mode open;
 //   4c. a top-row card (ado-builds): the ✥ / ⋯ tools are inside the viewport, and ✥ is
 //      what a touch there hits;
+//   4d. long-press with the finger drifting 8 px during the hold, then ±3 px of jitter
+//      after it fires, release: nothing moves (the slop counts from where the finger was
+//      when the long-press fired);
+//   4e. an overflowing autoflow dashboard (no layout yet) mid long-press move: a config
+//      PUT of another card re-renders the grid, and the card stays under the finger; the
+//      drop lands where the preview showed;
+//   4f. a bare autoflow dashboard: its rows are --auto-row tall (not + --gap);
+//   4g. rotating mid-edit ends edit mode and shows the landscape layout;
 //   at 1280×800 and 961×601:
 //   4. the landscape [20, 12] cards' rects equal (±0.5 px) what the old grid-gap layout
 //      gave (left = g + c(W - g)/n, width = k(W - g)/n - g, g = --gap), so spacing
@@ -135,6 +143,7 @@ const LANDSCAPE = {
   },
 };
 const IDS = Object.keys(PORTRAIT.place);
+const FLOW = Array.from({ length: 10 }, (_, i) => `f${i + 1}`); // 5 rows of 2 in portrait: overflows
 
 function makeData() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-layout-'));
@@ -145,6 +154,13 @@ function makeData() {
     c(`cards/${id}.json`, { id, source: id, view: 'text', title: id });
   }
   c('dashboards/work.json', { id: 'work', cards: IDS, layouts: { portrait: PORTRAIT, landscape: LANDSCAPE } });
+  // Autoflow dashboards (no layouts) with more cards than the screen holds: one plain, one bare.
+  for (const id of FLOW) {
+    c(`sources/${id}.json`, { id, kind: 'static', value: id });
+    c(`cards/${id}.json`, { id, source: id, view: 'text', title: id });
+  }
+  c('dashboards/flow.json', { id: 'flow', cards: FLOW });
+  c('dashboards/bareflow.json', { id: 'bareflow', cards: FLOW, bare: true });
   return dir;
 }
 
@@ -486,6 +502,122 @@ async function main() {
         await shot(page, 'top-row-tools');
         await tap(...outside(g));
         await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+
+        // 4d. long-press with the finger drifting ~8 px during the hold (inside the slop,
+        // so still a long-press), then ±3 px of jitter after it fires, release: the
+        // handoff's slop counts from where the finger was when the long-press fired, so
+        // nothing moves (it used to count from the landing point: 11 px = one row saved).
+        // world (at [18, 50] after 4a) has free rows above it, so a one-row move would be valid.
+        g = await geometry(page);
+        const beforeD = await savedPlace('portrait', 'world');
+        const d = g.cards.world;
+        const dx0 = d.left + d.width / 2;
+        const dy0 = d.top + d.height / 2;
+        await touch('touchStart', [[dx0, dy0]]);
+        for (const [ms, off] of [[150, -3], [150, -6], [150, -8]]) {
+          await sleep(ms);
+          await touch('touchMove', [[dx0, dy0 + off]]);
+        }
+        await sleep(500);
+        check(await editing(), 'long-press with drift: still a long-press (edit mode is on, finger down)');
+        for (const off of [-11, -5, -10, -6, -11]) {
+          await sleep(40);
+          await touch('touchMove', [[dx0, dy0 + off]]);
+        }
+        await sleep(40);
+        await touch('touchEnd', []);
+        await sleep(400);
+        const stillD = await rectOf('[data-card="world"]');
+        check(JSON.stringify(await savedPlace('portrait', 'world')) === JSON.stringify(beforeD)
+          && Math.abs(stillD.top - d.top) < 0.5 && Math.abs(stillD.left - d.left) < 0.5,
+          `long-press with drift, then jitter: nothing moved (saved ${JSON.stringify(await savedPlace('portrait', 'world'))}, was ${JSON.stringify(beforeD)}; top ${stillD.top.toFixed(1)}, was ${d.top.toFixed(1)})`);
+        check(await editing(), 'long-press with drift, then jitter: plain edit mode');
+        await tap(...outside(g));
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+      }
+
+      // 4e. an autoflow dashboard (overflowing: its frozen layout is squeezed onto the
+      // screen) mid-move: a re-render (a config PUT of another object) must not bring the
+      // autoflow layout back under the finger, and the drop lands where it was previewed.
+      {
+        const show = async (dash, n) => {
+          await api('POST', '/api/screen', { dashboard: dash });
+          await waitFor(`dashboard ${dash}`, () => page.evaluate(([id, k]) => document.body.dataset.dashboard === id
+            && document.querySelectorAll('#grid > .card').length === k, [dash, n]));
+          await sleep(400);
+        };
+        await show('flow', FLOW.length);
+        const at = (await geometry(page)).cards.f5;
+        const fx = at.left + at.width / 2;
+        const fy = at.top + at.height / 2;
+        await touch('touchStart', [[fx, fy]]);
+        await sleep(900);
+        check(await editing(), 'autoflow: long-press enters edit mode');
+        const base = await rectOf('[data-card="f5"]'); // the frozen layout's place
+        const steps = [[0, 15], [0, 30], [0, 45]];
+        for (const [ox, oy] of steps) {
+          await sleep(30);
+          await touch('touchMove', [[fx + ox, fy + oy]]);
+        }
+        await sleep(100);
+        const midA = await rectOf('[data-card="f5"]');
+        await api('PUT', '/api/config/cards/f1', { id: 'f1', source: 'f1', view: 'text', title: 'f1!' });
+        await waitFor('the re-render', () => page.evaluate(() => document.querySelector('[data-card="f1"] .card-title')?.textContent === 'f1!'));
+        await sleep(100);
+        const midB = await rectOf('[data-card="f5"]');
+        check(Math.abs(midB.top - midA.top) <= 1 && Math.abs(midB.left - midA.left) <= 1 && Math.abs(midA.top - (base.top + 45)) <= 1,
+          `autoflow mid-move: a re-render leaves the card under the finger (top ${midA.top.toFixed(1)} -> ${midB.top.toFixed(1)}, want ${(base.top + 45).toFixed(1)})`);
+        await touch('touchMove', [[fx, fy + 120]]); // past half a row (~190 px here): onto f7, a swap
+        await sleep(100);
+        const snapF = await rectOf('.edit-snap');
+        await touch('touchEnd', []);
+        const savedF = await waitFor('the saved autoflow move', async () => {
+          const dsh = await api('GET', '/api/config/dashboards/flow');
+          const p = dsh.layouts && dsh.layouts.portrait ? dsh.layouts.portrait.place.f5 : null;
+          return p && p[1] === 3 ? p : null; // one row down, from [0, 2]
+        }, 3000).catch(() => null);
+        await sleep(300);
+        const landed = await rectOf('[data-card="f5"]');
+        check(!!savedF && !!snapF && snapF.visible && Math.abs(landed.top - snapF.top) <= 1 && Math.abs(landed.left - snapF.left) <= 1,
+          `autoflow: the drop lands where it was previewed (saved ${JSON.stringify(savedF)}; card ${landed.left.toFixed(1)},${landed.top.toFixed(1)}, preview ${snapF ? `${snapF.left.toFixed(1)},${snapF.top.toFixed(1)}` : 'none'})`);
+        await tap(...outside(g));
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await sleep(300);
+
+        // 4f. a bare autoflow dashboard: cards have no margins, so rows are --auto-row
+        // tall, as on main (not + --gap).
+        await show('bareflow', FLOW.length);
+        const bf = await page.evaluate(() => {
+          const gr = document.getElementById('grid');
+          const probe = document.createElement('div');
+          probe.style.height = 'var(--auto-row)';
+          document.body.append(probe);
+          const autoRow = probe.getBoundingClientRect().height;
+          probe.remove();
+          return { rows: getComputedStyle(gr).gridTemplateRows.split(' ').map(parseFloat), autoRow, scroll: gr.scrollHeight };
+        });
+        check(bf.rows.length === 5 && bf.rows.every((h) => Math.abs(h - bf.autoRow) < 0.5) && Math.abs(bf.scroll - 5 * bf.autoRow) < 1,
+          `bare autoflow: rows are --auto-row (${bf.autoRow.toFixed(1)} px) tall (rows ${bf.rows.map((h) => h.toFixed(1)).join(', ')}; scrollHeight ${bf.scroll})`);
+
+        // 4g. rotation mid-edit: edit mode ends and the new orientation's layout shows.
+        await show('work', IDS.length);
+        await reset();
+        await sleep(300);
+        g = await geometry(page);
+        const r = g.cards.today;
+        await longpress(r.left + r.width / 2, r.top + r.height / 2);
+        await waitFor('edit mode', editing);
+        await sleep(300);
+        await page.setViewportSize({ width: 961, height: 601 });
+        const rotated = await waitFor('edit mode to end after the rotation', async () => !(await editing()), 3000).then(() => true, () => false);
+        await sleep(300);
+        const gl = await geometry(page);
+        check(rotated && gl.cols.length === LANDSCAPE.grid[0] && gl.rows.length === LANDSCAPE.grid[1],
+          `rotation mid-edit: edit mode ends (${rotated}) and the landscape [${LANDSCAPE.grid}] layout shows ([${gl.cols.length}, ${gl.rows.length}])`);
+        await page.setViewportSize({ width: 601, height: 961 });
+        await sleep(300);
       }
       await ctx.close();
 

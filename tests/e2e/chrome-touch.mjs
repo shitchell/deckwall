@@ -385,9 +385,11 @@ async function main() {
     await api('PATCH', '/api/config/settings', { screen: { dashboardSwitchToastStack: true } });
     await sleep(4500);
     for (const d of ['work', 'photos']) await api('POST', '/api/screen', { dashboard: d });
-    await waitFor(async () => (await dashNow()) === 'photos');
-    await sleep(300);
-    check((await toasts()).length === 2, `with dashboardSwitchToastStack they stack (${JSON.stringify(await toasts())})`);
+    // Wait for the toasts themselves: the dashboard was already 'photos' before these two
+    // switches, so waiting for it returned at once, and 300 ms was sometimes too little
+    // for both switches to arrive and render (seen once on the newest Chromium: []).
+    const stacked = await waitFor(async () => ((await toasts()).length === 2 ? toasts() : null), 3000);
+    check(stacked?.length === 2, `with dashboardSwitchToastStack they stack (${JSON.stringify(stacked ?? (await toasts()))})`);
     await api('PATCH', '/api/config/settings', { screen: { dashboardSwitchToastStack: false } });
     await api('POST', '/api/screen', { dashboard: 'main' });
     await waitFor(async () => (await dashNow()) === 'main');

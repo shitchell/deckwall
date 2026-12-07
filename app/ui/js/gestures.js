@@ -19,10 +19,12 @@ export const CORNER_PX = 64;
  * Feed it down/move/up({id, x, y, t, primary?, target?}) and cancel(p?). It emits
  * {type: 'tap' | 'longpress' | 'swipe', dir?, x, y, target, duration, pointerId}, where x/y are
  * (circles come from circle.js: {type: 'circle', dir: 'cw'|'ccw', x, y = the centre, r})
- * the START point (zones and the target card are judged where the finger landed).
+ * the START point (zones and the target card are judged where the finger landed), and
+ * cx/cy the pointer's latest position.
  * Longpress fires from a timer while the finger is still down, with `held: true` (the
- * action may take that pointer over, e.g. edit mode's long-press drag); nothing else
- * is emitted for that pointer afterwards.
+ * action may take that pointer over, e.g. edit mode's long-press drag, which measures
+ * its own slop from cx/cy: the finger may have drifted up to TAP_SLOP_PX during the
+ * hold); nothing else is emitted for that pointer afterwards.
  */
 export function createRecognizer({
   longPressMs = 600,
@@ -31,7 +33,7 @@ export function createRecognizer({
   setTimeout: setT = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: clearT = (id) => globalThis.clearTimeout(id),
 } = {}) {
-  let cur = null; // {id, x, y, t, target, moved, fired, timer}
+  let cur = null; // {id, x, y, cx, cy, t, target, moved, fired, timer}
   let blocked = false; // a second pointer arrived: ignore until all are up
   const active = new Set(); // ids of pointers that down() accepted and are still down
 
@@ -50,7 +52,7 @@ export function createRecognizer({
   }
 
   function emit(type, extra = {}) {
-    onGesture({ type, x: cur.x, y: cur.y, target: cur.target ?? null, pointerId: cur.id, ...extra });
+    onGesture({ type, x: cur.x, y: cur.y, cx: cur.cx, cy: cur.cy, target: cur.target ?? null, pointerId: cur.id, ...extra });
   }
 
   function down(p) {
@@ -65,7 +67,7 @@ export function createRecognizer({
       blocked = true;
       return;
     }
-    cur = { id: p.id, x: p.x, y: p.y, t: p.t, target: p.target, moved: false, fired: false, timer: null };
+    cur = { id: p.id, x: p.x, y: p.y, cx: p.x, cy: p.y, t: p.t, target: p.target, moved: false, fired: false, timer: null };
     const mine = cur;
     cur.timer = setT(() => {
       if (cur !== mine) return;
@@ -79,6 +81,8 @@ export function createRecognizer({
 
   function move(p) {
     if (!cur || p.id !== cur.id) return;
+    cur.cx = p.x;
+    cur.cy = p.y;
     if (Math.hypot(p.x - cur.x, p.y - cur.y) >= TAP_SLOP_PX) {
       cur.moved = true;
       stopTimer();
@@ -347,7 +351,7 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     }
     ctx.gesture = {
       type: g.type, dir: g.dir ?? null, zones: g.zones, fingers: g.fingers ?? 1,
-      x: g.x, y: g.y, pointerId: g.pointerId ?? null, held: !!g.held,
+      x: g.x, y: g.y, cx: g.cx ?? g.x, cy: g.cy ?? g.y, pointerId: g.pointerId ?? null, held: !!g.held,
     };
     const hit = dispatch(g, { itemRules, cardRules, globalRules: settings().gestures, ctx });
     if (hit) run(hit.do, ctx, { trusted: hit.trusted });
@@ -410,6 +414,7 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
     enabled: () =>
       usesCircle(settings().gestures) ||
       Object.values(store.get('config.cards') || {}).some((c) => usesCircle(c && c.on)),
+    paused: () => heldPointer != null, // a long-press (maybe a card drag): no trail, no circle
     onCircle: (c) => {
       if (heldPointer != null) return; // a long-press (drag), not a circle
       const target = document.elementFromPoint(c.x, c.y) || c.target;

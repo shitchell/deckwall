@@ -213,7 +213,7 @@ function renderAll() {
   if (editMode && editMode.active()) {
     if (!cardEls.has(editMode.active())) editMode.exit();
     else {
-      editMode.reapply(); // a drag in progress keeps its placement
+      editMode.reapply(); // the edited layout stays on screen (a rotation ends edit mode)
       requestAnimationFrame(() => editMode.sync());
     }
   }
