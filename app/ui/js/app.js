@@ -5,6 +5,7 @@ import { resolve_value } from './rules.js';
 import { computeLayout } from './layout.js';
 import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle, nowTickOf } from './card.js';
 import { effectiveCard } from './focused.js';
+import { resyncMagnified } from './magnify.js';
 import { createTicker } from './ticker.js';
 import { fpsWanted, createFpsOverlay } from './fps.js';
 import { createCues } from './cues/manager.js';
@@ -370,7 +371,10 @@ function onDeviceChange() {
 }
 
 portrait.addEventListener('change', onDeviceChange);
-window.addEventListener('resize', onDeviceChange);
+window.addEventListener('resize', () => {
+  onDeviceChange();
+  resyncMagnified(); // a magnified card's scale follows the new viewport (magnify.js)
+});
 document.addEventListener('visibilitychange', () => {
   onDeviceChange();
   ticker.setActive(document.visibilityState === 'visible');

@@ -414,7 +414,9 @@ def _validate_cues(cues, errors):
 # A card's ``focused`` overlay: the keys it may set (deep-merged over the card while
 # it is focused, app/ui/js/focused.js) and the ones it may never touch.
 FOCUSED_KEYS = ("chips", "items", "options", "style", "title", "view")
-FOCUSED_FIXED = ("id", "source", "size", "visible", "cues")
+FOCUSED_FIXED = ("id", "source", "size", "visible", "cues", "focus")
+# card.focus: what a tap that focuses the card does (absent = "expand").
+FOCUS_MODES = ("expand", "magnify", False)
 
 
 def _validate_card_fields(obj, errors, prefix=""):
@@ -468,6 +470,11 @@ def _validate_card(obj, errors):
         _validate_cues(obj["cues"], errors)
     if "focused" in obj:
         _validate_focused(obj["focused"], errors)
+    if "focus" in obj and not any(
+        obj["focus"] is m or (isinstance(m, str) and obj["focus"] == m)
+        for m in FOCUS_MODES
+    ):
+        errors.append('focus must be "expand", "magnify" or false')
 
 
 def _validate_layout(name, lay, errors):

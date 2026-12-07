@@ -45,6 +45,8 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
   function focus(ctx) {
     const id = ctx.card?.id;
     if (!id) return;
+    // card.focus = false: this card doesn't focus (nothing to gain; see docs/config.md).
+    if (store.get(`config.cards.${id}`)?.focus === false) return;
     const was = store.get('ui.focus');
     store.set('ui.focus', id);
     const h = win.history;

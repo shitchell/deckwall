@@ -154,6 +154,20 @@ test('focus / unfocus drive ui.focus and history', async () => {
   assert.equal(s.hist.length, n);
 });
 
+test('focus does nothing for a card with focus: false (other modes focus)', async () => {
+  const s = setup();
+  s.store.set('config.cards', { clock: { id: 'clock', view: 'clock', focus: false } });
+  await s.actions.run('focus', s.store.cardContext({ id: 'clock' }));
+  assert.equal(s.store.get('ui.focus'), undefined);
+  assert.equal(s.win.history.state, null);
+  for (const mode of ['magnify', 'expand']) {
+    s.store.set('config.cards', { clock: { id: 'clock', view: 'clock', focus: mode } });
+    await s.actions.run('focus', s.store.cardContext({ id: 'clock' }));
+    assert.equal(s.store.get('ui.focus'), 'clock', mode);
+    await s.actions.run('unfocus', s.store.context());
+  }
+});
+
 test('unfocus overrides a server-side focus locally (no API call)', async () => {
   const s = setup();
   withTodo(s);

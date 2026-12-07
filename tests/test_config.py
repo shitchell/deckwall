@@ -644,6 +644,21 @@ class TestValidateCard(TmpStoreCase):
             out = errs("cards", {"id": "c", "view": "list", "items": items})
             self.assertEqual(out, [msg], items)
 
+    def test_focus_mode(self):
+        def card(**kw):
+            return errs("cards", dict({"id": "c", "view": "clock"}, **kw))
+
+        for ok in ("expand", "magnify", False):
+            self.assertEqual(card(focus=ok), [], ok)
+        msg = 'focus must be "expand", "magnify" or false'
+        for bad in (True, "zoom", 0, None, {}):
+            self.assertEqual(card(focus=bad), [msg], bad)
+        # focus is the card's own; the focused overlay can't change it
+        self.assertEqual(
+            card(focused={"focus": "magnify"}),
+            ["focused.focus can't be overridden"],
+        )
+
     def test_focused_overlay(self):
         def card(focused):
             return errs("cards", {"id": "c", "view": "table", "focused": focused})

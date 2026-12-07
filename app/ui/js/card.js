@@ -3,6 +3,7 @@ import { resolve_value, resolve_merge, matching } from './rules.js';
 import { render as renderTpl, nowInterval } from './template.js';
 import { truthy } from './expr.js';
 import { views as registry } from './views/index.js';
+import { focusModeOf, syncMagnify } from './magnify.js';
 
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 
@@ -236,6 +237,7 @@ export function renderCard(el, card, ctx) {
       body.textContent = '';
     }
     el.__dwBody = null;
+    syncMagnify(el, false);
     return false;
   }
   const frame = ensureFrame(el);
@@ -255,5 +257,7 @@ export function renderCard(el, card, ctx) {
   const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}|${expanded}`;
   renderBody(frame.body, card, ctx.data ?? null, ctx, key);
   el.__dwBody = frame.body.__dwState;
+  // focus "magnify": scale the card's own layout up to the focus box (magnify.js).
+  syncMagnify(el, !!ctx.card?.focused && focusModeOf(card) === 'magnify');
   return true;
 }
