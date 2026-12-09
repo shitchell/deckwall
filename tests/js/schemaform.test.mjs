@@ -877,3 +877,23 @@ test('the checks catch static ref cycles (not through a list or map) and bad fla
   // a tree through a list is fine (finite: rows exist only for values)
   assert.deepEqual(problems(obj({ t: { type: 'ref', ref: 'tree' } }, { defs: { tree: obj({ kids: { type: 'list', item: { type: 'ref', ref: 'tree' } } }) } })), []);
 });
+
+test('getIn / setIn never walk __proto__, constructor or prototype (a satellite could name them)', async () => {
+  const { getIn, setIn } = await import('../../app/ui/js/schemaform.js');
+  const o = {};
+  setIn(o, ['__proto__', 'polluted'], 1);
+  setIn(o, ['constructor', 'prototype', 'polluted'], 1);
+  setIn(o, ['a', '__proto__'], { polluted: 1 });
+  assert.equal({}.polluted, undefined);
+  assert.equal(Object.prototype.polluted, undefined);
+  assert.equal(getIn(o, ['__proto__']), undefined);
+  assert.equal(getIn({ a: 1 }, ['constructor']), undefined);
+  setIn(o, ['x', 'y'], 2);
+  assert.equal(getIn(o, ['x', 'y']), 2);
+  // A schema with a __proto__ field (JSON.parse makes it an own key) pollutes nothing.
+  const { schemaForm } = await import('../../app/ui/js/schemaform.js');
+  const schema = JSON.parse('{"type": "object", "fields": {"__proto__": {"type": "string", "label": "x"}}}');
+  const form = schemaForm(schema, JSON.parse('{"__proto__": {"polluted": "yes"}}'), {});
+  form.value();
+  assert.equal({}.polluted, undefined);
+});

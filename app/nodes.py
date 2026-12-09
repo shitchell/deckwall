@@ -58,6 +58,22 @@ PLUGINS_TTL = 30.0  # seconds a satellite's plugin list is reused
 PLUGINS_FAIL_TTL = 10.0  # seconds a failed listing is reused (an offline node)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Node calls carry the node token: a 3xx is never followed (it would send the
+    token, and the request, to wherever the node points), it comes back as an error."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def node_urlopen(req, timeout):
+    """``urlopen`` for requests to a node: no redirects (see ``_NoRedirect``)."""
+    return _opener.open(req, timeout=timeout)
+
+
 def _local_hostname():
     return socket.gethostname().split(".")[0].lower() or "node"
 
@@ -364,7 +380,7 @@ class Nodes:
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=RUN_TIMEOUT) as resp:
+            with node_urlopen(req, RUN_TIMEOUT) as resp:
                 body = resp.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as e:
             return "http", (e.code, _error_message(e.read(4096)))
@@ -447,7 +463,7 @@ class Nodes:
             info["url"].rstrip("/") + "/api/plugins", headers=headers, method="GET"
         )
         try:
-            with urllib.request.urlopen(req, timeout=PLUGINS_TIMEOUT) as resp:
+            with node_urlopen(req, PLUGINS_TIMEOUT) as resp:
                 body = resp.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as e:
             return "http", (e.code, _error_message(e.read(4096)))
@@ -557,9 +573,12 @@ class Nodes:
             info["url"].rstrip("/") + path, data=body, headers=headers, method=method
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with node_urlopen(req, timeout) as resp:
                 status, raw = resp.status, resp.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                msg = "node %s answered with a redirect (HTTP %d), not followed"
+                return 502, {"error": msg % (node, e.code)}, token
             status, raw = e.code, e.read(1 << 20)
         except (urllib.error.URLError, OSError, ValueError) as e:
             reason = getattr(e, "reason", None) or e
@@ -568,8 +587,8 @@ class Nodes:
             return status, {"error": "node %s: response too large" % node}, token
         try:
             obj = json.loads(raw.decode("utf-8")) if raw else None
-        except (ValueError, UnicodeDecodeError):
-            obj = None
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            obj = None  # not JSON (or nested too deep to use): an invalid response
         return status, obj, token
 
     async def forward(self, node, method, path, body=None, timeout=10.0):
@@ -586,7 +605,22 @@ class Nodes:
         else:
             self.mark_seen(node)
         if token:
-            red = Redactor(lambda _name: token)
-            red("token")
-            obj = red.scrub(obj)
+            # The token as sent, URL-quoted and base64 (Redactor's forms), plus its
+            # upper- and lower-case and hex spellings. Other transforms (e.g. hex of
+            # upper case, reversed) are not scrubbed: a satellite only echoes a
+            # transformed token if someone who can already write its config made it
+            # do so, and that writer has the satellite's own access anyway.
+            forms = {
+                "t": token,
+                "u": token.upper(),
+                "l": token.lower(),
+                "x": token.encode("utf-8").hex(),
+            }
+            red = Redactor(forms.get)
+            for k in forms:
+                red(k)
+            try:
+                obj = red.scrub(obj)
+            except RecursionError:
+                return 502, {"error": "node %s sent an invalid response" % node}
         return status, obj

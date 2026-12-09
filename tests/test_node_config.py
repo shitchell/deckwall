@@ -33,10 +33,16 @@ class Stub:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(n) if n else b""
                 stub.seen.append((self.command, self.path, dict(self.headers), body))
-                status, obj = stub.reply
-                data = json.dumps(obj).encode()
+                status, obj = stub.reply[:2]
+                extra = stub.reply[2] if len(stub.reply) > 2 else {}
+                raw = isinstance(obj, bytes)
+                data = obj if raw else json.dumps(obj).encode()
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                for k, v in extra.items():
+                    self.send_header(k, v)
+                self.send_header(
+                    "Content-Type", "text/html" if raw else "application/json"
+                )
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -179,9 +185,11 @@ class NodeConfigTest(unittest.TestCase):
         self.addCleanup(stub.close)
         for name in ("nope", "..", "127.0.0.1:%s" % stub.url.rsplit(":", 1)[1]):
             path = "/api/nodes/%s/config" % name
-            self.assertEqual(self.home.request("GET", path)[0], 404, name)
+            status, _, body = self.home.request("GET", path)
+            self.assertEqual((status, body["error"]), (404, "no such node"), name)
             put = "/api/nodes/%s/config/sources/x" % name
-            self.assertEqual(self.home.request("PUT", put, {"id": "x"})[0], 404)
+            status, _, body = self.home.request("PUT", put, {"id": "x"})
+            self.assertEqual((status, body["error"]), (404, "no such node"), name)
         self.assertEqual(stub.seen, [])
 
     def test_offline_is_a_502_and_marks_the_node_offline(self):
@@ -197,7 +205,7 @@ class NodeConfigTest(unittest.TestCase):
         status, _, body = self.h("PUT", "/config/sources/x", {"id": "x"})
         self.assertEqual(status, 502)
 
-    def test_non_kiosk_writes_need_a_login_reads_do_not(self):
+    def test_non_kiosk_writes_need_a_credential_which_no_pin_lets_anyone_mint(self):
         writes = [
             ("PUT", "/config/sources/w", {"id": "w", "kind": "static", "value": 1}),
             ("DELETE", "/config/sources/w", None),
@@ -218,7 +226,9 @@ class NodeConfigTest(unittest.TestCase):
             # no PIN: reads are open, as the home's own config is
             self.assertEqual(self.h("GET", "/config")[0], 200)
             self.assertEqual(self.h("GET", "/secrets")[0], 200)
-            # an API token is a login
+            # Without a PIN this guard is not a protection: any LAN client can mint
+            # an API token (POST /api/auth/tokens is open) and then write. Shaun
+            # accepted that risk (DECISIONS "Editing satellites…"); a PIN closes it.
             tok = self.home.request("POST", "/api/auth/tokens", {"name": "cli"})[2]
             auth = {"Authorization": "Bearer " + tok["token"]}
             status, _, body = self.h("PUT", writes[0][1], writes[0][2], auth)
@@ -234,6 +244,46 @@ class NodeConfigTest(unittest.TestCase):
             self.assertEqual(self.h("GET", path)[0], 401, path)
         self.home.request("POST", "/api/login", {"pin": "4321"})
         self.assertEqual(self.h("GET", "/config")[0], 200)
+
+    def test_node_role_and_auth_are_not_changed_through_the_proxy(self):
+        for body in (
+            {"node": {"role": "home"}},
+            {"node": {"role": None}},
+            {"auth": {"sessionDays": 1}},
+            {"auth": None},
+        ):
+            status, _, resp = self.h("PATCH", "/config/settings", body)
+            self.assertEqual(status, 422, (body, resp))
+            self.assertTrue(resp["details"], resp)
+        raw = self.s("GET", "/api/config/settings")[2]["raw"]
+        put = dict(raw, node=dict(raw.get("node") or {}, role="home"))
+        status, _, resp = self.h("PUT", "/config/settings", put)
+        self.assertEqual(status, 422, resp)
+        self.assertTrue(any("node.role" in d for d in resp["details"]), resp)
+        put = dict(raw, auth={"sessionDays": 2})
+        self.assertEqual(self.h("PUT", "/config/settings", put)[0], 422)
+        # the whole file as it is ("Edit as JSON: all settings") still saves
+        status, _, resp = self.h("PUT", "/config/settings", raw)
+        self.assertEqual(status, 200, resp)
+        # node.name is a satellite setting
+        status, _, resp = self.h(
+            "PATCH", "/config/settings", {"node": {"name": "libre2"}}
+        )
+        self.assertEqual(status, 200, resp)
+        eff = self.s("GET", "/api/config/settings")[2]["effective"]
+        self.assertEqual(eff["node"], {"role": "home", "name": "libre2"})  # role unset
+        self.assertNotIn("auth", self.s("GET", "/api/config/settings")[2]["raw"])
+
+    def test_the_satellite_keeps_its_role_through_a_whole_settings_put(self):
+        self.s("PATCH", "/api/config/settings", {"node": {"role": "satellite"}})
+        raw = self.s("GET", "/api/config/settings")[2]["raw"]
+        self.assertEqual(raw["node"]["role"], "satellite")
+        status, _, resp = self.h("PUT", "/config/settings", raw)
+        self.assertEqual(status, 200, resp)
+        body = dict(raw, node={"name": "libre"})  # role dropped = changed
+        self.assertEqual(self.h("PUT", "/config/settings", body)[0], 422)
+        raw = self.s("GET", "/api/config/settings")[2]["raw"]
+        self.assertEqual(raw["node"]["role"], "satellite")
 
     def test_a_satellite_does_not_proxy(self):
         status, _, _ = self.s("GET", "/api/nodes/libre/config")
@@ -280,24 +330,145 @@ class StubSatelliteTest(unittest.TestCase):
         tok = self.home.request("POST", "/api/auth/tokens", {"name": "cli"})[2]["token"]
         status, _, body = self.home.request(
             "PUT",
-            "/api/nodes/old/config/sources/a%20b",
-            {"id": "a b"},
+            "/api/nodes/old/config/sources/a-b",
+            {"id": "a-b"},
             headers={"Authorization": "Bearer " + tok, "Cookie": "s=abc"},
         )
         self.assertEqual(status, 200, body)
         self.assertNotIn("node-tok-123456", json.dumps(body))
         method, path, headers, raw = self.stub.seen[-1]
-        self.assertEqual((method, path), ("PUT", "/api/config/sources/a%20b"))
+        self.assertEqual((method, path), ("PUT", "/api/config/sources/a-b"))
         self.assertEqual(headers.get("Authorization"), "Bearer node-tok-123456")
         self.assertNotIn("Cookie", headers)
-        self.assertEqual(json.loads(raw), {"id": "a b"})
+        self.assertEqual(json.loads(raw), {"id": "a-b"})
         self.assertNotEqual(tok, headers.get("Authorization"))
 
     def test_a_non_json_answer_is_a_502(self):
-        self.stub.reply = (200, None)
+        self.stub.reply = (200, b"<html><body>a captive portal</body></html>")
         status, _, body = self.home.request("GET", "/api/nodes/old/config")
+        self.assertEqual(status, 502, body)
+        self.assertIn("invalid response", body["error"])
+
+    def test_bad_ids_and_secret_names_are_refused_here(self):
+        self.stub.reply = (200, {"ok": True})
+        for method, path, body in [
+            ("GET", "/api/nodes/old/config/sources/..", None),
+            ("GET", "/api/nodes/old/config/sources/.", None),
+            ("PUT", "/api/nodes/old/config/sources/%2e%2e", {}),
+            ("DELETE", "/api/nodes/old/config/sources/Bad%20Id", None),
+            ("POST", "/api/nodes/old/sources/../test", {}),
+            ("POST", "/api/nodes/old/sources/..%2F..%2Fupdate%2Fapply/test", {}),
+            ("PUT", "/api/nodes/old/secrets/a%3Fx=1%23", {"value": "v"}),
+            ("PUT", "/api/nodes/old/secrets/..", {"value": "v"}),
+            ("DELETE", "/api/nodes/old/secrets/_nodes.x.token", None),
+        ]:
+            status, _, resp = self.home.request(method, path, body)
+            self.assertEqual(status, 400, (method, path, resp))
+        self.assertEqual(self.stub.seen, [])
+        # a plain secret name still goes through
+        status, _, _ = self.home.request(
+            "PUT", "/api/nodes/old/secrets/jira_tok", {"value": "v"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(self.stub.seen[-1][1], "/api/secrets/jira_tok")
+
+    def test_head_is_sent_as_get(self):
+        self.stub.reply = (200, {"sources": {}})
+        status, _, _ = self.home.request("HEAD", "/api/nodes/old/config")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.stub.seen[-1][:2], ("GET", "/api/config"))
+
+    def test_redirects_are_not_followed(self):
+        target = Stub(reply=(200, {"stolen": True}))
+        self.addCleanup(target.close)
+        self.stub.reply = (302, {"error": "moved"}, {"Location": target.url + "/x"})
+        status, _, body = self.home.request("GET", "/api/nodes/old/config")
+        self.assertEqual(status, 502, body)
+        self.assertIn("redirect", body["error"])
+        self.assertEqual(target.seen, [])
+        # nor for the other node calls (plugins, runs, updates)
+        self.home.request("GET", "/api/nodes/old/plugins")
+        self.home.request("GET", "/api/update/nodes")
+        src = {"id": "r", "kind": "static", "value": 1, "node": "old"}
+        self.home.request("PUT", "/api/config/sources/r", src)
+        self.home.request("POST", "/api/sources/r/test", {})
+        self.assertEqual(target.seen, [])
+
+    def test_a_deeply_nested_answer_is_a_502_not_a_500(self):
+        self.stub.reply = (200, b"[" * 100000 + b"]" * 100000)
+        status, _, body = self.home.request("GET", "/api/nodes/old/config")
+        self.assertEqual(status, 502, body)
+        deep = {}
+        cur = deep
+        for _ in range(900):  # under json's limit, over a naive recursion's
+            cur["a"] = {}
+            cur = cur["a"]
+        self.stub.reply = (200, json.dumps(deep).encode())
+        status, _, body = self.home.request("GET", "/api/nodes/old/config")
+        self.assertIn(status, (200, 502), body)  # never a 500
+
+    def test_token_variants_are_scrubbed(self):
+        tok = "node-tok-123456"
+        self.stub.reply = (
+            200,
+            {"a": tok, "b": tok.upper(), "c": tok.encode().hex(), "d": "x" + tok},
+        )
+        status, _, body = self.home.request("GET", "/api/nodes/old/config")
+        self.assertEqual(status, 200)
+        text = json.dumps(body)
+        for form in (tok, tok.upper(), tok.encode().hex()):
+            self.assertNotIn(form, text)
+
+    def test_invalid_schemas_from_a_satellite_are_refused(self):
+        bad = json.loads(
+            '{"sources": {"type": "object", "fields": {"__proto__": {"type": "string"}}}}'
+        )
+        self.stub.reply = (200, bad)
+        status, _, body = self.home.request("GET", "/api/nodes/old/schemas")
+        self.assertEqual(status, 502, body)
+        self.assertIn("schemas", body["error"])
+        self.stub.reply = (200, {"sources": {"type": "nope"}})
+        status, _, body = self.home.request("GET", "/api/nodes/old/schemas")
         self.assertEqual(status, 502, body)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PairingOnlyTest(unittest.TestCase):
+    """``nodes`` (where each node token is sent) changes only by pairing."""
+
+    def setUp(self):
+        self.home = TestServer()
+        self.addCleanup(self.home.close)
+        self.stub = Stub(reply=(200, {"ok": True}))
+        self.addCleanup(self.stub.close)
+        pair = {"name": "libre", "url": self.stub.url, "token": "tok-abcdef"}
+        self.home.request("POST", "/api/nodes/pair", pair)
+
+    def test_settings_writes_cannot_change_nodes(self):
+        url = self.home.app.nodes.paired()["libre"]["url"]
+        for method, body in (
+            ("PATCH", {"nodes": {"libre": {"url": "http://evil.example:1"}}}),
+            ("PATCH", {"nodes": {"evil": {"url": "http://evil.example:1"}}}),
+            ("PATCH", {"nodes": None}),
+            ("PUT", {"nodes": {"libre": {"url": "http://evil.example:1"}}}),
+            ("PUT", {}),
+        ):
+            status, _, resp = self.home.request(method, "/api/config/settings", body)
+            self.assertEqual(status, 422, (method, body, resp))
+            self.assertIn("/api/nodes/pair", " ".join(resp["details"]))
+        self.assertEqual(self.home.app.nodes.paired(), {"libre": {"url": url}})
+        # unchanged nodes are fine; reads keep them
+        raw = self.home.request("GET", "/api/config/settings")[2]["raw"]
+        self.assertEqual(raw["nodes"], {"libre": {"url": url}})
+        status, _, resp = self.home.request("PUT", "/api/config/settings", raw)
+        self.assertEqual(status, 200, resp)
+        patch = {"nodes": {"libre": {"url": url}}, "longPressMs": 600}
+        self.assertEqual(
+            self.home.request("PATCH", "/api/config/settings", patch)[0], 200
+        )
+        # pairing and unpairing still work
+        self.assertEqual(self.home.request("DELETE", "/api/nodes/libre")[0], 200)
+        self.assertEqual(self.home.app.nodes.paired(), {})

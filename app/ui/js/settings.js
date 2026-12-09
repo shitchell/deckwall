@@ -264,8 +264,10 @@ const KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks', 'menus'];
 const KIND_TITLES = { sources: 'Sources', cards: 'Cards', dashboards: 'Dashboards', themes: 'Themes', webhooks: 'Webhooks', menus: 'Menus' };
 
 async function settingsPanel(sec) {
+  const node = page.node; // this panel edits that node's file, whatever is picked later
   const { s } = await data();
   const ta = textarea(s.raw);
+  trackDirty(ta, () => ta.value !== pretty(s.raw));
   ta.setAttribute('aria-label', 'Stored settings (JSON)');
   const errors = h('div', { class: 'errors' });
   let base = JSON.stringify(s.raw); // what the editor was loaded from
@@ -273,16 +275,16 @@ async function settingsPanel(sec) {
   // and retry only if they are unchanged, so a stale editor never clobbers newer settings.
   const put = async (obj) => {
     try {
-      return await send('PUT', at('/api/config/settings'), obj);
+      return await send('PUT', nodePath(node, '/api/config/settings'), obj);
     } catch (err) {
       if (err?.status !== 401) throw err;
       await login();
-      const fresh = await getJSON(at('/api/config/settings'));
+      const fresh = await getJSON(nodePath(node, '/api/config/settings'));
       if (JSON.stringify(fresh.raw) !== base) {
         base = JSON.stringify(fresh.raw);
         throw new Error('the stored settings changed since this page loaded; reload the section, re-apply your edit and save again');
       }
-      return send('PUT', at('/api/config/settings'), obj);
+      return send('PUT', nodePath(node, '/api/config/settings'), obj);
     }
   };
   const save = async () => {
@@ -327,6 +329,7 @@ function kindPanel(kind) {
       ctx = (id) => formContext(config, id, albums, kind);
     }
     let open = null; // the open editor's {dirty(), ask()}
+    trackDirty(editor, () => !!open?.dirty?.());
     const pick = (id, obj) => {
       const go = () => {
         selected[kind] = id;
@@ -463,6 +466,8 @@ function previewSound(name) {
  * preview can listen for it and render `value` with renderCard, with no change here.
  */
 function objEditor(kind, id, obj, sec, context = null, handle = {}) {
+  const node = page.node; // the node this editor saves to, even after a switch
+  const on = (path) => nodePath(node, path);
   const schema = page.schemas[kind];
   const ta = textarea(obj);
   ta.setAttribute('aria-label', `${kind} / ${id} (JSON)`);
@@ -555,16 +560,16 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
       if (tab === 'form') {
         // Layouts edited on a screen meanwhile win (the form never edits them).
         const server = kind === 'dashboards' && handle.stored
-          ? await apiGet(at(`/api/config/dashboards/${encodeURIComponent(id)}`)).catch((e) => { if (e?.status === 404) return null; throw e; })
+          ? await apiGet(on(`/api/config/dashboards/${encodeURIComponent(id)}`)).catch((e) => { if (e?.status === 404) return null; throw e; })
           : null;
         data = kindBody(kind, data, { server, loaded: obj });
       }
-      const r = await apiSend('PUT', at(`/api/config/${kind}/${encodeURIComponent(id)}`), data);
+      const r = await apiSend('PUT', on(`/api/config/${kind}/${encodeURIComponent(id)}`), data);
       handle.stored = true;
       showErrors(errors, null);
       form?.setErrors([]);
       flash(r.warnings?.length ? `saved with warnings: ${r.warnings.join('; ')}` : `${id} saved`, !!r.warnings?.length);
-      afterChange(kind);
+      if (node === page.node) afterChange(kind);
     } catch (err) {
       failed(err);
     }
@@ -572,7 +577,7 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
   const del = async () => {
     if (!confirm(`Delete ${kind}/${id}?`)) return;
     try {
-      await apiSend('DELETE', at(`/api/config/${kind}/${encodeURIComponent(id)}`));
+      await apiSend('DELETE', on(`/api/config/${kind}/${encodeURIComponent(id)}`));
       flash(`${id} deleted (undo in System → Backups)`);
       afterChange(kind);
     } catch (err) {
@@ -584,7 +589,7 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     if (data === undefined) return;
     testOut.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
     try {
-      const r = await apiSend('POST', at(`/api/sources/${encodeURIComponent(id)}/test`), data);
+      const r = await apiSend('POST', on(`/api/sources/${encodeURIComponent(id)}/test`), data);
       showErrors(errors, null);
       form?.setErrors([]);
       testOut.replaceChildren(h('div', {},
@@ -707,7 +712,9 @@ function cardRules(id, card) {
 }
 
 async function secretsPanel(sec) {
-  const { names } = await apiGet(at('/api/secrets'));
+  const node = page.node;
+  const on = (path) => nodePath(node, path);
+  const { names } = await apiGet(on('/api/secrets'));
   const name = h('input', { placeholder: 'name', 'aria-label': 'Secret name' });
   const value = h('input', { type: 'password', placeholder: 'value', autocomplete: 'new-password', 'aria-label': 'Secret value' });
   const errors = h('div', { class: 'errors' });
@@ -722,16 +729,16 @@ async function secretsPanel(sec) {
   };
   sec.append(
     h('h3', { text: 'Secrets' }),
-    h('p', { class: 'hint', text: `Write-only: values are never shown. Use them in sources as {{secret:NAME}}.${page.node ? ` These are ${page.node}'s own secrets, for its sources.` : ''}` }),
+    h('p', { class: 'hint', text: `Write-only: values are never shown. Use them in sources as {{secret:NAME}}.${node ? ` These are ${node}'s own secrets, for its sources.` : ''}` }),
     names.length
       ? table(['name', ''], names.map((n) => [n, h('button', {
         class: 'danger', type: 'button', text: 'delete',
-        onclick: () => confirm(`Delete secret ${n}?`) && act(() => apiSend('DELETE', at(`/api/secrets/${encodeURIComponent(n)}`)), () => `${n} deleted`)(),
+        onclick: () => confirm(`Delete secret ${n}?`) && act(() => apiSend('DELETE', on(`/api/secrets/${encodeURIComponent(n)}`)), () => `${n} deleted`)(),
       })]))
       : h('p', { class: 'hint', text: 'No secrets yet.' }),
     h('div', { class: 'row' }, name, value, h('button', {
       type: 'button', text: 'Set',
-      onclick: act(() => apiSend('PUT', at(`/api/secrets/${encodeURIComponent(name.value)}`), { value: value.value }), () => `${name.value} set`),
+      onclick: act(() => apiSend('PUT', on(`/api/secrets/${encodeURIComponent(name.value)}`), { value: value.value }), () => `${name.value} set`),
     })),
     errors);
 }
@@ -868,12 +875,13 @@ async function discoveryPanel(sec) {
 async function sourceListPanel(sec) {
   const { config } = await data();
   const sources = config.sources || {};
-  const values = page.node ? {} : store.get('values') || {}; // a satellite's values live on the home's copies
+  const node = page.node;
+  const values = node ? {} : store.get('values') || {}; // a satellite's values live on the home's copies
   const ids = Object.keys(sources).sort();
   const test = async (id, out) => {
     out.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
     try {
-      const r = await apiSend('POST', at(`/api/sources/${encodeURIComponent(id)}/test`), {}); // the saved source, as a real run
+      const r = await apiSend('POST', nodePath(node, `/api/sources/${encodeURIComponent(id)}/test`), {}); // the saved source, as a real run
       out.replaceChildren(
         h('div', { class: 'test-meta', text: `${r.error ? 'failed' : 'ok'} · ${r.ms} ms` }),
         r.error ? h('div', { class: 'errors' }, h('ul', {}, h('li', { text: r.error }))) : h('pre', { class: 'test-picked', text: pretty(r.picked) }));
@@ -915,7 +923,7 @@ async function backupsPanel(sec) {
   const list = await apiGet(at('/api/config/backups'));
   sec.append(
     h('h3', { text: 'Recent changes' }),
-    h('div', { class: 'row' }, h('button', { type: 'button', class: 'undo-newest', text: 'Undo newest change', onclick: () => undoChange() })),
+    h('div', { class: 'row' }, h('button', { type: 'button', class: 'undo-newest', text: 'Undo newest change', onclick: () => undoChange(null, page.node) })),
     list.length
       ? table(['#', 'change', 'at'], list.slice(0, 10).map((b) => [String(b.seq), describeBackup(b), when(b.at)]))
       : h('p', { class: 'hint', text: 'No changes to undo.' }));
@@ -1059,6 +1067,9 @@ export function satelliteGroups(groups, entries) {
       || entries.some((e) => e.group === g)));
 }
 
+// A paired node's name (app/config.py check_id): never "..", "." or a path.
+const NODE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
 // API paths a satellite's page may use, and their home-node proxy (app/node_config.py).
 const NODE_PATHS = [/^\/api\/config(\/|$)/, /^\/api\/secrets(\/|$)/, /^\/api\/sources\/[^/]+\/test$/, /^\/api\/(plugins|schemas|registry|health)$/];
 
@@ -1069,6 +1080,7 @@ const NODE_PATHS = [/^\/api\/config(\/|$)/, /^\/api\/secrets(\/|$)/, /^\/api\/so
  */
 export function nodePath(node, path) {
   if (!node) return path;
+  if (!NODE_NAME.test(String(node))) throw new Error(`${node} is not a node name`);
   if (!NODE_PATHS.some((re) => re.test(path))) throw new Error(`${path} can't be edited on a satellite`);
   return `/api/nodes/${encodeURIComponent(node)}${path.slice(4)}`;
 }
@@ -1217,6 +1229,9 @@ const page = {
   node: null, sat: null, config: null, homeSchemas: {},
 };
 
+/** The page's state, for tests only (which node is edited, its raw settings). */
+export const _page = page;
+
 /** API `path` for the node being edited (see nodePath). */
 const at = (path) => nodePath(page.node, path);
 
@@ -1289,44 +1304,56 @@ async function afterChange(kind) {
 }
 
 /**
- * Undo a change. With `mine` ({seq, what}), only when the newest backup is still that
- * change; otherwise say so and leave the newer change alone. Without it, the newest.
+ * Undo a change on `node` (null = this node; `mine.node` when given). With `mine`
+ * ({seq, what, node}), only when the newest backup there is still that change;
+ * otherwise say so and leave the newer change alone. Without it, the newest.
+ * The node is fixed when the action starts: switching nodes meanwhile never redirects it.
  */
-function undoChange(mine = null) {
+export function undoChange(mine = null, node = mine ? mine.node : page.node) {
+  const on = (path) => nodePath(node, path);
   return enqueue(async () => {
     try {
       if (mine) {
-        const [top] = await apiGet(at('/api/config/backups'));
+        const [top] = await apiGet(on('/api/config/backups'));
         if (!top || top.seq !== mine.seq) {
           flash(`Not undone: ${describeBackup(top)} came after the ${mine.what}. Undo that first (System → Recent changes).`, true);
           return;
         }
       }
-      const r = await apiSend('POST', at('/api/config/undo'));
+      const r = await apiSend('POST', on('/api/config/undo'));
       flash(mine ? `Undid the ${mine.what}` : `Undid ${describeBackup(r)}`);
-      await afterChange(r.kind);
+      if (node === page.node) await afterChange(r.kind);
     } catch (err) {
       flash(err.status === 409 ? 'Nothing to undo' : err.message, true);
     }
   });
 }
 
-function saveSetting(entry, value, field) {
+/**
+ * Save setting `entry` = `value` on the node being edited when the save starts (queued
+ * behind earlier saves; a node switch meanwhile never redirects it).
+ */
+export function saveSetting(entry, value, field) {
+  const node = page.node;
+  const on = (path) => nodePath(node, path);
   return enqueue(async () => {
     try {
-      let w = settingWrite(entry, value, page.raw);
+      const here = () => node === page.node; // still showing that node
+      let raw = here() ? page.raw : (await apiGet(on('/api/config/settings'))).raw;
+      let w = settingWrite(entry, value, raw);
       if (w.method === 'PUT') {
         // A whole-settings write: start from the settings as stored now, not as loaded.
-        page.raw = (await apiGet(at('/api/config/settings'))).raw;
-        w = settingWrite(entry, value, page.raw);
+        raw = (await apiGet(on('/api/config/settings'))).raw;
+        w = settingWrite(entry, value, raw);
       }
-      const r = await apiSend(w.method, at('/api/config/settings'), w.body);
-      page.raw = r.obj;
+      const r = await apiSend(w.method, on('/api/config/settings'), w.body);
+      if (here()) page.raw = r.obj;
       fieldProblem(field, null);
-      const [top] = await apiGet(at('/api/config/backups')); // this save's backup, for Undo
-      const mine = { seq: top?.seq, what: `${entry.label} change` };
+      const [top] = await apiGet(on('/api/config/backups')); // this save's backup, for Undo
+      const mine = { seq: top?.seq, what: `${entry.label} change`, node };
       const warn = r.warnings?.length ? ` (warnings: ${r.warnings.join('; ')})` : '';
       flash(`${entry.label} saved${warn}`, !!warn, { label: 'Undo', run: () => undoChange(mine) });
+      if (!here()) return true; // saved there; this page now shows another node
       page.data = null;
       if (field.why || entry.name === 'theme') await refreshFields(null);
       if (field.why) field.why.replaceChildren(...whyFor(entry, ruleSpecs(page.effective)).map(ruleView));
@@ -1368,6 +1395,7 @@ function schemaSetting(entry) {
     field.classList.toggle('dirty', d);
   };
   sf = schemaField({ ...entry.schema, label: entry.label, help: entry.help }, value, { context, onChange: sync });
+  trackDirty(field, dirty);
   saveBtn.addEventListener('click', async () => {
     const bad = sf.invalid();
     if (bad.length) {
@@ -1574,12 +1602,20 @@ const shownGroups = () => (page.node
   : page.groups);
 
 let showSeq = 0;
+let shownHash = null; // the hash last shown (put back when a node switch is cancelled)
 async function show() {
   const seq = ++showSeq;
   const { node, rest } = nodeRoute(location.hash);
   if (node !== page.node || (node && !page.sat)) {
+    if (node !== page.node && unsaved() && !(await askSwitch(node))) {
+      // Keep editing: back to the node being edited, without another hashchange.
+      if (seq === showSeq && shownHash !== null) history.replaceState(null, '', shownHash || location.pathname);
+      nodeBar();
+      return;
+    }
     if (!(await enterNode(node)) || seq !== showSeq) return;
   }
+  shownHash = location.hash;
   const groups = shownGroups();
   const r = route(`#${rest}`, groups, page.node ? SATELLITE_PANELS : PANELS);
   const nav = document.querySelector('nav.rail');
@@ -1632,6 +1668,17 @@ export async function refresh() {
  * Every section re-renders afterwards. Resolves false when it went back to this node.
  */
 async function enterNode(node) {
+  // Saves and undos already queued finish first, on the node they were made on.
+  await queue;
+  if (node) {
+    // Checked before anything changes: a name that isn't paired leaves the page as it was.
+    const paired = NODE_NAME.test(node) ? (await apiGet('/api/nodes').catch(() => ({}))).paired || [] : [];
+    if (!paired.some((n) => n.name === node)) {
+      flash(`${node} is not a paired satellite`, true);
+      location.hash = page.node ? nodeHash(page.node) : '';
+      return false;
+    }
+  }
   for (const sec of document.querySelectorAll('#sections > section')) {
     sec.dirty = false;
     sec.replaceChildren();
@@ -1647,26 +1694,56 @@ async function enterNode(node) {
     nodeBar();
     return true;
   }
-  const paired = (await apiGet('/api/nodes').catch(() => ({}))).paired || [];
-  const info = paired.find((n) => n.name === node);
-  if (!info) {
-    flash(`${node} is not a paired satellite`, true);
-    page.node = null;
-    location.hash = '';
-    return false;
-  }
-  const soft = (p) => apiGet(at(p)).then((v) => ({ v }), (err) => ({ err }));
+  const soft = (p) => apiGet(nodePath(node, p)).then((v) => ({ v }), (err) => ({ err }));
   const [sch, reg, hl] = await Promise.all([soft('/api/schemas'), soft('/api/registry'), soft('/api/health')]);
   if (page.node !== node) return false; // switched again meanwhile
   // Asking it just now updated its online state: the selector shows that.
-  await apiGet('/api/nodes').then((n) => store.set('nodes', n), () => {});
+  const nodes = await apiGet('/api/nodes').catch(() => null);
+  if (nodes) store.set('nodes', nodes);
+  const info = (nodes?.paired || []).find((n) => n.name === node) || {};
   const notes = [];
   if (sch.v && isObj(sch.v)) page.schemas = sch.v;
   else notes.push(`its forms: ${sch.err?.status === 501 ? 'it runs an older version, so this node\'s are used; fields it doesn\'t know are kept as they are' : `unavailable (${sch.err?.message || 'no schemas'}), so this node's are used`}`);
   const known = isObj(reg.v?.settings) ? new Set(Object.keys(reg.v.settings)) : null;
+  if (!known && !hl.err) notes.push('its settings: it lists none (an older version), so every setting a satellite can use is shown, including ones it may not know');
   page.sat = { version: hl.v?.version || null, online: !!info.online && !hl.err, offline: hl.err?.status === 502, known, note: notes.join('; '), error: hl.err?.message || null };
   nodeBar();
   return true;
+}
+
+// Editors with unsaved edits, registered by the panels: {el, dirty()}. A switch to
+// another node rebuilds every section, so it asks first when any is dirty.
+const dirtyChecks = new Set();
+function trackDirty(el, dirty) {
+  dirtyChecks.add({ el, dirty });
+}
+function unsaved() {
+  for (const c of [...dirtyChecks]) {
+    if (!c.el.isConnected) {
+      dirtyChecks.delete(c);
+      continue;
+    }
+    try {
+      if (c.dirty()) return true;
+    } catch { /* a half-built editor: not dirty */ }
+  }
+  return false;
+}
+
+/** Ask in the page (not confirm(), which a WebView may not show) before a node switch drops unsaved edits. */
+function askSwitch(node) {
+  const bar = document.querySelector('.node-ask');
+  if (!bar) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (ok) => () => { bar.hidden = true; bar.replaceChildren(); resolve(ok); };
+    const keep = h('button', { type: 'button', class: 'ask-keep', text: 'Keep editing', onclick: done(false) });
+    bar.replaceChildren(
+      h('span', { text: `Discard your unsaved changes on ${page.node || 'this node'} and edit ${node || 'this node'}?` }),
+      h('button', { type: 'button', class: 'save ask-discard', text: 'Discard', onclick: done(true) }),
+      keep);
+    bar.hidden = false;
+    keep.focus();
+  });
 }
 
 /** The "Editing: this node / <satellite>" selector and, for a satellite, its banner. */
@@ -1711,7 +1788,8 @@ async function boot() {
     onchange: (e) => { location.hash = nodeHash(e.target.value || null, nodeRoute(location.hash).rest.split('/')[0]); },
   });
   main.prepend(
-    h('div', { class: 'node-bar', hidden: true }, h('label', {}, h('span', { text: 'Editing: ' }), pick)),
+    h('div', { class: 'node-bar', hidden: true }, h('label', {}, h('span', { text: 'Editing: ' }), pick),
+      h('div', { class: 'ask-bar node-ask', role: 'alertdialog', hidden: true })),
     h('div', { class: 'node-banner surface-2 shape-m', role: 'status', hidden: true }));
   nodeBar();
   page.groups = registry.groups('settings');

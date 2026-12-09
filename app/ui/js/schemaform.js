@@ -107,7 +107,13 @@ function joinSegs(segs) {
   return segs.reduce((out, s) => (s.startsWith('[') ? out + s : out ? `${out}.${s}` : s), '');
 }
 
-function getIn(obj, path) {
+// Path keys that would reach an object's prototype: never walked (a schema or value
+// from a satellite, say, could name them).
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const unsafePath = (path) => path.some((k) => UNSAFE_KEYS.has(k));
+
+export function getIn(obj, path) {
+  if (unsafePath(path)) return undefined;
   let o = obj;
   for (const k of path) {
     if (o === null || typeof o !== 'object') return undefined;
@@ -117,7 +123,8 @@ function getIn(obj, path) {
 }
 
 /** Set (or with undefined, delete) the value at `path`, creating parent objects. */
-function setIn(obj, path, v) {
+export function setIn(obj, path, v) {
+  if (unsafePath(path)) return;
   let o = obj;
   for (let i = 0; i < path.length - 1; i++) {
     const k = path[i];

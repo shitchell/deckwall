@@ -727,8 +727,19 @@ The page shows only what a satellite uses:
 - **Recent changes** and **Undo**, of the satellite's own config.
 
 Cards, dashboards, menus, themes, gestures, photos and pairing belong to the home node and
-are not shown. From a browser other than the kiosk, saving needs a login (set a PIN on the
-home node), as other satellite writes do. If the satellite is offline the page says so;
+are not shown. `node.role` and `auth` are never changed through the home node (change them
+on the satellite itself).
+
+**Who can do this.** On a home without a PIN, every device on the LAN can run commands on
+every paired satellite and read its config, through the home; set a PIN to require a
+login. (Without a PIN the home's API is open to the LAN, including creating API tokens,
+so the home's "kiosk or a login" check stops nothing then. With a PIN, saving from a
+browser other than the kiosk needs that browser to log in.) This was accepted as the
+LAN-is-trusted default (DECISIONS "Editing satellites from the home's settings page").
+The satellite's pairing (its URL, where the node token goes) changes only by pairing and
+unpairing, never by a settings write.
+
+If the satellite is offline the page says so;
 if it runs an older version without its own form schemas, the home's are used and the
 banner says so (fields it doesn't know are kept as they are). The routes are in
 [api.md](api.md#a-satellites-config-through-the-home-node).
@@ -817,11 +828,13 @@ toasts; the viewer stays open.
 
 **Who may send.** The home node forwards a link (or a source action) to a satellite, and
 opens a link on its own desktop, only for the kiosk on the same device (a loopback
-client) or a request with a real credential. Without a PIN, only the kiosk may; with a
-PIN, a logged-in browser may too; an API token always counts. Anything else gets **403**
-`remote actions need the kiosk or a login`, so another device on the LAN can't make the
-laptop open URLs or move Jira tickets just because the home node has no PIN. The
-satellite itself still requires the node token for everything.
+client) or a request with a real credential. With a PIN, a logged-in browser may too; an
+API token always counts. Anything else gets **403** `remote actions need the kiosk or a
+login`. This stops a browser page on the LAN from doing it by accident, but **without a
+PIN it is no barrier**: anyone on the LAN can create an API token (the home's API is open
+then) and use it. So on a home without a PIN, every device on the LAN can run commands on
+every paired satellite and read its config, through the home; set a PIN to require a
+login. The satellite itself still requires the node token for everything.
 
 ## Notes from the first real run (2026-12-03/04)
 

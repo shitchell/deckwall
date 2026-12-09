@@ -133,7 +133,10 @@ defaults...}, "problems": [{"file": "cards/x.json", "error": "invalid JSON: ..."
 `PUT /api/config/settings` `{...}` replaces the stored settings; `PATCH` deep-merges a
 partial (`null` deletes a key, reverting it to the default). Both → `{"obj": {...raw...},
 "warnings": [...]}`. Secret-ish keys (`auth.pin`, `auth.tokens`, `node.token`,
-`nodes.<n>.token`) → **422**: use the auth, nodes and secrets endpoints instead.
+`nodes.<n>.token`) → **422**: use the auth, nodes and secrets endpoints instead. A write
+that would change `nodes` (the paired nodes and their URLs, where each node token is sent)
+→ **422** `paired nodes change only by pairing`: use `POST /api/nodes/pair` and `DELETE
+/api/nodes/{name}`. A `PUT` that carries `nodes` unchanged (the whole file, as read) is fine.
 
 `POST /api/config/undo` → `{"kind": "sources", "id": "greet", "op": "delete"}` (the entry
 undone); **409** `{"error": "nothing to undo"}` when empty.
@@ -390,18 +393,32 @@ with the stored URL and node token of paired node `{name}`:
 | `POST /api/nodes/{name}/sources/{id}/test` | the same: the draft runs **on the satellite** |
 | `GET /api/nodes/{name}/schemas`, `…/registry`, `…/health` | the same (that satellite's version's) |
 
-- **404** when `{name}` isn't paired (nothing is contacted; no request picks a host).
+- **404** `no such node` when `{name}` isn't paired (nothing is contacted; no request
+  picks a host). **400** for an `{id}` that isn't an id (`..`, `.`, a path) or a
+  `{secret}` name that isn't a plain name; nothing is sent.
 - GETs need a session or API token under a PIN. Writes and Test also need the kiosk on
-  this device (loopback) or a session or API token, PIN or not: else **403** `remote
-  actions need the kiosk or a login`.
+  this device (loopback) or a session or API token, else **403** `remote actions need
+  the kiosk or a login`. **Without a PIN that is no protection:** anyone on the LAN can
+  create an API token (`POST /api/auth/tokens` is open then) and use it. So on a home
+  without a PIN, every device on the LAN can run commands on every paired satellite and
+  read its config, through the home; set a PIN to require a login.
+- A settings `PATCH` that mentions `node.role` or `auth`, or a `PUT` that changes them
+  from what the satellite has, is a **422** with `details` (`node.role: change it on the
+  satellite itself, not through the home node`).
+- `HEAD` is sent as `GET`. Redirects from the satellite are never followed (they would
+  take the node token along): **502**.
 - The satellite's status and JSON body come back as they are (a **422** keeps its
-  `details`), with this node's token for it scrubbed. Its 401/403 (the token is wrong) is
+  `details`), with this node's token for it scrubbed (as sent, URL-quoted, base64,
+  upper and lower case, and hex). Its 401/403 (the token is wrong) is
   a **502** `node libre refused this node's token (pair it again): …`; a 5xx is a **502**.
 - A route the satellite doesn't have (an older version) is a **501** `{"error": "node
   libre has no GET /api/schemas: it runs an older version; update it", "unsupported":
   true}`.
 - Unreachable (10 s; Test 60 s) is a **502** `{"error": "node libre unreachable: …",
-  "offline": true}`, and the node is marked offline.
+  "offline": true}`, and the node is marked offline. An answer that isn't JSON (or is
+  nested too deep) is a **502**. `…/schemas` that fail the home's schema checker (or use
+  a key such as `__proto__`) are a **502** with `"invalid": true`; the settings page then
+  uses the home's.
 
 Sources with `"node": "<name>"` run on that satellite via its `/run`. Discovery: UDP
 broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "name",

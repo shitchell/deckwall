@@ -194,7 +194,7 @@ test('nodePath: this node keeps its paths; a satellite goes through the home pro
   assert.equal(nodePath('libre', '/api/config/undo'), '/api/nodes/libre/config/undo');
   assert.equal(nodePath('libre', '/api/secrets/tok'), '/api/nodes/libre/secrets/tok');
   assert.equal(nodePath('libre', '/api/sources/a/test'), '/api/nodes/libre/sources/a/test');
-  for (const p of ['plugins', 'schemas', 'registry', 'health']) assert.equal(nodePath('a b', `/api/${p}`), `/api/nodes/a%20b/${p}`);
+  for (const p of ['plugins', 'schemas', 'registry', 'health']) assert.equal(nodePath('a_b', `/api/${p}`), `/api/nodes/a_b/${p}`);
   // Nothing else: a satellite's page can't reach this node's writes by mistake.
   for (const p of ['/api/screen', '/api/sources/a/run', '/api/nodes/pair', '/api/albums', '/api/configx', '/api/auth/pin']) {
     assert.throws(() => nodePath('libre', p), /satellite/, p);
@@ -257,4 +257,69 @@ test('formContext for a satellite: no node to pick; plugins are its own', () => 
   assert.equal(ctx.plugins(''), satPlugins);
   assert.equal(ctx.plugins('libre'), satPlugins);
   assert.match(ctx.plugins('work').error, /runs there/);
+});
+
+// ---- review fixes: the node a write goes to, names, prototype keys ----
+const { undoChange, saveSetting, _page } = await import('../../app/ui/js/settings.js');
+const api = await import('../../app/ui/js/api.js');
+if (typeof document.querySelector !== 'function') document.querySelector = () => null; // flash(): no toast here
+
+test('nodePath refuses a node name that is not a node id ("..", ".", a path)', () => {
+  for (const bad of ['..', '.', 'a/b', '../x', 'Libre', '', ' x']) {
+    if (bad === '') { assert.equal(nodePath(bad, '/api/config'), '/api/config'); continue; } // "" = this node
+    assert.throws(() => nodePath(bad, '/api/config'), /not a node name/, bad);
+  }
+  assert.equal(nodePath('work-2', '/api/config'), '/api/nodes/work-2/config');
+});
+
+/** A fake fetch: records each call; `hold` (a path substring) waits for release(). */
+function fakeFetch(replies, hold = null) {
+  const calls = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const fetch = async (u, init = {}) => {
+    calls.push(`${init.method || 'GET'} ${u}`);
+    if (hold && u.includes(hold)) await gate;
+    const key = Object.keys(replies).find((k) => u.endsWith(k));
+    const body = key ? replies[key] : {};
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  return { fetch, calls, release: () => release() };
+}
+
+test('an Undo keeps going to the node it was started on, even after a switch mid-request', async () => {
+  const f = fakeFetch({ '/config/backups': [{ seq: 5, kind: 'settings' }], '/config/undo': { kind: 'settings' } }, '/config/backups');
+  api.configure({ fetch: f.fetch });
+  _page.node = 'libre';
+  const done = undoChange({ seq: 5, what: 'Hosts change', node: 'libre' });
+  await new Promise((r) => setTimeout(r, 5));
+  _page.node = null; // switched to this node while the request was out
+  f.release();
+  await done;
+  assert.deepEqual(f.calls, ['GET /api/nodes/libre/config/backups', 'POST /api/nodes/libre/config/undo']);
+  assert.ok(!f.calls.some((c) => c.includes(' /api/config/')), 'never this node');
+});
+
+test("the backups panel's Undo and a queued setting save are fixed to their node too", async () => {
+  const f = fakeFetch({ '/config/settings': { raw: {}, obj: {} }, '/config/backups': [{ seq: 1 }] });
+  api.configure({ fetch: f.fetch });
+  _page.node = 'libre';
+  _page.raw = {};
+  const field = document.createElement('div');
+  field.errorLine = document.createElement('div');
+  const entry = { name: 'server.allowedHosts', label: 'Allowed hosts', default: [] };
+  const saving = saveSetting(entry, ['sat.lan'], field); // queued
+  _page.node = null; // switched before it ran
+  _page.raw = { home: true };
+  assert.equal(await saving, true);
+  assert.ok(f.calls.length >= 2 && f.calls.every((c) => c.includes(' /api/nodes/libre/')), f.calls.join(', '));
+  assert.ok(f.calls.includes('PATCH /api/nodes/libre/config/settings'), f.calls.join(', '));
+  assert.deepEqual(_page.raw, { home: true }, "this node's raw settings are left alone");
+  f.calls.length = 0;
+  _page.node = 'libre';
+  const undo = undoChange(null, 'libre');
+  _page.node = null;
+  await undo;
+  assert.deepEqual(f.calls, ['POST /api/nodes/libre/config/undo']);
+  _page.node = null;
 });

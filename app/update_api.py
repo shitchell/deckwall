@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 from app.config import node_token_secret
+from app.nodes import node_urlopen
 from app.httpd import HTTPError, Response
 from app.updater import EXIT_UPDATED, UpdateError
 
@@ -44,7 +45,7 @@ def node_request(app, name, method, path):
         info["url"].rstrip("/") + path, data=data, headers=headers, method=method
     )
     try:
-        with urllib.request.urlopen(req, timeout=NODE_TIMEOUT) as resp:
+        with node_urlopen(req, NODE_TIMEOUT) as resp:
             status, body = resp.status, resp.read(1 << 20)
     except urllib.error.HTTPError as e:
         status, body = e.code, e.read(1 << 16)

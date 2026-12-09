@@ -45,6 +45,7 @@ from app.config import (
     ReadOnlyError,
     ValidationError,
     node_token_secret,
+    patch_obj,
     validate,
 )
 from app.httpd import SSE, HTTPError, Response, Router, content_disposition
@@ -505,6 +506,17 @@ def build_router(app):
             out["effective"].pop("auth", None)
         return Response.json(out)
 
+    def nodes_changed(data, patch):
+        """True when a settings write would change ``nodes`` (the paired nodes'
+        URLs, where each node token is sent): only pairing may do that."""
+        if patch and "nodes" not in data:
+            return False
+        old = app.store.raw_settings().get("nodes")
+        if patch:
+            base = {"nodes": old} if old is not None else {}
+            return patch_obj(base, {"nodes": data["nodes"]}).get("nodes") != old
+        return data.get("nodes") != old
+
     async def write_settings(req, fn):
         data = body_obj(req, required=True)
         bad = secretish_settings(data)
@@ -513,6 +525,16 @@ def build_router(app):
                 422,
                 "secret values do not belong in settings",
                 ["%s: use the auth/nodes/secrets endpoints" % p for p in bad],
+            )
+        patch = fn == app.store.patch_settings
+        if await run(nodes_changed, data, patch):
+            raise HTTPError(
+                422,
+                "paired nodes change only by pairing",
+                [
+                    "nodes: pair or unpair with POST /api/nodes/pair and "
+                    "DELETE /api/nodes/{name}, not a settings write"
+                ],
             )
         try:
             result = await run(fn, data)

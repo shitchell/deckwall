@@ -73,8 +73,9 @@ satellite in the registry (`"roles": ["home", "satellite"]`: `sourceTimeout`,
 `node.name`, `discovery.*`, `open.command`, `server.port`, `server.maxBodyMB`,
 `server.allowedHosts`, `update.*`), its secrets, its updates, its recent changes and undo,
 and "Edit as JSON: all settings". Saves go to the satellite itself, through the home node
-([api.md](api.md#a-satellites-config-through-the-home-node)); from a browser other than
-the kiosk they need a login. When the home has a source of the same id with `node` set to
+([api.md](api.md#a-satellites-config-through-the-home-node)). On a home without a PIN,
+every device on the LAN can run commands on every paired satellite and read its config,
+through the home; set a PIN to require a login. When the home has a source of the same id with `node` set to
 that satellite, the editor says so: the home's copy passes its plugin options to the
 satellite's. An older satellite without its own schemas is edited with the home's forms
 (the banner says so; fields it doesn't know are kept).
@@ -1138,7 +1139,7 @@ where the default is an object means "use the default".
 | `albums.scanEvery` | `"60s"` | album rescan (emits `album.added` / `album.removed`) |
 | `auth.sessionDays` | `365` | login session lifetime |
 | `node.role`, `node.name` | `"home"`, hostname | `home` or `satellite` |
-| `nodes.<name>.url` | | paired satellites (tokens live in secrets) |
+| `nodes.<name>.url` | | paired satellites (tokens live in secrets); changed only by pairing and unpairing (a settings write that changes it is a 422) |
 | `discovery.enabled`, `discovery.port`, `discovery.every` | `true`, `8089`, `"10s"` | UDP LAN discovery |
 | `links.openIn` | `"local"` | where external links (`open` actions, links in focused cards) open: `"local"` (`"home"` and this node's own name mean the same) = the viewer on this screen; a paired node's name = that node's desktop browser. An action's `in` overrides it |
 | `open.command` | `[]` | how this node opens a link sent to it (`POST /api/open`): an argv list, each `"{url}"` replaced by the link (appended when none has it), e.g. `["/path/to/deckwall/bin/deckwall-browser", "{url}"]` or `["setsid", "-f", "firefox", "{url}"]`; run directly, never through a shell, and waited for (up to 15 s): a non-zero exit fails the request (502 `could not open: <its last stderr line>`, or `exit status N`; `timed out after 15s`), so the command must detach any long-running child itself (a browser that stays open). On Linux, `bin/deckwall-browser` does that and finds the browser you can see. **Never put `{url}` inside a shell string** such as `["sh", "-c", "firefox {url}"]`: the URL would be parsed by the shell. URLs with whitespace, control characters, quotes or backticks are refused (400) before anything runs. `[]` = Python's `webbrowser` (the desktop default). For satellites whose service can't reach the desktop browser; see [satellites](satellites.md#opening-links-on-a-satellite) |

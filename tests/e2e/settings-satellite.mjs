@@ -20,7 +20,8 @@
 //      satellite's settings have it, the home's don't; home-only settings aren't shown;
 //      its recent changes list it;
 //   5. a satellite secret set: the satellite has it (names only), the home doesn't;
-//   6. "Back to this node" shows every group again;
+//   6. with an unsaved edit, a node switch asks in the page (Keep editing / Discard);
+//      "Back to this node" shows every group again;
 //   7. at the K88's portrait width (601 px): the banner and the source form, no
 //      horizontal scroll; screenshots -> out/settings-satellite-portrait-<build>.png
 //      and out/settings-satellite-source-portrait-<build>.png; no console errors.
@@ -338,9 +339,23 @@ async function main() {
       check(!(await api('GET', '/api/secrets')).body.names.includes('sat_tok'), "the home doesn't");
       check(!(await page.content()).includes('v-0123456789'), 'the value is never shown');
 
-      // 6. Back to this node.
+      // 6. Back to this node; unsaved edits ask first (Keep editing stays, Discard goes).
+      await page.goto(`${base}/settings#node=sat/sources/jobs`);
+      await page.reload();
+      await page.waitForSelector(`${F('options.q')} input`);
+      await page.fill(`${F('options.q')} input`, 'unsaved');
+      await page.press(`${F('options.q')} input`, 'Tab');
+      await page.selectOption('.node-select', '');
+      await page.waitForSelector('.node-ask:not([hidden])');
+      check(/Discard your unsaved changes on sat/.test(await page.textContent('.node-ask')), 'switching node with unsaved edits asks in the page');
+      await page.click('.node-ask .ask-keep');
+      check(/^#node=sat/.test(await page.evaluate(() => location.hash)) && await page.inputValue('.node-select') === 'sat'
+        && await page.inputValue(`${F('options.q')} input`) === 'unsaved', '"Keep editing" stays on the satellite with the edit');
       await page.click('.node-banner .node-home');
+      await page.waitForSelector('.node-ask:not([hidden])');
+      await page.click('.node-ask .ask-discard');
       await page.waitForSelector('.node-banner[hidden]', { state: 'attached' });
+      check(readJSON(satFile('sources', 'jobs.json'))?.options?.q === 'edited', 'the discarded edit was not saved');
       await waitFor('all groups', async () => (await visibleGroups()).length === 9).catch(() => {});
       check((await visibleGroups()).length === 9 && await page.inputValue('.node-select') === '', 'back on this node, every group shows');
 
