@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0 (2026-12-09)
+
+### Features
+
+- **settings:** graphical card editor (every view's options, columns, focused overlay, cues) (b56a743)
+
+### Fixes
+
+- **settings:** phase 3 review findings (a14211d)
+
 ## v0.5.0 (2026-12-09)
 
 ### Features
