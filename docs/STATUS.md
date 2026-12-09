@@ -4,6 +4,15 @@ As of 2026-12-06. Everything is on `main`, as **version 0.3.0**; there are no ot
 
 Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 
+## Open items (2026-12-09, after v0.9.1)
+
+- **1×2 Claude card on `work`** (Shaun's deferred item): the reserved `claude` card is full-screen today; needs a slot on `work` and addressable Claude cards.
+- **Unread ✓ (mark read)**: "looks good" (Shaun), but a real Graph mark-read of a chat and an email isn't confirmed yet.
+- **Dashboard pager smoothness** (measure on the K88 by eye, not from screenshots).
+- **Flaky e2e**: `chrome-touch` two-finger dashboard swipe failed once when run alongside the unit suite (passes alone).
+- **Session hooks**: Claude Code sessions started before a new hook *event* was added (SubagentStart, StopFailure, PreCompact/PostCompact) need a restart to report those states.
+- **Accepted risk** (Shaun, 2026-12-09): a home without a PIN lets any LAN device run commands on paired satellites; set a PIN to close it.
+
 ## Open items for Shaun
 
 **Security**
