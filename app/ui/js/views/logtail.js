@@ -3,6 +3,10 @@
 import { h, toStr, opts } from './util.js';
 import { watchOverflow, refreshOverflow, unwatchOverflow } from '../overflow.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['maxLines'];
+
 export function tailLines(data, maxLines) {
   let lines;
   if (typeof data === 'string') {

@@ -1,0 +1,1059 @@
+{
+ "$comment": "Card round-trip fixtures for the card form (tests/js/cardform.test.mjs, tests/test_schemas.py): every shape the card model allows. Shaped after real cards, with placeholder names and text.",
+ "cards": [
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "style": [
+      {
+       "--chip-bg": "#555555",
+       "color": "#ffffff"
+      },
+      {
+       "--chip-bg": "#1e7d32",
+       "when": "data[0].result == 'succeeded'"
+      },
+      {
+       "--chip-bg": "#b3261e",
+       "when": "data[0].result == 'failed'"
+      },
+      {
+       "--chip-bg": "#a66a00",
+       "when": "data[0].result == 'partiallySucceeded'"
+      },
+      {
+       "--chip-bg": "#555555",
+       "when": "data[0].result == 'canceled'"
+      }
+     ],
+     "text": "latest: {{data[0].result|default:'running'}}",
+     "when": "data[0]"
+    }
+   ],
+   "focused": {
+    "options": {
+     "columns": [
+      {
+       "key": "state",
+       "label": "",
+       "type": "status"
+      },
+      {
+       "key": "pipeline",
+       "label": "Pipeline"
+      },
+      {
+       "key": "branch",
+       "label": "Branch"
+      },
+      {
+       "key": "who",
+       "label": "Who",
+       "type": "avatar"
+      },
+      {
+       "key": "when",
+       "label": "When",
+       "type": "ago"
+      }
+     ],
+     "header": true
+    }
+   },
+   "id": "builds",
+   "items": {
+    "detail": "Stage: **{{item.failure.stage|default:'?'}}**\n\n{{item.failure.text}}",
+    "on": [
+     {
+      "do": "expand",
+      "gesture": "tap",
+      "when": "card.focused && item.failure"
+     },
+     {
+      "do": {
+       "open": "{{item.url}}"
+      },
+      "gesture": "tap",
+      "when": "card.focused && !item.failure"
+     },
+     {
+      "do": {
+       "menu": "build-menu"
+      },
+      "gesture": "longpress",
+      "when": "card.focused"
+     }
+    ]
+   },
+   "options": {
+    "columns": [
+     {
+      "key": "state",
+      "label": "",
+      "type": "status"
+     },
+     {
+      "key": "pipeline",
+      "label": "Pipeline"
+     },
+     {
+      "key": "branch",
+      "label": "Branch"
+     },
+     {
+      "drop": 1,
+      "key": "who",
+      "label": "Who",
+      "type": "avatar"
+     },
+     {
+      "drop": 2,
+      "key": "when",
+      "label": "When",
+      "type": "ago"
+     }
+    ],
+    "header": false
+   },
+   "size": "w",
+   "source": "builds",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error'"
+    }
+   ],
+   "title": "Builds",
+   "view": "table"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "{{data|count}}"
+    }
+   ],
+   "id": "assigned",
+   "on": [
+    {
+     "do": {
+      "open": "{{item.url}}"
+     },
+     "gesture": "tap",
+     "when": "card.focused && item"
+    }
+   ],
+   "options": {
+    "empty": "Nothing assigned"
+   },
+   "source": "assigned",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error'"
+    }
+   ],
+   "title": "Assigned items",
+   "view": "list"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "spot"
+    }
+   ],
+   "focus": "magnify",
+   "id": "btc",
+   "source": "btc",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error'"
+    }
+   ],
+   "title": "Bitcoin",
+   "view": "bignum"
+  },
+  {
+   "id": "agenda",
+   "items": {
+    "detail": "[{{item.url_label}}]({{item.url}}) ∙ {{item.time}} ∙ {{item.where|default:'no location'}}  \n**Organizer:** {{item.organizer.name}} ∙ {{item.organizer.email}}  \n**Invitees ({{item.attendees|count}}):**  \n{{item.attendees_text|default:'none'|breaks}}\n\n{{item.notes|breaks}}",
+    "on": [
+     {
+      "do": "expand",
+      "gesture": "tap",
+      "when": "card.focused"
+     },
+     {
+      "do": {
+       "open": "{{item.url}}"
+      },
+      "gesture": "longpress",
+      "when": "card.focused"
+     }
+    ]
+   },
+   "options": {
+    "columns": [
+     {
+      "colors": {
+       "now": "var(--accent)",
+       "past": "var(--muted)",
+       "upcoming": "var(--muted)"
+      },
+      "icons": {
+       "now": "circle-half",
+       "past": "circle-check",
+       "upcoming": "circle"
+      },
+      "key": "state",
+      "label": "",
+      "type": "icon"
+     },
+     {
+      "key": "time",
+      "nowrap": true
+     },
+     {
+      "ellipsis": true,
+      "key": "subject",
+      "strong": true
+     },
+     {
+      "icons": {
+       "false": "users",
+       "true": "video"
+      },
+      "key": "online",
+      "label": "",
+      "type": "icon"
+     }
+    ],
+    "empty": "No more meetings today",
+    "header": false
+   },
+   "source": "agenda",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error'"
+    }
+   ],
+   "title": "Today ∙ {{data.count}}",
+   "view": "table"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "style": {
+      "--chip-bg": "var(--warn)"
+     },
+     "text": "{{data.needs_you}} need you",
+     "when": "data.needs_you > 0"
+    }
+   ],
+   "cues": {
+    "mode": "advanced",
+    "rules": [
+     {
+      "highlight": {
+       "for": "10s",
+       "style": "pulse"
+      },
+      "sound": "ping",
+      "when": "row.state == 'needs-you' && (change.kind == 'added' || 'state' in change.fields)"
+     },
+     {
+      "highlight": {
+       "for": "10s",
+       "style": "pulse"
+      },
+      "sound": "ping",
+      "when": "row.state == 'idle' && 'state' in change.fields"
+     }
+    ]
+   },
+   "focused": {
+    "options": {
+     "columns": [
+      {
+       "key": "status",
+       "label": "",
+       "type": "status"
+      },
+      {
+       "key": "name",
+       "label": "Name",
+       "strong": true
+      },
+      {
+       "key": "project",
+       "label": "Project"
+      },
+      {
+       "key": "host",
+       "label": "Host"
+      },
+      {
+       "icons": {
+        "cli": "",
+        "rc": "rc"
+       },
+       "key": "via",
+       "label": "",
+       "type": "icon"
+      },
+      {
+       "key": "updated",
+       "label": "Updated",
+       "nowrap": true,
+       "type": "ago"
+      }
+     ],
+     "header": true
+    }
+   },
+   "id": "sessions",
+   "items": {
+    "detail": "{{item.last_text}}",
+    "on": [
+     {
+      "do": "expand",
+      "gesture": "tap",
+      "when": "card.focused"
+     }
+    ]
+   },
+   "options": {
+    "columns": [
+     {
+      "key": "status",
+      "label": "",
+      "type": "status"
+     },
+     {
+      "ellipsis": true,
+      "key": "name",
+      "strong": true
+     },
+     {
+      "drop": true,
+      "key": "host"
+     },
+     {
+      "icons": {
+       "cli": "",
+       "rc": "rc"
+      },
+      "key": "via",
+      "label": "",
+      "type": "icon"
+     },
+     {
+      "key": "updated",
+      "nowrap": true,
+      "type": "ago"
+     }
+    ],
+    "header": false,
+    "sort": [
+     {
+      "as": "time",
+      "by": "updated",
+      "desc": true
+     }
+    ]
+   },
+   "size": "t",
+   "source": "sessions-all",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error' || data.failed > 0"
+    }
+   ],
+   "title": "Sessions · {{data.total}}",
+   "view": "table"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "top"
+    }
+   ],
+   "id": "hn",
+   "on": [
+    {
+     "do": {
+      "open": "{{data.link}}"
+     },
+     "gesture": "tap",
+     "when": "card.focused"
+    }
+   ],
+   "options": {
+    "format": "markdown",
+    "template": "**{{data.title}}**\n\n{{data.score}} points by {{data.by}}, {{data.comments}} comments"
+   },
+   "size": "w",
+   "source": "hn",
+   "title": "Hacker News",
+   "view": "template"
+  },
+  {
+   "focus": "magnify",
+   "id": "iss",
+   "options": {
+    "format": "markdown",
+    "template": "**{{data.lat|round:2}}, {{data.lon|round:2}}**\n\n{{data.alt_km|round:0}} km up, {{data.kmh|round:0}} km/h"
+   },
+   "source": "iss",
+   "title": "ISS",
+   "view": "template"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "{{data.total}}"
+    }
+   ],
+   "focused": {
+    "options": {
+     "columns": [
+      {
+       "key": "status",
+       "label": "Status"
+      },
+      {
+       "key": "key",
+       "label": "Key",
+       "nowrap": true,
+       "strong": true
+      },
+      {
+       "key": "title",
+       "label": "Summary"
+      },
+      {
+       "key": "updated",
+       "label": "Updated",
+       "type": "ago"
+      }
+     ],
+     "header": true
+    }
+   },
+   "id": "tickets",
+   "items": {
+    "on": [
+     {
+      "do": {
+       "open": "{{item.url}}"
+      },
+      "gesture": "tap",
+      "when": "card.focused"
+     },
+     {
+      "do": {
+       "menu": "ticket-menu"
+      },
+      "gesture": "longpress",
+      "when": "card.focused"
+     }
+    ]
+   },
+   "options": {
+    "columns": [
+     {
+      "colors": {
+       "done": "var(--ok)",
+       "indeterminate": "var(--accent)",
+       "new": "var(--muted)"
+      },
+      "icons": {
+       "done": "circle-check",
+       "indeterminate": "circle-half",
+       "new": "circle"
+      },
+      "key": "category",
+      "type": "icon"
+     },
+     {
+      "key": "key",
+      "strong": true
+     },
+     {
+      "ellipsis": true,
+      "key": "title"
+     }
+    ],
+    "header": false
+   },
+   "size": "t",
+   "source": "tickets",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error'"
+    }
+   ],
+   "title": "Tickets",
+   "view": "table"
+  },
+  {
+   "focus": "magnify",
+   "id": "joke",
+   "on": [
+    {
+     "do": [
+      "refresh",
+      {
+       "toast": "Fetching another joke"
+      }
+     ],
+     "gesture": "tap",
+     "when": "card.focused"
+    }
+   ],
+   "source": "joke",
+   "title": "Dad joke",
+   "view": "text"
+  },
+  {
+   "focus": "magnify",
+   "id": "load",
+   "options": {
+    "format": "markdown",
+    "template": "**{{data}}**\n\n1, 5 and 15 min, running/total tasks, last pid"
+   },
+   "source": "load",
+   "title": "Load average",
+   "view": "template"
+  },
+  {
+   "id": "log",
+   "options": {
+    "maxLines": 40
+   },
+   "size": "w",
+   "source": "log",
+   "title": "Server log",
+   "view": "logtail"
+  },
+  {
+   "focused": {
+    "options": {
+     "divider": true,
+     "each": "data.sources",
+     "section": {
+      "data": "item.items",
+      "empty": "Nothing unread",
+      "header": "**{{item.label}}** ∙ {{item.count}}",
+      "options": {
+       "columns": [
+        {
+         "do": {
+          "action": "mark-done",
+          "args": {
+           "id": "{{item.id}}",
+           "kind": "{{item.kind}}"
+          }
+         },
+         "icon": "check",
+         "label": "Mark done",
+         "type": "action"
+        },
+        {
+         "key": "at",
+         "nowrap": true,
+         "type": "ago"
+        },
+        {
+         "fallback": "chat",
+         "icons": {
+          "channel": "hash",
+          "email": "mail",
+          "group": "users",
+          "meeting": "video",
+          "oneOnOne": "user"
+         },
+         "key": "kind",
+         "type": "icon"
+        },
+        {
+         "key": "from",
+         "strong": true,
+         "sub": "context"
+        },
+        {
+         "key": "text",
+         "lines": 3
+        }
+       ],
+       "header": false,
+       "sort": {
+        "as": "time",
+        "by": "at",
+        "desc": true
+       }
+      },
+      "view": "table"
+     }
+    },
+    "view": "stack"
+   },
+   "id": "unread",
+   "items": {
+    "on": [
+     {
+      "do": {
+       "open": "{{item.url}}"
+      },
+      "gesture": "tap",
+      "when": "card.focused"
+     }
+    ]
+   },
+   "options": {
+    "each": "data.sources"
+   },
+   "source": "unread",
+   "style": [
+    {
+     "--card-bg": "#4a1d1d",
+     "when": "source.state == 'error'"
+    }
+   ],
+   "title": "Unread",
+   "view": "counters"
+  },
+  {
+   "id": "photos",
+   "options": {
+    "duration": "1.2s",
+    "fit": "contain",
+    "interval": "20s",
+    "letterbox": "blur"
+   },
+   "size": "l",
+   "source": "photos",
+   "title": "Photos",
+   "view": "slideshow"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "{{data|count}}"
+    }
+   ],
+   "id": "today",
+   "on": [
+    {
+     "do": {
+      "action": "toggle",
+      "args": {
+       "id": "{{item.id}}",
+       "text": "{{item.text}}"
+      }
+     },
+     "gesture": "tap",
+     "when": "card.focused && item"
+    }
+   ],
+   "options": {
+    "checklist": true,
+    "empty": "Nothing today"
+   },
+   "source": "today",
+   "title": "Chores",
+   "view": "list"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "{{data|count}}"
+    }
+   ],
+   "id": "todo",
+   "on": [
+    {
+     "do": {
+      "action": "toggle",
+      "args": {
+       "id": "{{item.id}}",
+       "text": "{{item.text}}"
+      }
+     },
+     "gesture": "tap",
+     "when": "card.focused && item"
+    }
+   ],
+   "options": {
+    "checklist": true,
+    "empty": "Nothing to do"
+   },
+   "size": "t",
+   "source": "todo",
+   "title": "Todo",
+   "view": "list"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "now"
+    }
+   ],
+   "focus": "magnify",
+   "id": "weather",
+   "options": {
+    "format": "markdown",
+    "template": "# {{data.temp|round:0}}°F\n\nwind {{data.wind|round:0}} mph"
+   },
+   "source": "weather",
+   "style": [
+    {
+     "--card-bg": "#1d3a6b",
+     "when": "data.temp < 50"
+    }
+   ],
+   "title": "Denver",
+   "view": "template"
+  },
+  {
+   "chips": [
+    {
+     "corner": "tr",
+     "text": "°F",
+     "when": "!ui.celsius"
+    },
+    {
+     "corner": "tr",
+     "text": "°C",
+     "when": "ui.celsius"
+    }
+   ],
+   "focus": "magnify",
+   "id": "world",
+   "on": [
+    {
+     "do": {
+      "toggle": "celsius"
+     },
+     "gesture": {
+      "type": "tap",
+      "zone": "card-tr"
+     }
+    }
+   ],
+   "options": {
+    "showDate": false,
+    "showLocal": false,
+    "zones": [
+     {
+      "extra": [
+       "{{data[0].current.temperature_2m|round:0}}°F",
+       {
+        "value": "{{data[0].current.temperature_2m|celsius|round:0}}°C",
+        "when": "ui.celsius"
+       }
+      ],
+      "label": "Denver",
+      "tz": "America/Denver"
+     },
+     {
+      "extra": [
+       "{{data[1].current.temperature_2m|round:0}}°F",
+       {
+        "value": "{{data[1].current.temperature_2m|celsius|round:0}}°C",
+        "when": "ui.celsius"
+       }
+      ],
+      "label": "Nairobi",
+      "tz": "Asia/Nairobi"
+     },
+     {
+      "extra": [
+       "{{data[2].current.temperature_2m|round:0}}°F",
+       {
+        "value": "{{data[2].current.temperature_2m|celsius|round:0}}°C",
+        "when": "ui.celsius"
+       }
+      ],
+      "label": "Lisbon",
+      "tz": "Europe/Lisbon"
+     }
+    ]
+   },
+   "source": "city-weather",
+   "title": "World",
+   "view": "clock"
+  },
+  {
+   "id": "claude",
+   "source": "claude",
+   "view": "claude"
+  },
+  {
+   "id": "week",
+   "source": "agenda-week",
+   "title": "This week ∙ {{data.count}}",
+   "view": "stack",
+   "options": {
+    "each": "data.days",
+    "section": {
+     "header": "**{{item.label}}** ∙ {{item.count}}",
+     "view": "table",
+     "data": "item.items",
+     "empty": "No meetings",
+     "options": {
+      "header": false,
+      "columns": [
+       {
+        "key": "time",
+        "nowrap": true
+       },
+       {
+        "key": "subject",
+        "strong": true,
+        "ellipsis": true
+       }
+      ]
+     }
+    }
+   },
+   "items": {
+    "detail": "{{item.notes}}",
+    "expandMany": true,
+    "on": [
+     {
+      "gesture": "tap",
+      "when": "card.focused",
+      "do": "expand"
+     }
+    ]
+   }
+  },
+  {
+   "id": "month",
+   "source": "agenda-month",
+   "title": "This month",
+   "view": "calendar",
+   "options": {
+    "maxPerDay": 3,
+    "weekStart": "sun",
+    "titles": false
+   }
+  },
+  {
+   "id": "people",
+   "source": "people",
+   "view": "table",
+   "title": "People",
+   "options": {
+    "columns": [
+     "name",
+     {
+      "key": "since",
+      "type": "ago"
+     },
+     {
+      "key": "who",
+      "type": "avatar",
+      "label": "",
+      "lines": 2,
+      "sub": "team"
+     }
+    ],
+    "sort": [
+     {
+      "by": "needs_you",
+      "desc": true
+     },
+     {
+      "by": "since",
+      "desc": true,
+      "as": "time"
+     }
+    ]
+   },
+   "focus": false,
+   "visible": [
+    true,
+    {
+     "when": "time.hour >= 22",
+     "value": false
+    }
+   ]
+  },
+  {
+   "id": "counts",
+   "source": "counts",
+   "view": "counters",
+   "title": "Counts",
+   "options": {
+    "items": [
+     {
+      "icon": "chat",
+      "value": "{{data.chat.count}}",
+      "label": "Chat"
+     },
+     {
+      "icon": "✉",
+      "value": "{{data.mail.count}}",
+      "label": "Mail",
+      "when": "data.mail"
+     }
+    ],
+    "labels": true,
+    "abbreviate": false,
+    "zero": "hide"
+   },
+   "cues": {
+    "on": "added",
+    "watch": [
+     "count"
+    ],
+    "sound": "chime",
+    "highlight": {
+     "style": "tint",
+     "for": 90
+    },
+    "toast": "{{row.label}} {{row.count}}"
+   }
+  },
+  {
+   "id": "each-tiles",
+   "source": "counts",
+   "view": "counters",
+   "options": {
+    "each": "data.sources",
+    "tile": {
+     "icon": "{{item.icon}}",
+     "value": "{{item.n}}",
+     "label": "{{item.name}}",
+     "when": "item.n > 0"
+    }
+   }
+  },
+  {
+   "id": "stats",
+   "source": "stats",
+   "view": "kv",
+   "options": {
+    "rows": [
+     {
+      "label": "Teams",
+      "key": "teams.count"
+     },
+     {
+      "key": "mail"
+     }
+    ],
+    "big": true
+   },
+   "chips": [
+    {
+     "corner": "bl",
+     "text": "kv",
+     "icon": "star",
+     "name": "kind",
+     "when": "data"
+    }
+   ]
+  },
+  {
+   "id": "clock2",
+   "view": "clock",
+   "options": {
+    "zones": [
+     {
+      "label": "Here",
+      "tz": "Europe/Oslo",
+      "extra": "{{data.t}}°"
+     },
+     {
+      "tz": "UTC"
+     }
+    ],
+    "format": "%H:%M:%S",
+    "hint": false
+   }
+  },
+  {
+   "id": "chart",
+   "source": "chart",
+   "view": "image",
+   "options": {
+    "fit": "scale-down",
+    "letterbox": "transparent"
+   }
+  },
+  {
+   "id": "spark",
+   "source": "load",
+   "view": "sparkline",
+   "options": {
+    "showValue": false,
+    "unit": "%",
+    "strokeWidth": 1.5
+   }
+  },
+  {
+   "id": "page",
+   "source": "page",
+   "view": "html",
+   "title": "Page"
+  },
+  {
+   "id": "tail",
+   "source": "log",
+   "view": "logtail",
+   "options": {
+    "maxLines": 500
+   },
+   "unknownKey": {
+    "kept": [
+     1,
+     2
+    ]
+   }
+  },
+  {
+   "id": "note",
+   "source": "note",
+   "view": "text",
+   "options": {
+    "format": "markdown"
+   },
+   "title": "Note",
+   "focused": {
+    "view": "template",
+    "options": {
+     "template": "# {{data}}"
+    },
+    "title": "Note (focused)"
+   }
+  },
+  {
+   "id": "frame",
+   "view": "slideshow",
+   "source": "photos",
+   "options": {
+    "fit": "contain",
+    "letterbox": "black",
+    "order": "shuffle",
+    "transition": "none",
+    "caption": "{{item.name}}",
+    "interval": 30
+   }
+  }
+ ]
+}

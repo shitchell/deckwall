@@ -47,15 +47,23 @@
 // plugin list rebuilds only its placeholder; a map-key rename made by the blur of a
 // press inside the form re-renders after that press's click.
 // WIDGETS: the shared editors (expr, template, rule, mergeRule, action, sourceAction,
-// gesture, icon, sort) live in editors.js; build() hands them `host` (makeHost below).
+// gesture, icon, sort, boolOrNumber) live in editors.js, the card form's (cues, overlay)
+// in cardeditor.js; build() hands them `host` (below).
+// REFS: a schema's root `defs` ({name: node}) are what `ref` nodes stand for; `{key}` in
+// a ref's name reads that key of the holding object (refRoot: else the root's), so a
+// card's options form follows its view. An object with `shorthand` keeps a string
+// value a string (a table column "key"). Leaves under an `overlay` that are unset show
+// the root object's value at the same path (the card's, under `focused`).
 import * as registry from './registry.js';
 import { matches } from './expr.js';
 import * as editors from './editors.js';
+import * as cardEditors from './cardeditor.js';
 
 const LEAF_TYPES = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'rule', 'json', 'string'];
 const PICKER_TYPES = ['node', 'plugin', 'source', 'album', 'dashboard', 'theme', 'card', 'menu'];
-const STRUCT_TYPES = ['object', 'list', 'map', 'oneOf', 'pluginOptions'];
-export const TYPES = [...LEAF_TYPES, ...PICKER_TYPES, ...STRUCT_TYPES, ...editors.WIDGET_TYPES.filter((t) => !LEAF_TYPES.includes(t))];
+const STRUCT_TYPES = ['object', 'list', 'map', 'oneOf', 'pluginOptions', 'ref'];
+export const TYPES = [...LEAF_TYPES, ...PICKER_TYPES, ...STRUCT_TYPES, ...editors.WIDGET_TYPES.filter((t) => !LEAF_TYPES.includes(t)),
+  ...cardEditors.CARD_WIDGET_TYPES];
 const OPTION_TYPES = ['bool', 'number', 'string', 'select', 'duration', 'json', 'list'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -155,12 +163,14 @@ export function optionsSchema(options) {
 function fits(node, v) {
   if (v === undefined || v === null) return true;
   switch (node.type) {
-    case 'object': case 'map': case 'oneOf': case 'pluginOptions': return isObj(v);
+    case 'object': return isObj(v) || (!!node.shorthand && typeof v === 'string');
+    case 'map': case 'oneOf': case 'pluginOptions': case 'cues': case 'overlay': case 'cueHighlight': return isObj(v);
     case 'list': return Array.isArray(v);
     case 'number': return typeof v === 'number';
     case 'bool': return typeof v === 'boolean';
+    case 'boolOrNumber': return typeof v === 'boolean' || typeof v === 'number';
     case 'duration': return typeof v === 'string' || typeof v === 'number';
-    case 'select': return typeof v === 'string' || typeof v === 'number';
+    case 'select': return typeof v === 'string' || typeof v === 'number' || (typeof v === 'boolean' && (node.options || []).some((o) => o.value === v));
     case 'json': return true;
     case 'rule': return !node.of || Array.isArray(v) || editors.isRuleObject(v, node.of) || fits(node.of, v);
     case 'action': return typeof v === 'string' || isObj(v) || Array.isArray(v);
@@ -187,11 +197,13 @@ function blank(node) {
 }
 
 export function schemaForm(schema, value, { onChange = () => {}, context = {} } = {}) {
+  const defs = isObj(schema.defs) ? schema.defs : {};
   let state = isObj(value) ? clone(value) : {};
   let fields = new Map(); // path -> {setError(msg)}
   let conds = []; // [{node: element, expr, holder(), path, label}]
   let checks = []; // [{node, path, label, problem()}]: inputs that can hold a rejected edit
   let watchers = []; // run after every edit (the widgets' "now" marks)
+  let overlays = []; // paths of `overlay` nodes (their leaves show the base object's values)
   let gen = 0; // render generation (a late plugin list re-renders only its own)
   const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
   const open = new Set(); // folds open across re-renders
@@ -260,6 +272,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     conds = [];
     checks = [];
     watchers = [];
+    overlays = [];
     top.hidden = true;
     top.replaceChildren();
     body.replaceChildren(build(schema, [], { root: true }));
@@ -268,7 +281,9 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
 
   // ---------------------------------------------------------------- dispatch
 
-  function build(node, path, opt = {}) {
+  function build(node0, path, opt = {}) {
+    const node = deref(node0, path);
+    if (node.type === 'ref') return refMissing(node, path);
     const get = () => (path.length ? getIn(state, path) : state);
     const v = get();
     if (!fits(node, v)) return misfit(node, path, v);
@@ -289,14 +304,71 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       case 'gestureSpec': return editors.gestureSpecWidget(host, node, path, opt);
       case 'sort': return editors.sortWidget(host, node, path, opt);
       case 'code': return editors.codeWidget(host, node, path, opt);
+      case 'boolOrNumber': return editors.boolOrNumberWidget(host, node, path, opt);
+      case 'cues': return cardEditors.cuesWidget(host, node, path, opt);
+      case 'overlay':
+        overlays.push(path);
+        return cardEditors.overlayWidget(host, node, path, opt);
+      case 'cueHighlight': return cardEditors.cueHighlightWidget(host, node, path, opt);
       default: return leaf(node, path, opt);
     }
+  }
+
+  /**
+   * A `ref` node -> its def, with the ref node's own keys (label, help, showIf…) on top.
+   * `{key}` in the name reads that key of the object holding the field (with refRoot,
+   * the root object's when unset there). Unresolvable: the ref node with `missing` set.
+   */
+  function deref(node, path) {
+    if (!node || node.type !== 'ref') return node;
+    const parent = path.slice(0, -1);
+    const holder = parent.length ? getIn(state, parent) : state;
+    let missing = null;
+    const name = String(node.ref ?? '').replace(/\{(\w+)\}/g, (_, k) => {
+      let v = isObj(holder) ? holder[k] : undefined;
+      if ((v === undefined || v === '') && node.refRoot) v = state[k];
+      if (typeof v !== 'string' || v === '') {
+        missing = missing || { key: k };
+        return '';
+      }
+      return v;
+    });
+    if (missing) return { ...node, missing };
+    if (!has(defs, name)) {
+      const m = /\{(\w+)\}/.exec(String(node.ref));
+      return { ...node, missing: m ? { key: m[1], value: name } : { def: name } };
+    }
+    const { type: _t, ref: _r, refRoot: _rr, ...over } = node;
+    return { ...defs[name], ...over };
+  }
+
+  /** A ref that can't be resolved (no key yet, no def): its value as JSON, with why. */
+  function refMissing(node, path) {
+    const m = node.missing || {};
+    const v = getIn(state, path);
+    if (m.key && !m.value && v === undefined) {
+      return el('div', { class: 'field sf-ref-missing', 'data-path': pathStr(path) },
+        el('div', { class: 'field-label', text: node.label || String(path[path.length - 1] ?? '') }),
+        el('div', { class: 'sf-note', text: `Pick a ${m.key} to see these.` }));
+    }
+    const f = leaf({ type: 'json', label: node.label, help: node.help }, path, { label: node.label ?? String(path[path.length - 1]) });
+    f.classList.add('sf-ref-missing');
+    let why = 'No form for this. Edit it as JSON.';
+    if (m.key && m.value !== undefined) {
+      const val = m.value.split('.').pop();
+      why = `No form for ${m.key} "${val}". Edit it as JSON.`;
+    } else if (m.key) {
+      why = `Pick a ${m.key} to see these as fields. Until then, edit them as JSON.`;
+    }
+    f.append(el('div', { class: 'sf-note', text: why }));
+    return f;
   }
 
   // The toolkit the widgets in editors.js build with (see its header).
   const host = {
     context,
     get: (path) => (path.length ? getIn(state, path) : state),
+    root: () => state,
     set: (path, v) => (path.length ? setIn(state, path, v) : (state = isObj(v) ? v : {})),
     emit: () => emit(),
     render: () => render(),
@@ -348,6 +420,16 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     let type = node.type;
     let options = node.options;
     let def = node.default === undefined ? null : node.default;
+    // Unset inside an overlay: a switch shows the base value; a select offers it as its
+    // empty choice ("Same as the card (Table)").
+    const inh = v === undefined && !opt.onValue ? inherited(path) : undefined;
+    let inhLabel = null;
+    if (inh !== undefined && type === 'bool' && typeof inh === 'boolean') def = inh;
+    if (inh !== undefined && type === 'select' && ['string', 'number', 'boolean'].includes(typeof inh)) {
+      const o = (options || []).find((x) => x.value === inh);
+      inhLabel = `${node.placeholder || "The card's"} (${o ? o.label : String(inh)})`;
+      def = null;
+    }
     if (PICKER_TYPES.includes(type)) {
       const picked = pickerChoices(node);
       if (isPromise(picked)) return loading(node, path, picked, 'Loading…', () => leaf(node, path, opt));
@@ -360,8 +442,17 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       }
       def = null;
     }
+    // A select whose options hold booleans (focus: false): the <select> sees tokens.
+    let decode = (x) => x;
+    if (type === 'select' && options.some((o) => typeof o.value === 'boolean')) {
+      const enc = (x) => (typeof x === 'boolean' ? `#${x}` : x);
+      options = options.map((o) => ({ ...o, value: enc(o.value) }));
+      if (def !== null) def = enc(def);
+      v = enc(v);
+      decode = (x) => (x === '#true' ? true : x === '#false' ? false : x);
+    }
     if (type === 'select' && def === null) {
-      const none = node.type === 'node' ? 'This node' : node.placeholder || '—';
+      const none = inhLabel || (node.type === 'node' ? 'This node' : node.placeholder || '—');
       if (!options.some((o) => o.value === '')) options = [{ value: '', label: none }, ...options];
       if (v === undefined || v === null) v = '';
     }
@@ -370,12 +461,14 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       default: def, help: node.help, options, min: node.min, max: node.max, step: node.step,
       unit: node.unit, units: node.units, level: node.level || 'basic',
     };
-    const field = registry.control(entry, v, (nv, { final }) => {
+    const field = registry.control(entry, v, (nv0, { final }) => {
+      let nv = decode(nv0);
+      if (node.blank && type === 'string' && nv === null) nv = ''; // emptied: "" (e.g. a nameless header)
       let out = nv;
       if (opt.onValue) return opt.onValue(nv, final);
       if (!opt.inContainer && !node.keep) {
         if (nv === null && !node.nullable) out = undefined;
-        else if (nv === '' && type !== 'json' && !(typeof node.default === 'string' && node.default !== '')) out = undefined;
+        else if (nv === '' && type !== 'json' && !node.blank && !(typeof node.default === 'string' && node.default !== '')) out = undefined;
       } else if (nv === null && type !== 'json' && type !== 'rule' && type !== 'number' && !node.nullable) {
         out = ''; // an emptied text in a list/map row stays a (blank) string
       }
@@ -384,6 +477,10 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (final && node.rerender) render();
     }, opt.controlOpts);
     field.setAttribute('data-path', p);
+    if (node.readOnly) {
+      field.classList.add('sf-readonly');
+      for (const tag of ['input', 'select', 'textarea']) for (const i of field.querySelectorAll(tag)) i.disabled = true;
+    }
     // A required (or `keep`) field holding "" — emptied, or seeded by a widget — is a
     // rejected edit too, as is "" in a typed rule row (opt.noEmpty); an absent key is
     // left to the server.
@@ -409,6 +506,21 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       },
     });
     return field;
+  }
+
+  /**
+   * The value an unset leaf inside an `overlay` shows through: the root object's value at
+   * the same path without the overlay's key (focused.options.header -> options.header),
+   * as the deep merge would. Not through a list (lists replace whole).
+   */
+  function inherited(path) {
+    for (const pre of overlays) {
+      if (path.length <= pre.length || !pre.every((k, i) => path[i] === k)) continue;
+      const rest = path.slice(pre.length);
+      if (rest.some((k) => typeof k === 'number')) return undefined;
+      return getIn(state, [...pre.slice(0, -1), ...rest]);
+    }
+    return undefined;
   }
 
   /** A value of the wrong shape: a JSON leaf, so it is shown and kept as is. */
@@ -500,7 +612,29 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     return fold(path, `Other fields (${keys.length})`, [field], 'sf-other');
   }
 
+  /**
+   * An object node with `shorthand` whose value is a string (a table column "key"): one
+   * field for the string, kept a string, and "More options…" to make it an object.
+   */
+  function shorthand(node, path, opt) {
+    const sub = node.fields[node.shorthand] || { type: 'string' };
+    const label = opt.label || legend(node, String(path[path.length - 1] ?? ''));
+    const f = leaf({ ...sub, label }, path, { inContainer: true, label });
+    const box = el('div', { class: 'sf-shorthand', 'data-shorthand': pathStr(path) }, f,
+      el('button', {
+        type: 'button', class: 'sf-btn sf-more', text: 'More options…', title: `${label}: more options`, 'aria-label': `${label}: more options`,
+        onclick: () => {
+          const cur = getIn(state, path);
+          setIn(state, path, typeof cur === 'string' ? { [node.shorthand]: cur } : cur);
+          render();
+          emit();
+        },
+      }));
+    return box;
+  }
+
   function object(node, path, opt) {
+    if (node.shorthand && typeof getIn(state, path) === 'string') return shorthand(node, path, opt);
     const box = el(opt.root ? 'div' : 'fieldset', { class: 'sf-object', 'data-path': pathStr(path) });
     if (!opt.root) box.append(el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1] ?? '')) }));
     if (node.required && !opt.root) box.classList.add('required');
@@ -593,7 +727,8 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     };
     const rows = el('div', { class: 'sf-rows' });
     arr.forEach((_, i) => {
-      const item = { ...node.item, label: `${node.item.label || 'Item'} ${i + 1}` };
+      const it = deref(node.item, [...path, i]);
+      const item = { ...it, label: `${it.label || 'Item'} ${i + 1}` };
       rows.append(el('div', { class: 'sf-row', 'data-index': String(i) },
         el('div', { class: 'sf-row-body' }, build(item, [...path, i], { inContainer: true, label: item.label })),
         rowButtons(
@@ -603,7 +738,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     });
     if (!arr.length) rows.append(el('div', { class: 'sf-note sf-empty', text: 'None yet.' }));
     box.append(rows, el('button', {
-      type: 'button', class: 'sf-btn sf-add', text: node.addLabel || 'Add', onclick: change((a) => a.push(blank(node.item))),
+      type: 'button', class: 'sf-btn sf-add', text: node.addLabel || 'Add', onclick: change((a) => a.push(blank(deref(node.item, [...path, a.length])))),
     }));
     return box;
   }
@@ -742,7 +877,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
  */
 export function schemaField(schema, value, { onChange = () => {}, context = {} } = {}) {
   const wrap = (v) => (v === undefined ? {} : { value: v });
-  const form = schemaForm({ type: 'object', fields: { value: schema } }, wrap(value), {
+  const form = schemaForm({ type: 'object', fields: { value: schema }, defs: schema.defs }, wrap(value), {
     context, onChange: (o) => onChange(o.value),
   });
   return {

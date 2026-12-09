@@ -23,11 +23,16 @@ Every node has a `type`. These keys work on any node:
 | `placeholder` | the input's placeholder text |
 | `nullable` | `true`: `null` is a value; otherwise an emptied field removes its key (a string whose `default` is non-empty keeps `""`) |
 | `default` | the value shown while the key is unset (a select's must be one of its options) |
+| `readOnly` | `true`: shown but not editable (a card's `id`) |
 | `$comment` | ignored |
 
 No other keys are allowed (a typo like `lable` or `showif` fails the checks), except
 each type's own: `options` (`select`, `font`), `min`/`max`/`step`/`unit` (`number`),
-`units`/`min`/`max`/`step` (`size`), `of`/`choices` (`rule`) and the structural keys below.
+`units`/`min`/`max`/`step` (`size`), `of`/`choices` (`rule`), `blank` (`string`: an
+emptied field stores `""` instead of removing its key, e.g. a nameless table header),
+`multiline` (`template`: always a text box), `numberLabel`/`min`/`max`/`step`
+(`boolOrNumber`) and the structural keys below. A file's root may also carry `defs`
+(below).
 A registry entry of type `rule` may carry a `schema` (one node of this format) naming the
 shared editor the settings page uses for it (`spec/registry.json`).
 
@@ -41,6 +46,9 @@ The registry's types, rendered by `registry.control()` with the same fields (`de
 - `rule`: see [shared editors](#shared-editors).
 - `json` is the last resort, never for a required path when anything else fits. An
   unset one with no `default` is an empty box.
+- A `select`'s option values may be booleans (a card's `focus`: `"expand"`,
+  `"magnify"` or `false`); the value saved is the boolean, not a string. A value that
+  isn't among the options shows as "Custom: …" and is kept.
 - A value that doesn't fit its leaf (a list where a string is expected) is shown as JSON
   in place, so it is never lost or mangled.
 
@@ -69,6 +77,7 @@ browser's `when` context; without one they don't show).
 | `sourceAction` | a source's action: `{builtin}`, a request `{url, method?, headers?, body?}` or `{plugin}`, each with an optional `refresh` | a kind select, then that kind's fields |
 | `gesture` | gesture rules: a list of `{gesture, when?, do}` | rows of the gesture (type; direction for swipe and circle; starting zone; fingers for swipe; `"tap"` stays a string when nothing else is set), a `when` with an "Add a condition…" list (on a card, nothing focused, from an edge, …) and the `do` (`action`) |
 | `code` | a string (e.g. the `js` action's code) | a multi-line text box: no trim, no template check, no preview |
+| `boolOrNumber` | `true`, or a number in its place (a table column's `drop`: `true` or a priority) | a switch; while on, an optional number (`numberLabel`); emptied, it is `true` again. Off removes the key; an untouched `false` stays |
 | `icon` | a string | a text field (any text works, e.g. an emoji) and a grid of the built-in icons |
 | `sort` | `{by, desc?, as?}` or a list of them (`spec/sort.md`) | one key's fields, or rows of them; "Add another key" makes a list |
 
@@ -90,10 +99,40 @@ row is `{value}` until a `when` is typed, and `when` is then its first key).
 | `map` | `value: node`, `keyLabel` | an object with free keys (e.g. headers) |
 | `oneOf` | `by` (the discriminator key), `byLabel`, `byHelp`, `variants: {value: {label, help, fields}}` (`fields` required), `fields` (common to every variant) | an object; the select for `by` comes first, then the variant's fields, then the common ones |
 | `pluginOptions` | `plugin` (a sibling key, which must exist, naming the plugin) | an object; the fields come from that plugin's `OPTIONS` (on the source's node), or JSON when the plugin is unknown or its node is offline |
+| `ref` | `ref` (a def name), `refRoot` | whatever the def edits; see [defs and refs](#defs-and-refs) |
+
+An `object` may name a `shorthand` field: a value that is a plain string (a table
+column written `"name"`) is that field alone. It shows as one field and stays a string;
+**More options…** turns it into `{<shorthand>: "name"}`. A new row is an object.
 
 Switching a `oneOf` variant keeps the common fields, the keys the new variant also
 declares and unknown keys, and removes the rest of the old variant's fields (they come
 back if you switch back before saving).
+
+### Defs and refs
+
+A file's root may carry `defs: {name: node}`, and a `{"type": "ref", "ref": "name"}`
+node stands for that def (its own keys, such as `label`, `help`, `showIf` or `level`,
+override the def's). So one structure is written once and used in several places: a
+card's options, its `focused` overlay and a `stack` section all use the per-view
+`options.<view>` defs of `cards.json`.
+
+`{key}` in a ref's name is replaced by that key's value in the object holding the field:
+`"ref": "options.{view}"` next to a `view` field gives the options form of the chosen view
+(make the `view` field `rerender: true`, so the form follows it). With `refRoot: true`, an
+unset key is read from the root object instead (an overlay's view defaults to the
+card's). Until the key is set, the field says "Pick a view…"; a value with no def (an
+unknown view) is shown as JSON. Switching the key keeps the old value's keys: those the
+new def doesn't know show under "Other fields".
+
+### Card widgets
+
+`app/ui/js/cardeditor.js` adds two types for `cards.json`:
+
+| type | value | the editor |
+|---|---|---|
+| `cues` | a card's `cues` ([update cues](../../docs/config.md#update-cues)) | a **Basic** / **Advanced** switch, then **Only these fields** (`watch`, both modes), then Basic's When (`on`), Sound (with a ▶ preview: `context.previewSound`), Highlight (style, then For) and Toast, or Advanced's rule rows (a `when` plus the same effects). Switching to Advanced fills in the compiled rule; back to Basic only when the rules are one rule Basic can show (otherwise a note says why). Each edit sets only its own key, so an untouched `cues` is kept exactly; a card's first cue edit makes a minimal object (`{"sound": "ping"}`). **Remove cues** takes the key out |
+| `overlay` | a sparse object (`fields`, like an `object`) | an object form whose unset fields show the root object's value at the same path (a switch shows the card's `header: false`; a select offers "Same as the card (Table)" as its empty choice), so only what you change is stored. Not through a list: lists replace on the deep merge. A hint says so, **Copy the card's columns** fills the overlay's column list (a table, or a stack's section table) to edit from, and **Remove the overlay** takes the key out |
 
 ## Rejected edits
 
@@ -113,6 +152,12 @@ shows at the top of the form, and so does a message for a field that `showIf` hi
 `tests/test_schemas.py` and `tests/js/schemaform.test.mjs` check every file: it parses,
 uses only known types, levels and keys, every structural node (and variant) has its
 keys, every select has options holding its default, every `showIf` parses and names only
-keys of its object, every `pluginOptions.plugin` names a sibling, and a `rule`'s `of` is
-a leaf, picker, `template`, `icon` or `expr`. `app/registry.py` `lint()` runs the same
+keys of its object, every `pluginOptions.plugin` names a sibling, a `rule`'s `of` is
+a leaf, picker, `template`, `icon` or `expr`, a static `ref` names a def and a `{key}`
+in one names a sibling, a `shorthand` names a field, and `defs` (root only) are checked
+like any node. `tests/js/cardform.test.mjs` also checks that every view has an
+`options.<view>` def holding exactly its `OPTION_KEYS` (exported by each view module,
+and checked against the `o.X` the view's code reads and the `options.X` its header
+documents), and that every card in `examples/demo` and `tests/fixtures/cards.json`
+round-trips through the form untouched and with one field edited. `app/registry.py` `lint()` runs the same
 check on every registry entry's `schema`.

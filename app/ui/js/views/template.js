@@ -4,6 +4,10 @@ import { render as renderTemplate, nowInterval } from '../template.js';
 import { opts } from './util.js';
 import text from './text.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['template', 'format'];
+
 function render(el, data, card, ctx) {
   text.render(el, renderTemplate(opts(card).template ?? '', { data, card, now: ctx?.now ?? Date.now() / 1000 }), card, ctx);
 }

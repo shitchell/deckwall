@@ -8,6 +8,7 @@ every file). A schema only describes a form: validation stays in ``app/config.py
 
 import json
 import os
+import re
 
 from app import expr as _expr
 from app.registry import TYPES as LEAF_TYPES
@@ -25,7 +26,7 @@ PICKER_TYPES = (
     "card",
     "menu",
 )
-STRUCT_TYPES = ("object", "list", "map", "oneOf", "pluginOptions")
+STRUCT_TYPES = ("object", "list", "map", "oneOf", "pluginOptions", "ref")
 # The shared editors (app/ui/js/editors.js); "rule" is also a registry leaf type.
 WIDGET_TYPES = (
     "expr",
@@ -37,8 +38,13 @@ WIDGET_TYPES = (
     "gesture",
     "icon",
     "sort",
+    "boolOrNumber",
 )
-TYPES = tuple(LEAF_TYPES) + PICKER_TYPES + STRUCT_TYPES + WIDGET_TYPES
+# The card form's own widgets (app/ui/js/cardeditor.js).
+CARD_WIDGET_TYPES = ("cues", "overlay")
+TYPES = (
+    tuple(LEAF_TYPES) + PICKER_TYPES + STRUCT_TYPES + WIDGET_TYPES + CARD_WIDGET_TYPES
+)
 LEVELS = ("basic", "advanced")
 # What a rule's `of` (the type of each value) may be.
 RULE_OF_TYPES = (
@@ -85,6 +91,7 @@ COMMON_KEYS = (
     "placeholder",
     "nullable",
     "default",
+    "readOnly",
     "$comment",
 )
 TYPE_KEYS = {
@@ -93,7 +100,12 @@ TYPE_KEYS = {
     "number": ("min", "max", "step", "unit"),
     "size": ("units", "min", "max", "step"),
     "rule": ("of", "choices"),
-    "object": ("fields",),
+    "object": ("fields", "shorthand"),
+    "overlay": ("fields",),
+    "ref": ("ref", "refRoot"),
+    "string": ("blank",),
+    "template": ("multiline",),
+    "boolOrNumber": ("numberLabel", "min", "max", "step"),
     "list": ("item", "addLabel"),
     "map": ("value", "keyLabel"),
     "oneOf": ("by", "byLabel", "byHelp", "variants", "fields"),
@@ -136,7 +148,10 @@ def _expr_roots(node):
     return out
 
 
-def _check_fields(fields, where, out, siblings=None):
+_REF_KEY = re.compile(r"\{(\w+)\}")
+
+
+def _check_fields(fields, where, out, siblings=None, defs=None):
     """``fields`` of one object; ``siblings``: every key that object can have (what a
     showIf or a pluginOptions ``plugin`` may name). Defaults to the fields' own keys."""
     if not isinstance(fields, dict):
@@ -144,10 +159,23 @@ def _check_fields(fields, where, out, siblings=None):
         return
     keys = set(fields) if siblings is None else siblings
     for key, sub in fields.items():
-        _check(sub, "%s.%s" % (where, key), out, keys)
+        _check(sub, "%s.%s" % (where, key), out, keys, defs)
 
 
-def _check(node, where, out, siblings=frozenset()):
+def _check_ref(node, where, out, siblings, defs):
+    name = node.get("ref")
+    if not isinstance(name, str) or not name:
+        out.append("%s: ref needs ref (a def name)" % where)
+        return
+    keys = _REF_KEY.findall(name)
+    for key in keys:
+        if key not in siblings:
+            out.append("%s: ref names unknown key %r" % (where, key))
+    if not keys and name not in (defs or {}):
+        out.append("%s: ref names no def %r" % (where, name))
+
+
+def _check(node, where, out, siblings=frozenset(), defs=None):
     if not isinstance(node, dict):
         out.append("%s: a schema node must be an object" % where)
         return
@@ -171,23 +199,28 @@ def _check(node, where, out, siblings=frozenset()):
                 out.append("%s: showIf names unknown key %r" % (where, name))
     if t == "select":
         _check_options(node, where, out)
-    elif t == "object":
+    elif t in ("object", "overlay"):
         if "fields" not in node:
-            out.append("%s: object needs fields" % where)
+            out.append("%s: %s needs fields" % (where, t))
         else:
-            _check_fields(node["fields"], where, out)
+            _check_fields(node["fields"], where, out, defs=defs)
+        short = node.get("shorthand")
+        if short is not None and short not in (node.get("fields") or {}):
+            out.append("%s: shorthand names no field %r" % (where, short))
     elif t == "list":
         if "item" not in node:
             out.append("%s: list needs item" % where)
         else:
-            _check(node["item"], where + "<item>", out)
+            _check(node["item"], where + "<item>", out, defs=defs)
     elif t == "map":
         if "value" not in node:
             out.append("%s: map needs value" % where)
         else:
-            _check(node["value"], where + "<value>", out)
+            _check(node["value"], where + "<value>", out, defs=defs)
     elif t == "oneOf":
-        _check_one_of(node, where, out)
+        _check_one_of(node, where, out, defs)
+    elif t == "ref":
+        _check_ref(node, where, out, siblings, defs)
     elif t == "pluginOptions":
         name = node.get("plugin")
         if not isinstance(name, str):
@@ -199,10 +232,10 @@ def _check(node, where, out, siblings=frozenset()):
         if not isinstance(of, dict) or of.get("type") not in RULE_OF_TYPES:
             out.append("%s: of must be a leaf schema" % where)
         else:
-            _check(of, where + "<of>", out, siblings)
+            _check(of, where + "<of>", out, siblings, defs)
 
 
-def _check_one_of(node, where, out):
+def _check_one_of(node, where, out, defs=None):
     by = node.get("by")
     if not isinstance(by, str):
         out.append("%s: oneOf needs by (the discriminator key)" % where)
@@ -226,12 +259,22 @@ def _check_one_of(node, where, out):
         if "fields" not in var:
             out.append("%s: a variant needs fields" % vwhere)
         else:
-            _check_fields(var["fields"], vwhere, out, keys)
-    _check_fields(node.get("fields", {}), where, out, keys)
+            _check_fields(var["fields"], vwhere, out, keys, defs)
+    _check_fields(node.get("fields", {}), where, out, keys, defs)
 
 
 def check(schema):
-    """Structural problems in ``schema`` (``[]`` when fine)."""
+    """Structural problems in ``schema`` (``[]`` when fine). A file's root may carry
+    ``defs`` ({name: node}, what ``ref`` nodes name); each def is checked too."""
     out = []
-    _check(schema, "$", out)
+    if not isinstance(schema, dict):
+        return ["$: a schema node must be an object"]
+    defs = schema.get("defs", {})
+    if not isinstance(defs, dict):
+        out.append("$: defs must be an object")
+        defs = {}
+    root = {k: v for k, v in schema.items() if k != "defs"}
+    _check(root, "$", out, frozenset(), defs)
+    for name, sub in defs.items():
+        _check(sub, "$defs.%s" % name, out, frozenset(), defs)
     return out

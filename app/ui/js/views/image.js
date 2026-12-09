@@ -7,6 +7,10 @@
 import { h, toStr, opts, isObj } from './util.js';
 import { photoMode, thumbUrl, applyLetterbox, markCard, OBJECT_FITS, IMAGE_DEFAULTS } from './photo.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['fit', 'letterbox'];
+
 function render(el, data, card) {
   const src = toStr(isObj(data) ? data.src : data);
   const o = opts(card);

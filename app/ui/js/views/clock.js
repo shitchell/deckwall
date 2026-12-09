@@ -16,6 +16,11 @@ import { tz, strftime, Zoned, render as renderTemplate } from '../template.js';
 import { h, opts } from './util.js';
 import { resolve_value } from '../rules.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['zones', 'format', 'showDate', 'showLocal', 'hint'];
+export const ZONE_KEYS = ['label', 'tz', 'extra'];
+
 const DEFAULT_FORMAT = '%H:%M';
 const DATE_FORMAT = '%a %d %b';
 const DAY_FORMAT = '%Y-%m-%d';

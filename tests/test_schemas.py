@@ -4,6 +4,7 @@ only known types; the checker catches bad nodes; GET /api/schemas serves them.""
 import glob
 import json
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -29,6 +30,8 @@ def walk(node, path="$"):
     for k, var in (node.get("variants") or {}).items():
         for f, sub in (var.get("fields") or {}).items():
             yield from walk(sub, "%s{%s}.%s" % (path, k, f))
+    for k, sub in (node.get("defs") or {}).items():
+        yield from walk(sub, "%s$defs.%s" % (path, k))
 
 
 class SchemaFilesTest(unittest.TestCase):
@@ -73,6 +76,58 @@ class SchemaFilesTest(unittest.TestCase):
         self.assertEqual(src["fields"]["actions"]["value"]["type"], "sourceAction")
         self.assertEqual(src["fields"]["every"]["of"]["type"], "duration")
         self.assertNotIn('"todo"', json.dumps(src))
+
+
+class CardsSchemaTest(unittest.TestCase):
+    """spec/schemas/cards.json: every view has an options form, and the round-trip
+    fixtures (tests/fixtures/cards.json) are valid cards. The form-side checks (every
+    option a view reads has a field; fixtures round-trip) are in tests/js/cardform.test.mjs.
+    """
+
+    def setUp(self):
+        self.cards = schemas.load()["cards"]
+
+    def test_every_view_has_an_options_def(self):
+        with open(os.path.join(ROOT, "app", "ui", "js", "views", "index.js")) as f:
+            src = f.read()
+        names = re.search(r"export const views = \{([^}]*)\}", src).group(1)
+        views = sorted(n.strip() for n in names.split(",") if n.strip())
+        self.assertEqual(
+            sorted(o["value"] for o in self.cards["fields"]["view"]["options"]), views
+        )
+        for v in views:
+            self.assertIn("options." + v, self.cards["defs"])
+        self.assertEqual(
+            self.cards["fields"]["options"],
+            {"type": "ref", "ref": "options.{view}", "label": "Options"},
+        )
+
+    def test_common_fields_use_the_shared_editors(self):
+        f = self.cards["fields"]
+        self.assertEqual(f["title"]["type"], "template")
+        self.assertEqual(f["source"]["type"], "source")
+        self.assertEqual(f["visible"]["type"], "rule")
+        self.assertEqual(f["on"]["type"], "gesture")
+        self.assertEqual(f["cues"]["type"], "cues")
+        self.assertEqual(f["focused"]["type"], "overlay")
+        self.assertEqual(self.cards["defs"]["style"]["type"], "mergeRule")
+        from app.config import FOCUSED_KEYS, FOCUS_MODES
+
+        self.assertEqual(sorted(f["focused"]["fields"]), sorted(FOCUSED_KEYS))
+        self.assertEqual([o["value"] for o in f["focus"]["options"]], list(FOCUS_MODES))
+        col = self.cards["defs"]["column"]
+        self.assertEqual(col["shorthand"], "key")
+        self.assertEqual(col["fields"]["do"]["type"], "action")
+        self.assertEqual(col["fields"]["drop"]["type"], "boolOrNumber")
+
+    def test_fixtures_are_valid_cards(self):
+        from app.config import validate
+
+        with open(os.path.join(ROOT, "tests", "fixtures", "cards.json")) as f:
+            cards = json.load(f)["cards"]
+        self.assertGreaterEqual(len(cards), 30)
+        for card in cards:
+            self.assertEqual(validate("cards", card), [], card["id"])
 
 
 class CheckerTest(unittest.TestCase):
@@ -230,3 +285,47 @@ class SchemasApiTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Phase3CheckerTest(unittest.TestCase):
+    """The keys and types the card schema added: ref/defs, shorthand, readOnly, blank,
+    multiline, boolOrNumber, cues and overlay (twin: tests/js/schemaform.test.mjs)."""
+
+    def test_good(self):
+        schema = {
+            "type": "object",
+            "fields": {
+                "v": {"type": "string", "readOnly": True, "blank": True},
+                "o": {"type": "ref", "ref": "opt.{v}", "refRoot": True},
+                "d": {"type": "ref", "ref": "d"},
+                "c": {
+                    "type": "object",
+                    "shorthand": "k",
+                    "fields": {"k": {"type": "string"}},
+                },
+                "t": {"type": "template", "multiline": True},
+                "b": {"type": "boolOrNumber", "numberLabel": "N", "min": 1},
+                "q": {"type": "cues"},
+                "f": {"type": "overlay", "fields": {"x": {"type": "string"}}},
+            },
+            "defs": {"d": {"type": "string"}},
+        }
+        self.assertEqual(schemas.check(schema), [])
+
+    def test_bad(self):
+        obj = lambda fields, **extra: dict(type="object", fields=fields, **extra)
+        cases = [
+            (obj({"a": {"type": "ref", "ref": "nope"}}, defs={}), "no def 'nope'"),
+            (obj({"a": {"type": "ref", "ref": "x.{vew}"}}), "unknown key 'vew'"),
+            (obj({"a": {"type": "ref"}}), "ref needs ref"),
+            (obj({"a": {"type": "string"}}, shorthand="b"), "no field 'b'"),
+            (
+                obj({"a": {"type": "object", "fields": {}, "defs": {}}}),
+                "unknown key 'defs'",
+            ),
+            (obj({}, defs={"d": {"type": "bad"}}), "$defs.d: unknown type"),
+            (obj({"a": {"type": "number", "blank": True}}), "unknown key 'blank'"),
+            ({"type": "overlay"}, "overlay needs fields"),
+        ]
+        for schema, want in cases:
+            self.assertIn(want, "; ".join(schemas.check(schema)), schema)

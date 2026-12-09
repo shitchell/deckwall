@@ -38,6 +38,20 @@
 //      (Save names it, nothing saved); a gesture whose Do is "Apply a theme" with no theme
 //      blocks Save naming Theme; a `js` action keeps multi-line code with '{{' as typed;
 //  and at 601 px: out/settings-rule-portrait-<build>.png, out/settings-gesture-portrait-<build>.png.
+// Phase 3 (the card form), in Cards -> Advanced -> Cards:
+//  17. a new `table` card built with the form only: view, source, title, header off, a
+//      bold column, a column with `drop`, an `action` column (a toast), a sort;
+//  18. a focused overlay with different columns ("Copy the card's columns", then one
+//      removed and one renamed, the header on);
+//  19. update cues in Basic (When: new rows, a sound), in the same card and Save;
+//  20. Save; the API has exactly the form's card; every edit fired a `configchange`
+//      event with the whole card (the preview hook); a reload shows it;
+//  21. the card renders on a dashboard: three rows in sort order, no header, the action
+//      buttons;
+//  22. a stack card's section table columns edited (a key changed, a column added), saved;
+//  23. an invalid chip `when` blocks Save, naming the field; nothing is saved;
+//  screenshots: out/settings-cardform-table-{desktop,portrait}-<build>.png and
+//  out/settings-cardform-stack-{desktop,portrait}-<build>.png (601 px).
 // Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -144,6 +158,13 @@ function makeData(deadPort) {
   c('sources/num.json', { id: 'num', kind: 'static', value: 42 });
   c('cards/num.json', { id: 'num', source: 'num', view: 'bignum', title: 'Answer' });
   c('dashboards/main.json', { id: 'main', cards: ['num'] });
+  c('sources/rows.json', { id: 'rows', kind: 'static', value: [
+    { id: 1, name: 'alpha', host: 'one', status: 'ok' },
+    { id: 2, name: 'beta', host: 'two', status: 'running' },
+    { id: 3, name: 'gamma', host: 'three', status: 'failed' }] });
+  c('sources/groups.json', { id: 'groups', kind: 'static', value: { sources: [
+    { label: 'First', count: 1, items: [{ id: 'a', from: 'x', text: 'one' }] },
+    { label: 'Second', count: 1, items: [{ id: 'b', from: 'y', text: 'two' }] }] } });
   fs.mkdirSync(path.join(dir, 'plugins'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'plugins', 'echo.py'), ECHO_PLUGIN);
   return dir;
@@ -187,6 +208,169 @@ const F = (p) => `${ED} .field[data-path="${p}"]`;
 const FORM = `${ED} .form-pane`;
 const TA = `${ED} .json-pane textarea`;
 
+// ---------------------------------------------------------------- Phase 3: the card form
+
+const CED = '[data-panel="cards"] .editor';
+const CF = (p) => `${CED} .field[data-path="${p}"]`;
+const STACK_CARD = {
+  id: 'stk', source: 'groups', view: 'stack', title: 'Groups',
+  options: { each: 'data.sources', divider: true, section: {
+    header: '**{{item.label}}**', view: 'table', data: 'item.items',
+    options: { header: false, columns: [{ key: 'from', strong: true }, 'text'] } } },
+};
+const TABLE_CARD = {
+  id: 'tbl', view: 'table', source: 'rows', title: 'Rows',
+  options: {
+    header: false,
+    columns: [
+      { key: 'name', strong: true },
+      { key: 'host', drop: true },
+      { type: 'action', do: { toast: 'done {{item.name}}' }, label: 'Mark' },
+    ],
+    sort: { by: 'name', desc: true },
+  },
+  focused: { options: { columns: [{ key: 'name', strong: true, label: 'Name' }, { key: 'host', drop: true }], header: true } },
+  cues: { on: 'added', sound: 'ping' },
+};
+
+/** Phase 3: a table card and a stack card through the card form (steps 17-23). */
+async function cardForm(page, name, api, base, watch) {
+  const shotEd = async (file) => {
+    await page.evaluate(() => { const f = document.querySelector('.flash'); if (f) f.hidden = true; });
+    await page.locator(CED).screenshot({ path: path.join(OUT, file) });
+  };
+  const sel = (p, v) => page.selectOption(`${CF(p)} select`, v);
+  const fill = async (p, v) => {
+    await page.fill(`${CF(p)} input`, v);
+    await page.press(`${CF(p)} input`, 'Tab');
+  };
+  const addTo = (listPath) => page.click(`${CED} .sf-list[data-path="${listPath}"] > button.sf-add`);
+
+  // 17. A new table card, through the form only.
+  await page.goto(`${base}/settings#cards`);
+  await page.reload();
+  await page.waitForSelector('section[data-section="cards"][data-state="ready"]');
+  if (!(await page.$eval('section[data-section="cards"] details.advanced', (d) => d.open))) {
+    await page.click('section[data-section="cards"] details.advanced > summary');
+  }
+  await page.waitForSelector('[data-panel="cards"] .new-id');
+  await page.evaluate(() => {
+    window.__cardEvents = [];
+    document.addEventListener('configchange', (e) => window.__cardEvents.push(e.detail));
+  });
+  await page.fill('[data-panel="cards"] .new-id', 'tbl');
+  await page.click('[data-panel="cards"] .new-id + button');
+  await page.waitForSelector(`${CF('view')} select`);
+  check(/Pick a view/.test(await page.textContent(`${CED} .sf-ref-missing`)), 'a new card asks for a view before its options');
+  await sel('view', 'table');
+  await page.waitForSelector(`${CED} .sf-list[data-path="options.columns"]`);
+  await sel('source', 'rows');
+  await page.fill(`${CF('title')} input`, 'Rows');
+  await page.press(`${CF('title')} input`, 'Tab');
+  await page.uncheck(`${CF('options.header')} input[type=checkbox]`);
+  await addTo('options.columns');
+  await fill('options.columns[0].key', 'name');
+  await page.check(`${CF('options.columns[0].strong')} input[type=checkbox]`);
+  await addTo('options.columns');
+  await fill('options.columns[1].key', 'host');
+  await page.check(`${CF('options.columns[1].drop')} input[type=checkbox]`);
+  await addTo('options.columns');
+  await sel('options.columns[2].type', 'action');
+  check(await page.isHidden(CF('options.columns[2].key')) && await page.isVisible(`${CF('options.columns[2].do#kind')} select`), 'an action column shows Do and hides Key');
+  await sel('options.columns[2].do#kind', 'toast');
+  await fill('options.columns[2].do.toast', 'done {{item.name}}');
+  await fill('options.columns[2].label', 'Mark');
+  await page.click(`${CED} .sf-sort[data-path="options.sort"] .sf-add-sort`);
+  await fill('options.sort.by', 'name');
+  await page.check(`${CF('options.sort.desc')} input[type=checkbox]`);
+
+  // 18. A focused overlay with different columns.
+  check(!(await page.isChecked(`${CF('focused.options.header')} input[type=checkbox]`)), "the overlay's header switch shows the card's (off)");
+  await page.click(`${CED} .sf-overlay .sf-copy-columns`);
+  await page.waitForSelector(`${CED} .sf-list[data-path="focused.options.columns"]`);
+  await page.click(`${CED} .sf-list[data-path="focused.options.columns"] > .sf-rows > .sf-row[data-index="2"] > .sf-row-tools .sf-remove`);
+  await fill('focused.options.columns[0].label', 'Name');
+  await page.check(`${CF('focused.options.header')} input[type=checkbox]`);
+
+  // 19. Update cues, Basic.
+  await sel('cues.on', 'added');
+  await sel('cues.sound', 'ping');
+  await shotEd(`settings-cardform-table-desktop-${name}.png`);
+
+  // 20. Save: the stored card is the form's; the preview hook saw every edit.
+  await page.click(`${CED} button.save`);
+  await waitFor('tbl saved', async () => (await api('GET', '/api/config/cards/tbl')) !== null).catch(() => {});
+  const saved = await api('GET', '/api/config/cards/tbl');
+  check(same(saved, TABLE_CARD), `the card saves exactly as built in the form (${JSON.stringify(saved)})`);
+  const events = await page.evaluate(() => window.__cardEvents);
+  check(events.length >= 15 && events.every((e) => e.kind === 'cards' && e.id === 'tbl')
+    && same(events[events.length - 1].value, TABLE_CARD), `every edit fired configchange with the whole card (${events.length} events)`);
+  await page.goto(`${base}/settings#cards/tbl`);
+  await page.reload();
+  await page.waitForSelector(CF('options.columns[2].do.toast'));
+  check(await page.inputValue(`${CF('options.columns[2].do.toast')} input`) === 'done {{item.name}}'
+    && await page.inputValue(`${CF('focused.options.columns[0].label')} input`) === 'Name'
+    && await page.inputValue(`${CF('cues.sound')} select`) === 'ping', 'after a reload the form shows the saved card');
+
+  // 21. The card renders on a dashboard.
+  await api('PUT', '/api/config/dashboards/main', { id: 'main', cards: ['num', 'tbl'] });
+  const dash = await page.context().newPage();
+  watch(dash);
+  await dash.goto(`${base}/`);
+  const shown = await waitFor('the tbl card renders', () => dash.evaluate(() => {
+    const card = document.querySelector('#grid > [data-card="tbl"]');
+    const rows = card ? [...card.querySelectorAll('tbody tr')] : [];
+    if (rows.length !== 3) return null;
+    return {
+      head: !!card.querySelector('thead'),
+      buttons: card.querySelectorAll('[data-col-action]').length,
+      first: rows[0].textContent,
+    };
+  }), 15000).catch((e) => ({ error: e.message }));
+  check(shown && !shown.head && shown.buttons === 3 && /gamma/.test(shown.first), `the form-built card renders on the dashboard: 3 rows sorted, no header, 3 buttons (${JSON.stringify(shown)})`);
+  await dash.close();
+
+  // 22. A stack card's section table columns.
+  await page.goto(`${base}/settings#cards/stk`);
+  await page.reload();
+  await page.waitForSelector(CF('options.section.options.columns[1]'));
+  await fill('options.section.options.columns[1]', 'body');
+  await addTo('options.section.options.columns');
+  await fill('options.section.options.columns[2].key', 'at');
+  await sel('options.section.options.columns[2].type', 'ago');
+  await shotEd(`settings-cardform-stack-desktop-${name}.png`);
+  await page.click(`${CED} button.save`);
+  const wantStack = JSON.parse(JSON.stringify(STACK_CARD));
+  wantStack.options.section.options.columns = [{ key: 'from', strong: true }, 'body', { key: 'at', type: 'ago' }];
+  await waitFor('stk saved', async () => same(await api('GET', '/api/config/cards/stk'), wantStack)).catch(() => {});
+  const savedStk = await api('GET', '/api/config/cards/stk');
+  check(same(savedStk, wantStack), `a stack section's columns save, the string column kept a string (${JSON.stringify(savedStk.options.section.options.columns)})`);
+
+  // 23. An invalid chip `when` blocks Save.
+  await page.goto(`${base}/settings#cards/tbl`);
+  await page.reload();
+  await page.waitForSelector(`${CED} .sf-list[data-path="chips"]`);
+  await addTo('chips');
+  await fill('chips[0].text', 'n');
+  await page.fill(`${CF('chips[0].when')} input`, 'data.n >');
+  await page.click(`${CED} button.save`);
+  await waitFor('chip save refused', async () => /Fix Show when first/.test(await page.textContent(`${CED} > .errors`)));
+  check(true, `an invalid chip when blocks Save, naming the field (${await page.textContent(`${CED} > .errors`)})`);
+  check(same(await api('GET', '/api/config/cards/tbl'), TABLE_CARD), 'nothing was saved');
+
+  // The K88's portrait width.
+  await page.setViewportSize({ width: 601, height: 962 });
+  for (const [id, shot] of [['tbl', 'table'], ['stk', 'stack']]) {
+    await page.goto(`${base}/settings#cards/${id}`);
+    await page.reload();
+    if (await page.isVisible(`${CED} .ask-bar:not([hidden])`)) await page.click(`${CED} .ask-bar .ask-discard`);
+    await page.waitForSelector(CF('view'));
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    check(over <= 0, `no horizontal scroll at 601 px in the ${shot} card form (${over})`);
+    await shotEd(`settings-cardform-${shot}-portrait-${name}.png`);
+  }
+}
+
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const deadPort = await freePort();
@@ -225,6 +409,9 @@ async function main() {
     for (const [name, exe] of builds()) {
       // Each build starts from the same state.
       for (const id of ['weather2', 'keep', 'hop', 'fresh', 'rk']) await api('DELETE', `/api/config/sources/${id}`);
+      await api('DELETE', '/api/config/cards/tbl');
+      await api('PUT', '/api/config/cards/stk', STACK_CARD);
+      await api('PUT', '/api/config/dashboards/main', { id: 'main', cards: ['num'] });
       await api('PUT', '/api/config/sources/rk', { id: 'rk', kind: 'static', value: 1, every: ['5m', { when: 'screen.on == false', slow: true }] });
       await api('PUT', '/api/config/sources/keep', { id: 'keep', kind: 'static', value: 1, custom: { a: [1, 2] }, every: '5m' });
       await api('PUT', '/api/config/sources/hop', { id: 'hop', kind: 'http', request: { url: stubUrl }, node: 'sat' });
@@ -530,6 +717,9 @@ async function main() {
       check(overflow <= 0, `no horizontal scroll at 601 px (${overflow})`);
       await page.evaluate(() => { document.querySelector('.flash').hidden = true; });
       await page.locator(ED).screenshot({ path: path.join(OUT, `settings-forms-portrait-${name}.png`) });
+      await page.setViewportSize({ width: 1280, height: 900 });
+
+      await cardForm(page, name, api, base, watch);
 
       check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
       await browser.close();

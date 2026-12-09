@@ -16,6 +16,10 @@ import { render as renderTemplate } from '../template.js';
 import { h, toStr, opts, parseDuration, isObj } from './util.js';
 import { photoMode, sizedUrl, cssUrl, applyLetterbox, markCard } from './photo.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['interval', 'transition', 'duration', 'fit', 'letterbox', 'order', 'caption'];
+
 export { cssUrl };
 const itemUrl = (item) => toStr(isObj(item) ? item.url : item);
 export const screenUrl = (item) => sizedUrl(itemUrl(item), 'screen');

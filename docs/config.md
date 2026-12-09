@@ -53,7 +53,7 @@ dir. A file that isn't valid JSON is ignored and reported (`/settings`, `GET /ap
 ## Editing in settings
 
 `/settings` edits each object kind in an editor with **Form** and **JSON** tabs, for the
-kinds that have a schema in `spec/schemas/` (today: sources; cards, dashboards, menus,
+kinds that have a schema in `spec/schemas/` (today: sources and cards; dashboards, menus,
 webhooks and themes still open as JSON). The form is generated from the schema, and the
 JSON tab shows the same object; a valid JSON edit updates the form, and invalid JSON
 keeps you in the JSON tab until it parses. Save, Delete and (for sources) Test work from
@@ -87,7 +87,39 @@ are listed with a Remove button. Opening another object with unsaved edits asks 
   in its fields, or **Several actions…** for a list run in order. A `js` action's code is
   a multi-line text box (not a template). A source's `actions` pick built-in, HTTP
   request or plugin action.
-- **Sort** (a merge source's `sort`): keys of By, Descending and Compare as.
+- **Sort** (a merge source's `sort`, a table or list card's `options.sort`): keys of By,
+  Descending and Compare as.
+
+**Cards** (Cards → Advanced → Cards, or a card sheet's **Edit card**, which opens
+`/settings#cards/<id>`): one form for the whole card, saved with one **Save**.
+
+- The common fields: Title (a template), **View**, Source, then the view's **Options**,
+  Size, Chips, Style, Gestures (`on`), Rows (`items`: row gestures, the row detail and
+  Several expanded rows), **While focused**, **Update cues**, and under Advanced,
+  Focusing (`focus`) and Visible (a rule). The id is shown but can't be changed.
+- **Options follow the view:** every view has its own options form (a table's columns,
+  a stack's sections, counters tiles, clock zones, kv rows, the calendar's week start…).
+  Switching the view keeps the options the new view doesn't use, under "Other fields",
+  so switching back loses nothing.
+- **Table columns** are rows of Key, Header, Type and the type's own fields: an icon
+  column's Icons and Colours per value and its Fallback, an action column's Button icon
+  and **Do** (any action). Bold, One line, Fill and cut with …, **Drop when short of
+  room** (a switch, plus an optional priority) and, under Advanced, Second line (`sub`)
+  and At most lines. A column written as just its key (`"name"`) stays that way until
+  **More options…**.
+- **A stack's sections:** For each, Rule between sections and Each section: its Header,
+  View, Data, the section view's own options (the same forms) and When empty.
+- **While focused** edits the `focused` overlay over the same forms. Only what you change
+  is stored; unset fields show the card's value ("Same as the card (Table)"). Lists
+  replace on the merge, so columns set here are the whole column list: **Copy the card's
+  columns** starts from the card's.
+- **Update cues** has the Basic and Advanced modes it had before (Advanced's rules are
+  rows of a When and the effects, not JSON). It is part of the card: the one Save stores
+  the cues with any other edit.
+- The "Rules (as saved)" view under the form explains the saved card's `style` and
+  `visible` in its context, as before.
+- Every edit of the card emits a `configchange` event (detail `{kind, id, value}`) from
+  the editor, for a later live preview.
 
 Save refuses, naming the field, while anything is half-built: a field showing a rejected
 edit (a bad `when`, bad JSON), a required field left empty (an action's theme, URL or
@@ -432,7 +464,7 @@ with no header, that shows the full status, key, summary and last update when fo
 
 `cues` on a card plays a sound, highlights what changed and/or shows a toast when the
 card's source value changes. It works on any card with a `source`. Set it in `/settings`
-→ Cards (the "Update cues" form under each card's JSON) or in the card's JSON.
+→ Cards (the card form's "Update cues" section) or in the card's JSON.
 
 **Basic** (`mode` absent or `"basic"`) is one rule:
 

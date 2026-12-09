@@ -4,6 +4,11 @@
 //   options.big: larger values, for a card of a few headline numbers.
 import { h, toStr, isObj, opts, getPath } from './util.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['rows', 'big'];
+export const ROW_KEYS = ['label', 'key'];
+
 export function entriesOf(data) {
   if (Array.isArray(data)) return data.filter(Array.isArray).map((p) => [toStr(p[0]), toStr(p[1])]);
   if (isObj(data)) return Object.entries(data).map(([k, v]) => [k, toStr(v)]);

@@ -11,6 +11,10 @@ import { h, toStr, opts, isObj, itemsOf, itemKey, expandedKeys, detailElement, a
 import { render as renderTemplate } from '../template.js';
 import { sortedIndices } from '../sorting.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['checklist', 'empty', 'lead', 'sort'];
+
 export function normalizeItems(data) {
   if (!Array.isArray(data)) return [];
   return data.map((it) =>

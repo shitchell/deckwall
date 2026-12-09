@@ -1262,9 +1262,9 @@ button.sf-icon-btn {
   margin-top: 16px;
 }
 
-/* The cues form (settings.js cuesForm): a Basic | Advanced switch over the card's cues. */
-.cues-form {
-  margin-top: 16px;
+/* The card form's widgets (cardeditor.js): update cues, the focused overlay. */
+.cues-modes {
+  margin: 4px 0 8px;
 }
 
 .cues-modes button[aria-pressed="true"] {
@@ -1272,8 +1272,33 @@ button.sf-icon-btn {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.cues-form .fields > .field + .cues-basic > .field:first-child {
+button.cues-preview {
+  margin: 4px 0 0;
+}
+
+.sf-cue-highlight > .field + .field {
   border-top: 1px solid var(--outline);
+}
+
+.sf-overlay-hint,
+.sf-cues-note {
+  margin: 0 0 8px;
+}
+
+.sf-shorthand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.sf-shorthand > .field {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.sf-readonly .field-text {
+  opacity: 0.7;
 }
 
 .upload-status {

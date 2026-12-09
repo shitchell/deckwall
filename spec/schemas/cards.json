@@ -1,0 +1,1164 @@
+{
+  "$comment": "Schema for the `cards` config kind: the settings form is generated from it (app/ui/js/schemaform.js). Format: spec/schemas/README.md. A card's options form follows its view through `ref` (defs `options.<view>`); the focused overlay and a stack's sections reuse the same defs. The rules a card must pass live in app/config.py (_validate_card); this only describes how to edit one.",
+  "type": "object",
+  "label": "Card",
+  "fields": {
+    "id": {
+      "type": "string",
+      "label": "Id",
+      "readOnly": true
+    },
+    "title": {
+      "type": "template",
+      "label": "Title",
+      "placeholder": "none",
+      "help": "Templates work, e.g. Jira ∙ {{data.total}}."
+    },
+    "view": {
+      "type": "select",
+      "label": "View",
+      "required": true,
+      "rerender": true,
+      "options": [
+        {
+          "value": "table",
+          "label": "Table"
+        },
+        {
+          "value": "list",
+          "label": "List"
+        },
+        {
+          "value": "text",
+          "label": "Text"
+        },
+        {
+          "value": "template",
+          "label": "Template"
+        },
+        {
+          "value": "bignum",
+          "label": "Big number"
+        },
+        {
+          "value": "kv",
+          "label": "Key / value"
+        },
+        {
+          "value": "counters",
+          "label": "Counters"
+        },
+        {
+          "value": "stack",
+          "label": "Stack of sections"
+        },
+        {
+          "value": "clock",
+          "label": "World clock"
+        },
+        {
+          "value": "calendar",
+          "label": "Month calendar"
+        },
+        {
+          "value": "sparkline",
+          "label": "Sparkline"
+        },
+        {
+          "value": "logtail",
+          "label": "Log tail"
+        },
+        {
+          "value": "image",
+          "label": "Image"
+        },
+        {
+          "value": "slideshow",
+          "label": "Slideshow"
+        },
+        {
+          "value": "html",
+          "label": "HTML"
+        }
+      ],
+      "help": "How the data shows. Switching keeps options the new view doesn't use (under Other fields)."
+    },
+    "source": {
+      "type": "source",
+      "label": "Source",
+      "placeholder": "none",
+      "help": "Its value is the view's data."
+    },
+    "options": {
+      "type": "ref",
+      "ref": "options.{view}",
+      "label": "Options"
+    },
+    "size": {
+      "type": "select",
+      "label": "Size",
+      "default": "s",
+      "help": "Used by autoflow dashboards.",
+      "options": [
+        {
+          "value": "s",
+          "label": "Small (1×1)"
+        },
+        {
+          "value": "w",
+          "label": "Wide (2×1)"
+        },
+        {
+          "value": "t",
+          "label": "Tall (1×2)"
+        },
+        {
+          "value": "l",
+          "label": "Large (2×2)"
+        }
+      ]
+    },
+    "chips": {
+      "type": "ref",
+      "ref": "chips"
+    },
+    "style": {
+      "type": "ref",
+      "ref": "style"
+    },
+    "on": {
+      "type": "gesture",
+      "label": "Gestures",
+      "help": "Tried before the settings' gestures."
+    },
+    "items": {
+      "type": "ref",
+      "ref": "items"
+    },
+    "focused": {
+      "type": "overlay",
+      "label": "While focused",
+      "fields": {
+        "view": {
+          "type": "select",
+          "label": "View",
+          "placeholder": "Same as the card",
+          "rerender": true,
+          "options": [
+            {
+              "value": "table",
+              "label": "Table"
+            },
+            {
+              "value": "list",
+              "label": "List"
+            },
+            {
+              "value": "text",
+              "label": "Text"
+            },
+            {
+              "value": "template",
+              "label": "Template"
+            },
+            {
+              "value": "bignum",
+              "label": "Big number"
+            },
+            {
+              "value": "kv",
+              "label": "Key / value"
+            },
+            {
+              "value": "counters",
+              "label": "Counters"
+            },
+            {
+              "value": "stack",
+              "label": "Stack of sections"
+            },
+            {
+              "value": "clock",
+              "label": "World clock"
+            },
+            {
+              "value": "calendar",
+              "label": "Month calendar"
+            },
+            {
+              "value": "sparkline",
+              "label": "Sparkline"
+            },
+            {
+              "value": "logtail",
+              "label": "Log tail"
+            },
+            {
+              "value": "image",
+              "label": "Image"
+            },
+            {
+              "value": "slideshow",
+              "label": "Slideshow"
+            },
+            {
+              "value": "html",
+              "label": "HTML"
+            }
+          ]
+        },
+        "title": {
+          "type": "template",
+          "label": "Title",
+          "placeholder": "the card's"
+        },
+        "options": {
+          "type": "ref",
+          "ref": "options.{view}",
+          "refRoot": true,
+          "label": "Options",
+          "help": "Merged over the card's options; a list set here replaces the card's."
+        },
+        "chips": {
+          "type": "ref",
+          "ref": "chips"
+        },
+        "items": {
+          "type": "ref",
+          "ref": "items"
+        },
+        "style": {
+          "type": "ref",
+          "ref": "style"
+        }
+      }
+    },
+    "cues": {
+      "type": "cues",
+      "label": "Update cues",
+      "help": "A sound, a highlight or a toast when the source's value changes."
+    },
+    "focus": {
+      "type": "select",
+      "label": "Focusing",
+      "default": "expand",
+      "level": "advanced",
+      "options": [
+        {
+          "value": "expand",
+          "label": "Expand to the focus box"
+        },
+        {
+          "value": "magnify",
+          "label": "Magnify (keep the layout)"
+        },
+        {
+          "value": false,
+          "label": "Don't focus on tap"
+        }
+      ]
+    },
+    "visible": {
+      "type": "rule",
+      "label": "Visible",
+      "level": "advanced",
+      "of": {
+        "type": "bool",
+        "default": true
+      },
+      "help": "Off hides the card and stops its view; rules work (hide at night)."
+    }
+  },
+  "defs": {
+    "column": {
+      "type": "object",
+      "label": "Column",
+      "shorthand": "key",
+      "fields": {
+        "key": {
+          "type": "string",
+          "label": "Key",
+          "placeholder": "status",
+          "showIf": "type != 'action'",
+          "help": "The row's key to show; a dotted path works (fields.status)."
+        },
+        "label": {
+          "type": "string",
+          "label": "Header",
+          "blank": true,
+          "help": "Unset: the key. Emptied: a nameless header. For an action column, the button's tooltip."
+        },
+        "type": {
+          "type": "select",
+          "label": "Type",
+          "placeholder": "Text",
+          "options": [
+            {
+              "value": "status",
+              "label": "Status badge"
+            },
+            {
+              "value": "ago",
+              "label": "Time ago"
+            },
+            {
+              "value": "avatar",
+              "label": "Avatar"
+            },
+            {
+              "value": "icon",
+              "label": "Icon per value"
+            },
+            {
+              "value": "action",
+              "label": "Action button"
+            }
+          ]
+        },
+        "icons": {
+          "type": "map",
+          "label": "Icons",
+          "keyLabel": "Value",
+          "showIf": "type == 'icon'",
+          "help": "The icon for each cell value.",
+          "value": {
+            "type": "icon",
+            "label": "Icon"
+          }
+        },
+        "colors": {
+          "type": "map",
+          "label": "Colours",
+          "keyLabel": "Value",
+          "showIf": "type == 'icon'",
+          "help": "Optional colour per value (default: the text colour).",
+          "value": {
+            "type": "string",
+            "label": "Colour",
+            "placeholder": "var(--ok)"
+          }
+        },
+        "fallback": {
+          "type": "icon",
+          "label": "Fallback icon",
+          "showIf": "type == 'icon'",
+          "help": "For values not in Icons; without it the value shows as text."
+        },
+        "icon": {
+          "type": "icon",
+          "label": "Button icon",
+          "placeholder": "check",
+          "showIf": "type == 'action'"
+        },
+        "do": {
+          "type": "action",
+          "label": "Do",
+          "required": true,
+          "showIf": "type == 'action'",
+          "help": "Runs with that row as item, instead of the row's own tap rules."
+        },
+        "strong": {
+          "type": "bool",
+          "label": "Bold",
+          "default": false,
+          "showIf": "type != 'action'"
+        },
+        "nowrap": {
+          "type": "bool",
+          "label": "One line",
+          "default": false,
+          "showIf": "type != 'action'"
+        },
+        "ellipsis": {
+          "type": "bool",
+          "label": "Fill and cut with …",
+          "default": false,
+          "help": "One line that takes the room the other columns leave.",
+          "showIf": "type != 'action'"
+        },
+        "drop": {
+          "type": "boolOrNumber",
+          "label": "Drop when short of room",
+          "numberLabel": "Priority (lower drops first)",
+          "min": 1,
+          "help": "Hides the whole column while the table lacks room."
+        },
+        "sub": {
+          "type": "string",
+          "label": "Second line",
+          "placeholder": "context",
+          "level": "advanced",
+          "showIf": "type != 'action'",
+          "help": "Another key, shown muted under the cell's own value."
+        },
+        "lines": {
+          "type": "number",
+          "label": "At most lines",
+          "min": 1,
+          "step": 1,
+          "level": "advanced",
+          "showIf": "type != 'action'",
+          "help": "Wraps, but cuts at this many lines with …"
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "label": "Each section",
+      "fields": {
+        "header": {
+          "type": "template",
+          "label": "Header",
+          "placeholder": "**{{item.label}}** ∙ {{item.count}}",
+          "help": "Markdown, with the card context plus item (the element) and index."
+        },
+        "view": {
+          "type": "select",
+          "label": "View",
+          "rerender": true,
+          "required": true,
+          "options": [
+            {
+              "value": "table",
+              "label": "Table"
+            },
+            {
+              "value": "list",
+              "label": "List"
+            },
+            {
+              "value": "text",
+              "label": "Text"
+            },
+            {
+              "value": "template",
+              "label": "Template"
+            },
+            {
+              "value": "bignum",
+              "label": "Big number"
+            },
+            {
+              "value": "kv",
+              "label": "Key / value"
+            },
+            {
+              "value": "counters",
+              "label": "Counters"
+            },
+            {
+              "value": "clock",
+              "label": "World clock"
+            },
+            {
+              "value": "calendar",
+              "label": "Month calendar"
+            },
+            {
+              "value": "sparkline",
+              "label": "Sparkline"
+            },
+            {
+              "value": "logtail",
+              "label": "Log tail"
+            },
+            {
+              "value": "image",
+              "label": "Image"
+            },
+            {
+              "value": "slideshow",
+              "label": "Slideshow"
+            },
+            {
+              "value": "html",
+              "label": "HTML"
+            }
+          ],
+          "help": "The view of each section's data (any view but stack)."
+        },
+        "data": {
+          "type": "string",
+          "label": "Data",
+          "placeholder": "item.items",
+          "help": "A dotted path on the element; unset: the element itself."
+        },
+        "options": {
+          "type": "ref",
+          "ref": "options.{view}",
+          "label": "Section options"
+        },
+        "empty": {
+          "type": "string",
+          "label": "When empty",
+          "placeholder": "nothing",
+          "help": "Text shown instead when there are no rows."
+        }
+      }
+    },
+    "chips": {
+      "type": "list",
+      "label": "Chips",
+      "addLabel": "Add chip",
+      "item": {
+        "type": "object",
+        "label": "Chip",
+        "fields": {
+          "text": {
+            "type": "template",
+            "label": "Text",
+            "placeholder": "{{data|count}}"
+          },
+          "corner": {
+            "type": "select",
+            "label": "Corner",
+            "default": "tr",
+            "options": [
+              {
+                "value": "tl",
+                "label": "Top left"
+              },
+              {
+                "value": "tr",
+                "label": "Top right"
+              },
+              {
+                "value": "bl",
+                "label": "Bottom left"
+              },
+              {
+                "value": "br",
+                "label": "Bottom right"
+              }
+            ]
+          },
+          "when": {
+            "type": "expr",
+            "label": "Show when",
+            "placeholder": "always"
+          },
+          "icon": {
+            "type": "icon",
+            "label": "Icon",
+            "level": "advanced",
+            "help": "Sets the chip's data-icon (for theme styles)."
+          },
+          "name": {
+            "type": "string",
+            "label": "Name",
+            "level": "advanced",
+            "help": "Sets the chip's data-chip (for theme styles)."
+          },
+          "style": {
+            "type": "mergeRule",
+            "label": "Style",
+            "level": "advanced"
+          }
+        }
+      },
+      "help": "Small labels in the card's corners; every chip whose When matches shows."
+    },
+    "items": {
+      "type": "object",
+      "label": "Rows",
+      "help": "For the card's list and table rows (and calendar meetings, counters tiles).",
+      "fields": {
+        "on": {
+          "type": "gesture",
+          "label": "Row gestures",
+          "help": "For a touched row, tried before the card's own gestures."
+        },
+        "detail": {
+          "type": "template",
+          "label": "Row detail",
+          "multiline": true,
+          "help": "Markdown shown under an expanded row (the expand action), with item."
+        },
+        "expandMany": {
+          "type": "bool",
+          "label": "Several expanded rows",
+          "default": false
+        }
+      }
+    },
+    "style": {
+      "type": "mergeRule",
+      "label": "Style",
+      "help": "CSS properties and theme --variables, e.g. --card-bg for a red card on an error."
+    },
+    "options.table": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "columns": {
+          "type": "list",
+          "label": "Columns",
+          "addLabel": "Add column",
+          "item": {
+            "type": "ref",
+            "ref": "column"
+          },
+          "help": "Unset: every key seen."
+        },
+        "header": {
+          "type": "bool",
+          "label": "Header row",
+          "default": true
+        },
+        "empty": {
+          "type": "string",
+          "label": "When empty",
+          "placeholder": "nothing",
+          "help": "Text shown instead when there are no rows."
+        },
+        "sort": {
+          "type": "sort",
+          "label": "Sort",
+          "help": "Display order only; each row keeps its identity (spec/sort.md)."
+        }
+      }
+    },
+    "options.list": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "checklist": {
+          "type": "bool",
+          "label": "Checklist",
+          "default": false,
+          "help": "Also on when any item has a boolean done."
+        },
+        "empty": {
+          "type": "string",
+          "label": "When empty",
+          "placeholder": "nothing",
+          "help": "Text shown instead when there are no rows."
+        },
+        "lead": {
+          "type": "template",
+          "label": "Lead",
+          "placeholder": "{{item.key}}",
+          "help": "Bold text before each item, with {item, data, card}."
+        },
+        "sort": {
+          "type": "sort",
+          "label": "Sort",
+          "help": "Display order only; each row keeps its identity (spec/sort.md)."
+        }
+      }
+    },
+    "options.text": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "format": {
+          "type": "select",
+          "label": "Format",
+          "placeholder": "Plain text",
+          "options": [
+            {
+              "value": "markdown",
+              "label": "Markdown"
+            }
+          ]
+        }
+      }
+    },
+    "options.template": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "template": {
+          "type": "template",
+          "label": "Template",
+          "multiline": true,
+          "required": true,
+          "placeholder": "**{{data.title}}**",
+          "help": "Rendered with {data, card, now}."
+        },
+        "format": {
+          "type": "select",
+          "label": "Format",
+          "placeholder": "Plain text",
+          "options": [
+            {
+              "value": "markdown",
+              "label": "Markdown"
+            }
+          ]
+        }
+      }
+    },
+    "options.bignum": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "unit": {
+          "type": "string",
+          "label": "Unit",
+          "help": "A fallback when the data has none."
+        },
+        "label": {
+          "type": "string",
+          "label": "Label",
+          "help": "A fallback when the data has none."
+        }
+      }
+    },
+    "options.kv": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "rows": {
+          "type": "list",
+          "label": "Rows",
+          "addLabel": "Add row",
+          "help": "Only these, in order (unset: every key).",
+          "item": {
+            "type": "object",
+            "label": "Row",
+            "fields": {
+              "label": {
+                "type": "string",
+                "label": "Label",
+                "placeholder": "the key"
+              },
+              "key": {
+                "type": "string",
+                "label": "Key",
+                "required": true,
+                "placeholder": "teams.count",
+                "help": "A dotted path."
+              }
+            }
+          }
+        },
+        "big": {
+          "type": "bool",
+          "label": "Big values",
+          "default": false,
+          "help": "For a card of a few headline numbers."
+        }
+      }
+    },
+    "options.counters": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "items": {
+          "type": "list",
+          "label": "Tiles",
+          "addLabel": "Add tile",
+          "help": "Fixed tiles (or use For each).",
+          "item": {
+            "type": "object",
+            "label": "Tile",
+            "fields": {
+              "icon": {
+                "type": "icon",
+                "label": "Icon"
+              },
+              "value": {
+                "type": "template",
+                "label": "Count",
+                "placeholder": "{{data.mail.count}}"
+              },
+              "label": {
+                "type": "string",
+                "label": "Label",
+                "help": "The tooltip and accessible name."
+              },
+              "when": {
+                "type": "expr",
+                "label": "Show when",
+                "placeholder": "always"
+              }
+            }
+          }
+        },
+        "each": {
+          "type": "string",
+          "label": "For each",
+          "placeholder": "data.sources",
+          "help": "A dotted path to a list: one tile per element, from Tile (instead of Tiles)."
+        },
+        "tile": {
+          "type": "object",
+          "label": "Tile for each element",
+          "showIf": "each",
+          "fields": {
+            "icon": {
+              "type": "template",
+              "label": "Icon",
+              "placeholder": "{{item.icon}}"
+            },
+            "value": {
+              "type": "template",
+              "label": "Count",
+              "placeholder": "{{item.count}}"
+            },
+            "label": {
+              "type": "template",
+              "label": "Label",
+              "placeholder": "{{item.label}}"
+            },
+            "when": {
+              "type": "expr",
+              "label": "Show when",
+              "placeholder": "always"
+            }
+          }
+        },
+        "labels": {
+          "type": "bool",
+          "label": "Labels under the counts",
+          "default": false
+        },
+        "abbreviate": {
+          "type": "bool",
+          "label": "Abbreviate (1.2k)",
+          "default": true
+        },
+        "zero": {
+          "type": "select",
+          "label": "Counts of 0",
+          "default": "dim",
+          "options": [
+            {
+              "value": "dim",
+              "label": "Dim"
+            },
+            {
+              "value": "hide",
+              "label": "Hide"
+            },
+            {
+              "value": "show",
+              "label": "Show"
+            }
+          ]
+        }
+      }
+    },
+    "options.stack": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "each": {
+          "type": "string",
+          "label": "For each",
+          "required": true,
+          "placeholder": "data.sources",
+          "help": "A dotted path over the card context to a list: one section per element."
+        },
+        "divider": {
+          "type": "bool",
+          "label": "Rule between sections",
+          "default": false
+        },
+        "section": {
+          "type": "ref",
+          "ref": "section"
+        }
+      }
+    },
+    "options.clock": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "zones": {
+          "type": "list",
+          "label": "Zones",
+          "addLabel": "Add zone",
+          "item": {
+            "type": "object",
+            "label": "Zone",
+            "fields": {
+              "label": {
+                "type": "string",
+                "label": "Label",
+                "placeholder": "the zone's last part"
+              },
+              "tz": {
+                "type": "string",
+                "label": "Time zone",
+                "required": true,
+                "placeholder": "Asia/Manila"
+              },
+              "extra": {
+                "type": "rule",
+                "label": "Extra",
+                "of": {
+                  "type": "template"
+                },
+                "help": "Shown between the label and the time, e.g. a temperature from the card's source. Rules work (a °C/°F switch)."
+              }
+            }
+          }
+        },
+        "format": {
+          "type": "string",
+          "label": "Time format",
+          "placeholder": "%H:%M",
+          "help": "strftime; %S ticks each second."
+        },
+        "showDate": {
+          "type": "bool",
+          "label": "Show the date",
+          "default": false
+        },
+        "showLocal": {
+          "type": "bool",
+          "label": "Big local time on top",
+          "default": false
+        },
+        "hint": {
+          "type": "bool",
+          "label": "Offset and day hints",
+          "default": true,
+          "help": "+13h, today / tomorrow / yesterday on every row."
+        }
+      }
+    },
+    "options.calendar": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "weekStart": {
+          "type": "select",
+          "label": "Week starts on",
+          "default": "mon",
+          "options": [
+            {
+              "value": "mon",
+              "label": "Monday"
+            },
+            {
+              "value": "tue",
+              "label": "Tuesday"
+            },
+            {
+              "value": "wed",
+              "label": "Wednesday"
+            },
+            {
+              "value": "thu",
+              "label": "Thursday"
+            },
+            {
+              "value": "fri",
+              "label": "Friday"
+            },
+            {
+              "value": "sat",
+              "label": "Saturday"
+            },
+            {
+              "value": "sun",
+              "label": "Sunday"
+            }
+          ]
+        },
+        "maxPerDay": {
+          "type": "number",
+          "label": "Meetings per day",
+          "default": 2,
+          "min": 1,
+          "step": 1,
+          "help": "More show as +N."
+        },
+        "titles": {
+          "type": "bool",
+          "label": "Meeting lines",
+          "default": true,
+          "help": "Off: a count per day, for a small card."
+        }
+      }
+    },
+    "options.sparkline": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "showValue": {
+          "type": "bool",
+          "label": "Show the last value",
+          "default": true
+        },
+        "unit": {
+          "type": "string",
+          "label": "Unit"
+        },
+        "strokeWidth": {
+          "type": "number",
+          "label": "Line width",
+          "default": 2,
+          "min": 0.5,
+          "max": 10,
+          "step": 0.5
+        }
+      }
+    },
+    "options.logtail": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "maxLines": {
+          "type": "number",
+          "label": "Lines kept",
+          "default": 200,
+          "min": 1,
+          "step": 1
+        }
+      }
+    },
+    "options.image": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "fit": {
+          "type": "select",
+          "label": "Fit",
+          "default": "contain",
+          "options": [
+            {
+              "value": "contain",
+              "label": "Fit (contain)"
+            },
+            {
+              "value": "cover",
+              "label": "Fill (cover)"
+            },
+            {
+              "value": "fill",
+              "label": "Stretch (fill)"
+            },
+            {
+              "value": "none",
+              "label": "Actual size (none)"
+            },
+            {
+              "value": "scale-down",
+              "label": "Shrink only (scale-down)"
+            }
+          ]
+        },
+        "letterbox": {
+          "type": "select",
+          "label": "Letterbox",
+          "placeholder": "No fill",
+          "options": [
+            {
+              "value": "black",
+              "label": "Black"
+            },
+            {
+              "value": "transparent",
+              "label": "See-through"
+            },
+            {
+              "value": "blur",
+              "label": "Blurred copy"
+            }
+          ],
+          "help": "Fills the space a fitted picture leaves."
+        }
+      }
+    },
+    "options.slideshow": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "interval": {
+          "type": "duration",
+          "label": "Each photo for",
+          "placeholder": "20s"
+        },
+        "duration": {
+          "type": "duration",
+          "label": "Crossfade",
+          "placeholder": "1.2s"
+        },
+        "transition": {
+          "type": "select",
+          "label": "Transition",
+          "default": "fade",
+          "options": [
+            {
+              "value": "fade",
+              "label": "Fade"
+            },
+            {
+              "value": "none",
+              "label": "None"
+            }
+          ]
+        },
+        "fit": {
+          "type": "select",
+          "label": "Fit",
+          "placeholder": "The Photos setting",
+          "options": [
+            {
+              "value": "cover",
+              "label": "Fill (cover)"
+            },
+            {
+              "value": "contain",
+              "label": "Fit (contain)"
+            }
+          ]
+        },
+        "letterbox": {
+          "type": "select",
+          "label": "Letterbox",
+          "placeholder": "The Photos setting",
+          "options": [
+            {
+              "value": "black",
+              "label": "Black"
+            },
+            {
+              "value": "transparent",
+              "label": "See-through"
+            },
+            {
+              "value": "blur",
+              "label": "Blurred copy"
+            }
+          ]
+        },
+        "order": {
+          "type": "select",
+          "label": "Order",
+          "default": "sequential",
+          "options": [
+            {
+              "value": "sequential",
+              "label": "In order"
+            },
+            {
+              "value": "shuffle",
+              "label": "Shuffled"
+            },
+            {
+              "value": "random",
+              "label": "Random"
+            }
+          ]
+        },
+        "caption": {
+          "type": "template",
+          "label": "Caption",
+          "placeholder": "{{item.name}}",
+          "help": "With {item, data, card, now}."
+        }
+      }
+    },
+    "options.html": {
+      "type": "object",
+      "label": "Options",
+      "fields": {},
+      "help": "The html view has no options: its data is the page, shown in a sandboxed frame."
+    }
+  }
+}

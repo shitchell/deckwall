@@ -15,6 +15,10 @@
 // the subject, one line each, ellipsized. One DOM build per render; no timers.
 import { h, toStr, opts, isObj, itemKey } from './util.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['weekStart', 'maxPerDay', 'titles'];
+
 const DAY_MS = 86400000;
 const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const DOW_LABEL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -57,11 +61,11 @@ export function startTime(item) {
 /**
  * The grid -> {head: [7 weekday labels], weeks: [[7 cells]]}; a cell is
  * {date, day, index (into `days`, or -1), outside, today, past}.
- * `o`: {weekStart, today: "YYYY-MM-DD"}.
+ * `at`: {weekStart, today: "YYYY-MM-DD"}.
  */
-export function calendarCells(days, o = {}) {
-  const ws = weekStartIndex(o.weekStart);
-  const today = typeof o.today === 'string' ? o.today : '';
+export function calendarCells(days, at = {}) {
+  const ws = weekStartIndex(at.weekStart);
+  const today = typeof at.today === 'string' ? at.today : '';
   const byDay = new Map();
   (Array.isArray(days) ? days : []).forEach((d, i) => {
     const n = isObj(d) ? dayNumber(d.date) : null;

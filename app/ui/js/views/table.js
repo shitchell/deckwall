@@ -36,6 +36,11 @@ import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailE
 import { sortedIndices } from '../sorting.js';
 import { iconElement } from '../icons.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['columns', 'header', 'empty', 'sort'];
+export const COLUMN_KEYS = ['key', 'label', 'type', 'icons', 'colors', 'fallback', 'icon', 'do', 'strong', 'nowrap', 'ellipsis', 'sub', 'lines', 'drop'];
+
 // A column spec -> {key, label, type} plus strong/ellipsis/nowrap/icons/colors/fallback
 // when set.
 function column(c) {

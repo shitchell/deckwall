@@ -548,13 +548,14 @@ const schemaFiles = readdirSync(SCHEMA_DIR).filter((f) => f.endsWith('.json'));
 // The same checks as app/schemas.py check(): known types and levels; allowed keys
 // per type; every structure has its keys; select defaults among the options; showIf
 // parses and names only keys of its object; pluginOptions.plugin names a sibling.
-const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'default', '$comment'];
+const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'default', 'readOnly', '$comment'];
 const RULE_OF = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'json', 'string',
   'node', 'plugin', 'source', 'album', 'dashboard', 'theme', 'card', 'menu', 'template', 'icon', 'expr'];
 const TYPE_KEYS = {
   select: ['options'], font: ['options'], number: ['min', 'max', 'step', 'unit'], size: ['units', 'min', 'max', 'step'],
-  rule: ['of', 'choices'], object: ['fields'], list: ['item', 'addLabel'], map: ['value', 'keyLabel'],
-  oneOf: ['by', 'byLabel', 'byHelp', 'variants', 'fields'], pluginOptions: ['plugin'],
+  rule: ['of', 'choices'], object: ['fields', 'shorthand'], list: ['item', 'addLabel'], map: ['value', 'keyLabel'],
+  oneOf: ['by', 'byLabel', 'byHelp', 'variants', 'fields'], pluginOptions: ['plugin'], ref: ['ref', 'refRoot'],
+  string: ['blank'], template: ['multiline'], boolOrNumber: ['numberLabel', 'min', 'max', 'step'], overlay: ['fields'],
 };
 const VARIANT_KEYS = ['label', 'help', 'fields', '$comment'];
 
@@ -566,7 +567,19 @@ function exprRoots(n, out = new Set()) {
   return out;
 }
 
-function problems(node, where = '$', siblings = new Set(), out = []) {
+/** The checks for a whole file: `defs` (root only) are checked as nodes of their own. */
+function problems(schema) {
+  const out = [];
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return ['$: not an object'];
+  const { defs = {}, ...root } = schema;
+  if (!defs || typeof defs !== 'object' || Array.isArray(defs)) out.push('$: defs must be an object');
+  const D = defs && typeof defs === 'object' ? defs : {};
+  nodeProblems(root, '$', new Set(), out, D);
+  for (const [name, d] of Object.entries(D)) nodeProblems(d, `$defs.${name}`, new Set(), out, D);
+  return out;
+}
+
+function nodeProblems(node, where, siblings, out, defs) {
   if (!node || typeof node !== 'object' || Array.isArray(node)) { out.push(`${where}: not an object`); return out; }
   const t = node.type;
   if (!TYPES.includes(t)) { out.push(`${where}: unknown type ${t}`); return out; }
@@ -581,18 +594,19 @@ function problems(node, where = '$', siblings = new Set(), out = []) {
   const fieldsOf = (fields, w, keys) => {
     if (!fields || typeof fields !== 'object') return out.push(`${w}: fields`);
     const sib = keys || new Set(Object.keys(fields));
-    for (const [k, sub] of Object.entries(fields)) problems(sub, `${w}.${k}`, sib, out);
+    for (const [k, sub] of Object.entries(fields)) nodeProblems(sub, `${w}.${k}`, sib, out, defs);
   };
   if (t === 'select') {
     const ok = Array.isArray(node.options) && node.options.length && node.options.every((o) => o && 'value' in o && typeof o.label === 'string');
     if (!ok) out.push(`${where}: options`);
     else if ('default' in node && !node.options.some((o) => o.value === node.default)) out.push(`${where}: default '${node.default}' is not one of its options`);
-  } else if (t === 'object') {
-    if (!node.fields) out.push(`${where}: object needs fields`); else fieldsOf(node.fields, where);
+  } else if (t === 'object' || t === 'overlay') {
+    if (!node.fields) out.push(`${where}: ${t} needs fields`); else fieldsOf(node.fields, where);
+    if (node.shorthand !== undefined && !(node.fields && Object.prototype.hasOwnProperty.call(node.fields, node.shorthand))) out.push(`${where}: shorthand names no field '${node.shorthand}'`);
   } else if (t === 'list') {
-    if (!node.item) out.push(`${where}: list needs item`); else problems(node.item, `${where}<item>`, new Set(), out);
+    if (!node.item) out.push(`${where}: list needs item`); else nodeProblems(node.item, `${where}<item>`, new Set(), out, defs);
   } else if (t === 'map') {
-    if (!node.value) out.push(`${where}: map needs value`); else problems(node.value, `${where}<value>`, new Set(), out);
+    if (!node.value) out.push(`${where}: map needs value`); else nodeProblems(node.value, `${where}<value>`, new Set(), out, defs);
   } else if (t === 'oneOf') {
     if (typeof node.by !== 'string') out.push(`${where}: by`);
     const variants = node.variants && typeof node.variants === 'object' ? node.variants : {};
@@ -609,7 +623,14 @@ function problems(node, where = '$', siblings = new Set(), out = []) {
     else if (!siblings.has(node.plugin)) out.push(`${where}: plugin names no sibling '${node.plugin}'`);
   } else if (t === 'rule' && node.of) {
     if (!node.of || !RULE_OF.includes(node.of.type)) out.push(`${where}: of must be a leaf schema`);
-    else problems(node.of, `${where}<of>`, siblings, out);
+    else nodeProblems(node.of, `${where}<of>`, siblings, out, defs);
+  } else if (t === 'ref') {
+    if (typeof node.ref !== 'string' || !node.ref) out.push(`${where}: ref needs ref (a def name)`);
+    else {
+      const keys = [...node.ref.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
+      for (const k of keys) if (!siblings.has(k)) out.push(`${where}: ref names unknown key '${k}'`);
+      if (!keys.length && !Object.prototype.hasOwnProperty.call(defs, node.ref)) out.push(`${where}: ref names no def '${node.ref}'`);
+    }
   }
   return out;
 }
@@ -661,4 +682,127 @@ test('the sources schema renders every kind, and an existing source round-trips 
 test('schemaform.js uses no innerHTML and no Chromium>106 APIs', () => {
   const src = readFileSync(new URL('../../app/ui/js/schemaform.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|structuredClone|\.at\(/);
+});
+
+// ------------------------------------------------------------- Phase 3 additions
+
+test('ref: a static ref builds its def (overrides from the ref node win)', () => {
+  const schema = {
+    type: 'object',
+    fields: { a: { type: 'ref', ref: 'thing', label: 'A thing' } },
+    defs: { thing: { type: 'object', label: 'Thing', fields: { n: { type: 'number', label: 'N' } } } },
+  };
+  const { root, last } = make(schema, { a: { n: 1 } });
+  const box = byPath(root, 'a');
+  assert.equal(q(box, 'legend').textContent, 'A thing');
+  setText(byPath(root, 'a.n'), '2');
+  assert.deepEqual(last(), { a: { n: 2 } });
+});
+
+test('ref: a dynamic ref follows a sibling key (re-rendered when it changes); refRoot falls back to the root', () => {
+  const defs = {
+    'opt.x': { type: 'object', fields: { xa: { type: 'string', label: 'XA' } } },
+    'opt.y': { type: 'object', fields: { yb: { type: 'bool', label: 'YB' } } },
+  };
+  const view = { type: 'select', label: 'View', rerender: true, options: [{ value: 'x', label: 'X' }, { value: 'y', label: 'Y' }, { value: 'z', label: 'Z' }] };
+  const schema = {
+    type: 'object',
+    defs,
+    fields: {
+      view,
+      options: { type: 'ref', ref: 'opt.{view}', label: 'Options' },
+      over: { type: 'object', label: 'Over', fields: { view: { ...view, placeholder: 'Same' }, options: { type: 'ref', ref: 'opt.{view}', refRoot: true, label: 'Options' } } },
+    },
+  };
+  const { root, last, form } = make(schema, { view: 'x', options: { xa: 'q' }, over: {} });
+  assert.ok(byPath(root, 'options.xa'));
+  assert.ok(byPath(root, 'over.options.xa'), 'the overlay falls back to the root view');
+  const sel = q(byPath(root, 'view'), '.field-select');
+  sel.value = 'y';
+  fire(sel, 'change');
+  assert.ok(byPath(root, 'options.yb'), 'the options form follows the view');
+  assert.ok(byPath(root, 'over.options.yb'));
+  assert.deepEqual(last().options, { xa: 'q' }, 'the old keys are kept (shown under Other fields)');
+  assert.match(q(byPath(root, 'options'), '.sf-other').textContent, /Other fields \(1\)/);
+  // No def: JSON with a note; no view: a hint
+  form.setValue({ view: 'z', options: { k: 1 } });
+  assert.match(q(byPath(root, 'options'), '.sf-note').textContent, /No form for view "z"/);
+  form.setValue({ options: { k: 1 } });
+  assert.match(q(byPath(root, 'options'), '.sf-note').textContent, /Pick a view/);
+  assert.deepEqual(form.value(), { options: { k: 1 } });
+});
+
+test('object shorthand: a string value stays a string until "More options…"', () => {
+  const col = { type: 'object', label: 'Column', shorthand: 'key', fields: { key: { type: 'string', label: 'Key' }, strong: { type: 'bool', label: 'Bold' } } };
+  const schema = { type: 'object', fields: { cols: { type: 'list', item: col } } };
+  const { root, last, form } = make(schema, { cols: ['name', { key: 'age', strong: true }] });
+  assert.deepEqual(form.value(), { cols: ['name', { key: 'age', strong: true }] });
+  setText(byPath(root, 'cols[0]'), 'title');
+  assert.deepEqual(last().cols, ['title', { key: 'age', strong: true }]);
+  fire(q(byPath(root, 'cols').querySelector('.sf-shorthand'), '.sf-more'), 'click');
+  assert.deepEqual(last().cols[0], { key: 'title' });
+  assert.ok(byPath(root, 'cols[0].strong'));
+});
+
+test('select with boolean options: false round-trips as a boolean', () => {
+  const schema = { type: 'object', fields: { focus: { type: 'select', default: 'expand', options: [{ value: 'expand', label: 'E' }, { value: 'magnify', label: 'M' }, { value: false, label: 'No' }] } } };
+  const { root, last, form } = make(schema, { focus: false });
+  assert.deepEqual(form.value(), { focus: false });
+  const sel = q(byPath(root, 'focus'), '.field-select');
+  sel.value = 'magnify';
+  fire(sel, 'change');
+  assert.equal(last().focus, 'magnify');
+  sel.value = [...sel.children].find((o) => o.textContent === 'No').value;
+  fire(sel, 'change');
+  assert.equal(last().focus, false);
+});
+
+test('readOnly leaves are disabled; blank strings keep "" when emptied; template multiline is a text box', () => {
+  const schema = {
+    type: 'object',
+    fields: {
+      id: { type: 'string', readOnly: true },
+      label: { type: 'string', blank: true },
+      tpl: { type: 'template', multiline: true },
+    },
+  };
+  const { root, last } = make(schema, { id: 'a', label: 'L', tpl: 'x' });
+  assert.equal(q(byPath(root, 'id'), '.field-text').disabled, true);
+  setText(byPath(root, 'label'), '');
+  assert.equal(last().label, '');
+  assert.equal(q(byPath(root, 'tpl'), 'textarea').value, 'x');
+});
+
+test('boolOrNumber: a switch, then an optional number (true when empty)', () => {
+  const schema = { type: 'object', fields: { drop: { type: 'boolOrNumber', label: 'Drop', numberLabel: 'Priority', min: 1 } } };
+  const { root, last, form } = make(schema, {});
+  const sw = () => q(byPath(root, 'drop'), '.field-switch');
+  assert.equal(sw().checked, false);
+  sw().checked = true;
+  fire(sw(), 'change');
+  assert.equal(last().drop, true);
+  setText(byPath(root, 'drop#number'), '2');
+  assert.equal(last().drop, 2);
+  setText(byPath(root, 'drop#number'), '');
+  assert.equal(last().drop, true);
+  sw().checked = false;
+  fire(sw(), 'change');
+  assert.equal('drop' in last(), false);
+  form.setValue({ drop: 3 });
+  assert.equal(sw().checked, true);
+  assert.equal(q(byPath(root, 'drop#number'), '.field-number').value, '3');
+});
+
+test('the Phase 3 schema checks: ref names, shorthand, defs', () => {
+  const obj = (fields, extra = {}) => ({ type: 'object', fields, ...extra });
+  const cases = [
+    [obj({ a: { type: 'ref', ref: 'nope' } }, { defs: {} }), "ref names no def 'nope'"],
+    [obj({ a: { type: 'ref', ref: 'x.{vew}' } }, { defs: {} }), "ref names unknown key 'vew'"],
+    [obj({ a: { type: 'ref' } }), 'ref needs ref'],
+    [obj({ a: { type: 'string' } }, { shorthand: 'b' }), "shorthand names no field 'b'"],
+    [obj({ a: { type: 'object', fields: {}, defs: {} } }), "unknown key 'defs'"],
+    [obj({}, { defs: { d: { type: 'bad' } } }), '$defs.d: unknown type'],
+  ];
+  for (const [schema, want] of cases) assert.match(problems(schema).join('; '), new RegExp(want.replace(/[()[\]{}$.]/g, '\\$&')), JSON.stringify(schema));
+  assert.deepEqual(problems(obj({ v: { type: 'string' }, a: { type: 'ref', ref: 'x.{v}' }, b: { type: 'ref', ref: 'd' } }, { defs: { d: { type: 'string' } } })), []);
 });

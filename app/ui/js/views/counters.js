@@ -25,6 +25,11 @@ import { render as renderTemplate, nowInterval } from '../template.js';
 import { matches } from '../expr.js';
 import { iconElement } from '../icons.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['items', 'each', 'tile', 'labels', 'abbreviate', 'zero'];
+export const ITEM_KEYS = ['icon', 'value', 'label', 'when'];
+
 const NUM_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 const SUFFIXES = ['', 'k', 'M', 'B', 'T'];
 const DASH = '–';

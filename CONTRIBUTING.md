@@ -151,7 +151,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `calendar.mjs` checks the Outlook calendar cards on the plugin's `what: calendar` shape, at the K88's portrait and landscape sizes: a day `table` (time order, the in-progress meeting marked, a focused tap expanding the meeting's organizer, invitees and notes, the detail's link and a long-press opening it, no notes with previews off, the `empty` text), a week `stack` (one section per day, empty days with their text), and a month `calendar` (4–6 rows of 7, today ringed, `+2` over `maxPerDay`, a tap on a meeting line resolving to that meeting, nothing sticking out of a cell).
   - `overflow-fade.mjs` checks the overflow fade: a long card's body fades at the bottom until scrolled to the end, a short one never does, a `logtail` fades its own scroller, `--fade-size: 0` turns it off, and new short data removes it.
   - `edit-layout.mjs` checks layout edit mode on a fine `[32, 128]` grid with real touch: rows never collapse and every card stays on screen, a ✥ drag drops where the card's top-left is (with a snap preview), a resize edge stops at a neighbour instead of jumping back, and spacing cards by margins left a `[20, 12]` layout's rects unchanged.
-  - `settings-forms.mjs` checks the schema-driven source form: building an `http` source with the form only, the Form / JSON tabs in step (and invalid JSON blocking the form), save and reload, Test, a plugin's OPTIONS as fields (and JSON with a note when the plugin's satellite is offline), unknown keys kept, a 422 shown on its field, and the K88's 601 px portrait width; and the shared editors: a source's `every` as rules (an invalid `when` blocking Save), `cues.enabled` as a rule with its "now" mark, saved and reloaded, and a new `gestures` rule with an action (a template keeping its leading space).
+  - `settings-forms.mjs` checks the schema-driven source form: building an `http` source with the form only, the Form / JSON tabs in step (and invalid JSON blocking the form), save and reload, Test, a plugin's OPTIONS as fields (and JSON with a note when the plugin's satellite is offline), unknown keys kept, a 422 shown on its field, and the K88's 601 px portrait width; and the shared editors: a source's `every` as rules (an invalid `when` blocking Save), `cues.enabled` as a rule with its "now" mark, saved and reloaded, and a new `gestures` rule with an action (a template keeping its leading space); and the card form: a `table` card built with the form only (a `drop` column, an `action` column, header off, a sort), a focused overlay with its own columns, Basic update cues, saved and reloaded, the `configchange` preview hook, the card rendering on a dashboard, a stack section's columns edited, and an invalid chip `when` blocking Save.
   - `magnify.mjs` checks card `focus`: a `magnify` card (tapped or focused over the API) is centred, keeps its shape and layout, and fits the focus box (zoom and fullscreen, and again after a rotation); `focus: false` doesn't focus; `expand` is unchanged.
 
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
@@ -209,11 +209,13 @@ ACTIONS = {"ack": ack}                             # optional: async def ack(opt
 1. Create `app/ui/js/views/<name>.js`, exporting:
    - `render(el, data, card, ctx)`;
    - optionally `update(el, data, card, ctx)`;
-   - optionally `tick(card)`, the ms between re-renders for views that show the time.
+   - optionally `tick(card)`, the ms between re-renders for views that show the time;
+   - `OPTION_KEYS`, the options it reads (and, for nested lists, e.g. `COLUMN_KEYS`).
 2. Insert text with **`textContent` only**. Only `markdown.js` (which builds the DOM itself) and the html view's sandboxed iframe are exempt. List and table rows carry `data-item=<index>`, so gestures see `item`.
 3. Register the view in `views/index.js`.
 4. Put pure helpers in exports, and test them in `tests/js/views.test.mjs` against `fakedom.mjs`. Add an e2e check if the view is visual.
 5. Add any new CSS variables to the registry (below), and document the view in `docs/config.md` → Views.
+6. Give it an options form: add it to the View selects and an `options.<name>` def in `spec/schemas/cards.json` with a field per `OPTION_KEYS` entry. `tests/js/cardform.test.mjs` fails until the def matches.
 
 ### A theme variable or a setting
 1. Add the entry to `spec/registry.json`:

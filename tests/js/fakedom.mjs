@@ -45,6 +45,11 @@ class Node {
     while (n.parentNode) n = n.parentNode;
     return n === globalThis.document?.documentElement || n === globalThis.document?.body;
   }
+  get nextSibling() {
+    const p = this.parentNode;
+    if (!p) return null;
+    return p.childNodes[p.childNodes.indexOf(this) + 1] || null;
+  }
   get firstChild() {
     return this.childNodes[0] || null;
   }

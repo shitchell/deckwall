@@ -2,6 +2,10 @@
 // value is shown above the line unless options.showValue is false.
 import { h, toStr, opts, isObj } from './util.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['showValue', 'unit', 'strokeWidth'];
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const W = 100;
 const H = 30;

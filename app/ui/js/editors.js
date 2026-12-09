@@ -24,6 +24,7 @@
 //   gesture      a list of {gesture, when?, do}; gesture is "tap" or {type, dir?, zone?,
 //                fingers?}
 //   sort         {by, desc?, as?} or a list of them
+//   boolOrNumber true, false or a number (a table column's `drop`: true or a priority)
 import * as registry from './registry.js';
 import { parse, evaluate } from './expr.js';
 import { explain, matching } from './rules.js';
@@ -31,7 +32,7 @@ import { check as templateCheck, render as templateRender } from './template.js'
 import { ICON_NAMES, iconElement } from './icons.js';
 import { sortErrors } from './sorting.js';
 
-export const WIDGET_TYPES = ['expr', 'template', 'code', 'rule', 'mergeRule', 'action', 'sourceAction', 'gesture', 'icon', 'sort'];
+export const WIDGET_TYPES = ['expr', 'template', 'code', 'rule', 'mergeRule', 'action', 'sourceAction', 'gesture', 'icon', 'sort', 'boolOrNumber'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -205,7 +206,7 @@ export function templatePreview(tpl, sample) {
 /** A `{{…}}` text field: never trimmed, syntax-checked, with a preview when the form has a sample. */
 export function templateWidget(host, node, path, opt = {}) {
   const cur = host.get(path);
-  const multiline = typeof cur === 'string' && cur.includes('\n'); // a heredoc, a multi-line toast
+  const multiline = node.multiline === true || (typeof cur === 'string' && cur.includes('\n')); // a heredoc, a multi-line toast
   const f = host.leaf({ ...node, type: 'string' }, path, { ...opt, controlOpts: { trim: false, multiline, validate: templateProblem } });
   f.classList.add('sf-template');
   const sample = host.context.templateSample;
@@ -953,5 +954,43 @@ export function sortWidget(host, node, path, opt = {}) {
     host.render();
     host.emit();
   }, `${label}: add a sort key`)), marker);
+  return box;
+}
+
+// ------------------------------------------------------------------ boolOrNumber
+
+/**
+ * `true`, or a number in place of `true` (a table column's `drop`: true or a priority):
+ * a switch, and while it is on an optional number (node.numberLabel, min/max/step);
+ * an emptied number is `true` again. Off removes the key; an untouched `false` stays.
+ */
+export function boolOrNumberWidget(host, node, path, opt = {}) {
+  const p = host.pathStr(path);
+  const label = opt.label ?? node.label ?? String(path[path.length - 1] ?? '');
+  const v = host.get(path);
+  const on = v === true || typeof v === 'number';
+  const box = el('div', { class: 'sf-bool-number', 'data-path': p });
+  const sw = host.leaf({ type: 'bool', label, help: node.help }, path, {
+    initial: on,
+    onValue: (nv) => {
+      host.set(path, nv ? true : undefined);
+      host.render();
+      host.emit();
+    },
+  });
+  box.append(sw);
+  if (on) {
+    const last = path[path.length - 1];
+    const numPath = [...path.slice(0, -1), `${last}#number`];
+    box.append(host.leaf({ type: 'number', label: node.numberLabel || 'Number', min: node.min, max: node.max, step: node.step ?? 1, placeholder: node.placeholder },
+      numPath, {
+        initial: typeof v === 'number' ? v : null,
+        problemLabel: `${label}: ${node.numberLabel || 'number'}`,
+        onValue: (nv) => {
+          host.set(path, typeof nv === 'number' ? nv : true);
+          host.emit();
+        },
+      }));
+  }
   return box;
 }

@@ -1,6 +1,10 @@
 // bignum view: a number, string or {value, label, unit}.
 import { h, toStr, opts, isObj, fitFontSize } from './util.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['unit', 'label'];
+
 export function parseBignum(data) {
   if (isObj(data)) return { value: toStr(data.value), label: toStr(data.label), unit: toStr(data.unit) };
   return { value: toStr(data), label: '', unit: '' };

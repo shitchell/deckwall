@@ -486,11 +486,11 @@ async function main() {
     await st.evaluate(() => { location.hash = '#cards/weather'; });
     await ready(st, 'cards');
     await st.waitForSelector('[data-panel="cards"] [data-id="weather"].active');
-    await st.fill('[data-panel="cards"] textarea.json', '{"id": "weather", "unsaved": true}');
+    await st.fill('[data-panel="cards"] .field[data-path="title"] input', 'unsaved title');
     await goSection(st, 'gestures');
     await st.click('nav.rail a[href="#cards"]');
     await ready(st, 'cards');
-    check((await st.inputValue('[data-panel="cards"] textarea.json')).includes('unsaved'), 'unsaved typing in a section survives leaving and coming back');
+    check((await st.inputValue('[data-panel="cards"] .field[data-path="title"] input')) === 'unsaved title', 'unsaved typing in a section survives leaving and coming back');
 
     // Narrow: portrait tablet and phone get a top tab bar instead of the rail.
     for (const [name, viewport] of [['portrait', { width: 800, height: 1280 }], ['phone', { width: 390, height: 844 }]]) {

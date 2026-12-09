@@ -3,6 +3,10 @@
 // allow-same-origin: the frame cannot reach the app, its cookies or its API.
 import { h, toStr } from './util.js';
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = [];
+
 // The theme variables base.css defines (v0 plan §1.10).
 export const THEME_VARS = [
   '--bg', '--fg', '--muted', '--accent', '--ok', '--warn', '--bad',

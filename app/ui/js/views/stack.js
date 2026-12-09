@@ -18,6 +18,11 @@ import { render as renderTemplate, nowInterval } from '../template.js';
 import { renderMarkdown } from '../markdown.js';
 import { views } from './index.js'; // a cycle (index imports this module); read only at render time
 
+// The options this view reads (the settings card form has a field for each: a test,
+// tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
+export const OPTION_KEYS = ['each', 'divider', 'section'];
+export const SECTION_KEYS = ['header', 'view', 'data', 'options', 'empty'];
+
 const NAME = 'stack';
 
 function viewOf(name) {
