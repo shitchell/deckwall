@@ -136,6 +136,9 @@
     "server.port": {"label": "Server port", "group": "System", "type": "number", "level": "advanced", "default": 8088, "min": 1, "max": 65535, "step": 1, "help": "TCP port the server listens on. Restart after changing"},
     "server.maxBodyMB": {"label": "Largest upload", "group": "System", "type": "number", "level": "advanced", "default": 64, "min": 1, "max": 1024, "step": 1, "unit": "MB", "help": "Uploads are held in memory, so keep this small on low-memory devices"},
     "server.allowedHosts": {"label": "Extra host names", "group": "System", "type": "json", "level": "advanced", "default": [], "help": "Other names this server may be reached by (IP addresses, localhost and the device name always work)"},
+    "update.mode": {"label": "Updates", "group": "System", "type": "select", "level": "basic", "default": "auto", "options": [{"value": "auto", "label": "Install automatically"}, {"value": "notify", "label": "Only tell me"}, {"value": "off", "label": "Off"}], "help": "Check GitHub for new deckwall releases. Automatic installs restart the server and roll back by themselves if the new version keeps crashing"},
+    "update.every": {"label": "Check for updates every", "group": "System", "type": "duration", "level": "advanced", "default": "6h", "help": "How often to ask GitHub for a new release (at least every 10 minutes)"},
+    "update.prerelease": {"label": "Install pre-releases", "group": "System", "type": "bool", "level": "advanced", "default": false, "help": "Also install releases marked as pre-releases"},
     "debug.fpsOverlay": {"label": "Show frame rate", "group": "System", "type": "bool", "level": "advanced", "default": false, "help": "A small corner readout of the screen's frames per second, for checking performance. Adding ?fps=1 to the dashboard address does the same"}
   }
 }

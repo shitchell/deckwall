@@ -157,6 +157,14 @@ DEFAULT_SETTINGS = {
     # on an off-screen card stays highlighted for when it comes into view.
     "cues": {"enabled": True, "volume": 0.6, "cooldown": "5s", "holdMax": "1h"},
     "debug": {"fpsOverlay": False},  # corner fps readout (also ?fps=1 in the URL)
+    # Self-update from GitHub releases (app/updater.py, docs/deploy.md "Auto-update").
+    # mode: auto (install, restart, roll back on a crash loop) | notify | off
+    # The repo is NOT a setting: it's pinned in app/updater.py (env override only).
+    "update": {
+        "mode": "auto",
+        "every": "6h",
+        "prerelease": False,
+    },
 }
 
 

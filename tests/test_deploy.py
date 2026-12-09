@@ -92,6 +92,11 @@ class AdbStepsTest(unittest.TestCase):
         )
         self.assertLess(s.index('mv "$APP" "$APP.old"'), s.index('mv "$NEW" "$APP"'))
 
+    def test_install_ends_a_self_update_trial(self):
+        # app/bootguard.py must never roll freshly deployed code back.
+        s = self.script
+        self.assertLess(s.index('mv "$NEW" "$APP"'), s.index('rm -f "$APP.trial.json"'))
+
     def test_seed_only_when_data_absent_and_sets_albums_root(self):
         s = self.script
         guard = s.index('if [ -e "$DATA" ]; then')

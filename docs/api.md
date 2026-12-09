@@ -378,6 +378,55 @@ token), else **403** `remote actions need the kiosk or a login`.
   launch, a non-zero exit or a timeout is a **502** `could not open: …` with the
   command's last stderr line (or `exit status N`, `timed out after 15s`).
 
+## Updates
+
+Self-update from GitHub releases (`app/updater.py`; how it works:
+[`deploy.md`](deploy.md#auto-update)).
+
+`GET /api/update` → this node's status (an open read on a home node; a satellite needs
+its node token, as for every route):
+```json
+{"version": "0.3.0", "latest": "0.3.1", "latest_url": "https://github.com/…/releases/tag/v0.3.1",
+ "mode": "auto", "repo": "shitchell/deckwall", "prerelease": false,
+ "last_check": 1765200000.0, "next_check": 1765221600.0,
+ "state": "available", "reason": null, "available": true,
+ "can_apply": true, "blocked": null, "rollback": null,
+ "updated_from": null, "plugins_refreshed": []}
+```
+- `state`: `unchecked`, `checking`, `up-to-date`, `available`, `downloading`,
+  `installing`, `restarting`, `trial` (a new version not yet healthy), `rolled-back`
+  (the latest release crash-looped and was rolled back; not retried automatically) or
+  `error` (the last check or install failed; `reason` says why).
+- `reason`: a human explanation for the state, or `null`: the error, the rollback,
+  `update.mode is notify`, or `can't update itself: …` when `blocked`.
+- `can_apply` / `blocked`: whether this copy may replace itself, and why not (a git
+  checkout, or an unwritable code dir).
+- `rollback`: the last rollback (`{version, to, at, reason, rolled_back}`), or `null`.
+- `updated_from` / `plugins_refreshed`: after an update, the previous version and the
+  `DATA/plugins/` files that were refreshed.
+
+`POST /api/update/check` → the status after asking GitHub. A failed check is not an HTTP
+error: the status has `state: "error"` and the `reason`.
+
+`POST /api/update/apply` → **202** with the status (`state: "restarting"`): the release
+was downloaded, verified, staged and swapped in, and the server exits with status 75
+about a second later, for its supervisor to restart it. **409** `{"error"}` when it
+can't: `can't update itself: …`, `already up to date (…)`, `no release known yet; check
+first`, a checksum mismatch, a release that fails the sanity check, or another install
+already running. Auth as any other write; on a home node it also needs a loopback client
+(the kiosk) or a real credential (PIN session or API token), else **403** `remote
+actions need the kiosk or a login`.
+
+Home node only (**404** on a satellite):
+- `GET /api/update/nodes` → `{"nodes": [<status> + {"node": "libre"}, …]}` for every
+  paired satellite, fetched with its node token (8 s timeout). An unreachable or failing
+  node is `{"node", "error"}`.
+- `POST /api/update/nodes/{name}/check` and `…/{name}/apply` forward to that
+  satellite's `POST /api/update/check` / `apply` and return its answer plus `node` (and
+  its status code). **404** for an unknown node, **409** when the satellite refuses,
+  **502** when it fails or can't be reached. These need the kiosk or a credential, like
+  `apply`.
+
 ## Plugins and logs
 
 `GET /api/plugins` → `[{"kind", "options", "actions", "file", "error"}]`. `options` is

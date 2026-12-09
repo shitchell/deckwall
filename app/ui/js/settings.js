@@ -1051,6 +1051,53 @@ async function logsPanel(sec) {
   await refresh();
 }
 
+/**
+ * One node's /api/update status as {dot, text, why} (pure; the update panel and its
+ * satellite rows use it).
+ */
+export function updateSummary(st) {
+  if (!st || st.error) return { dot: 'off', text: 'unknown', why: st?.error || '' };
+  const bad = st.state === 'error' || st.state === 'rolled-back';
+  const dotState = bad ? 'bad' : st.available ? 'off' : 'ok';
+  const latest = st.latest && st.latest !== st.version ? ` · latest ${st.latest}` : '';
+  return { dot: dotState, text: `${st.version}${latest} · ${st.state}`, why: st.reason || '' };
+}
+
+/** System, basic: version, latest release, Check now / Update now, satellites. */
+async function updatePanel(sec) {
+  const st = await apiGet('/api/update');
+  const errors = h('div', { class: 'errors' });
+  const run = guarded(errors);
+  const sum = updateSummary(st);
+  const apply = (path, label) => confirm(`Install ${label} and restart?`) && run(async () => {
+    await apiSend('POST', path, {});
+    flash(`${label}: installing, then restarting`);
+    setTimeout(() => load(sec), 4000);
+  });
+  sec.append(
+    h('h3', { text: 'Updates' }),
+    h('p', { class: 'update-status' }, dot(sum.dot, st.state), ` deckwall ${sum.text}`),
+    sum.why ? h('p', { class: 'hint update-reason', text: sum.why }) : null,
+    st.blocked && !sum.why.includes(st.blocked) ? h('p', { class: 'hint update-blocked', text: `Can't update itself: ${st.blocked}` }) : null,
+    h('p', { class: 'hint', text: st.last_check ? `checked ${when(st.last_check)} · ${st.repo}` : `not checked yet · ${st.repo}` }),
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'update-check', text: 'Check now', onclick: () => run(async () => { await apiSend('POST', '/api/update/check', {}); load(sec); }) }),
+      h('button', { type: 'button', class: 'update-apply', text: 'Update now', disabled: !(st.available && st.can_apply), onclick: () => apply('/api/update/apply', st.latest) })),
+    errors);
+  let nodes = [];
+  try {
+    nodes = (await apiGet('/api/update/nodes')).nodes || [];
+  } catch { /* a satellite, or no satellites reachable */ }
+  if (!nodes.length) return;
+  const nodePath = (n, op) => `/api/update/nodes/${encodeURIComponent(n.node)}/${op}`;
+  sec.append(h('h4', { text: 'Satellites' }), table(['', 'node', 'version', 'why', ''], nodes.map((n) => {
+    const s = updateSummary(n);
+    return [dot(s.dot, n.state || 'unknown'), n.node, s.text, s.why, h('span', {},
+      h('button', { type: 'button', text: 'check', onclick: () => run(async () => { await apiSend('POST', nodePath(n, 'check'), {}); load(sec); }) }),
+      h('button', { type: 'button', text: 'update', disabled: !(n.available && n.can_apply), onclick: () => apply(nodePath(n, 'apply'), `${n.node} ${n.latest}`) }))];
+  })));
+}
+
 // ---------------------------------------------------------------- page model (pure)
 
 /**
@@ -1064,7 +1111,7 @@ export const PANELS = {
   'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
   Nodes: { basic: ['paired'], advanced: ['discovery'] },
   Security: { basic: ['pin'], advanced: ['tokens', 'secrets'] },
-  System: { basic: ['health', 'backups'], advanced: ['settings', 'webhooks', 'logs', 'plugins'] },
+  System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'webhooks', 'logs', 'plugins'] },
 };
 const ALIASES = { auth: 'pin', nodes: 'paired' }; // v0 section names
 
@@ -1081,6 +1128,7 @@ const PANEL_FNS = {
   backups: backupsPanel,
   plugins: pluginsPanel,
   logs: logsPanel,
+  update: updatePanel,
 };
 
 // Panels to reload after a change to a config kind (plus 'backups', always).

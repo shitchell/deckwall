@@ -35,6 +35,7 @@ from app.plugins import PluginManager
 from app.scheduler import Scheduler
 from app.screen import CLAUDE, Screen
 from app.sources import SourceContext, run_source
+from app.updater import Updater
 from app.webhooks import Webhooks
 
 log = logging.getLogger(__name__)
@@ -318,6 +319,12 @@ class App:
         self.screen = Screen(self.bus, self.store, self.context, settings=self.settings)
         self.screen.on_change(lambda _state: self.scheduler.context_changed())
         self.webhooks = Webhooks(self.store, self.bus)
+        # Self-update (app/updater.py); request_exit restarts into the new code.
+        self.exit_code = 0
+        self._exit = None
+        self.updater = Updater(
+            self.data_dir, self.settings, request_exit=self.request_exit
+        )
         self.store.on_change(self._on_config_change)
         if self.role == "home":
             self._ensure_reserved()
@@ -542,6 +549,7 @@ class App:
             self.loop.create_task(self._every(HOUSEKEEPING_EVERY, self._housekeeping)),
             self.loop.create_task(self._every(PLUGIN_POLL_EVERY, self._poll_plugins)),
             self.loop.create_task(self._every(self._scan_every, self._scan_albums)),
+            self.loop.create_task(self.updater.run(self.run)),
         ]
         self.port = await self.http.start(host, self.port)
         log.info(
@@ -569,6 +577,14 @@ class App:
             logging.getLogger("app").removeHandler(self._log_handler)
             self._log_handler.close()
             self._log_handler = None
+
+    def request_exit(self, code):
+        """Stop ``serve()`` with exit status ``code`` (thread-safe). The supervisor
+        (systemd, the boot script) restarts the server, e.g. after a self-update."""
+        self.exit_code = code
+        loop, stop = self.loop, self._exit
+        if loop is not None and stop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(stop.set)
 
     def _scan_every(self):
         conf = self.settings().get("albums") or {}
@@ -630,6 +646,7 @@ def serve(data_dir, port=None, role=None, host="0.0.0.0"):
             )
             sys.stderr.flush()
         stop = asyncio.Event()
+        app._exit = stop
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
@@ -637,8 +654,11 @@ def serve(data_dir, port=None, role=None, host="0.0.0.0"):
             except (NotImplementedError, RuntimeError):
                 pass
         await stop.wait()
-        log.info("shutting down")
+        code = app.exit_code
+        log.info("shutting down" + (" (exit %d: restart)" % code if code else ""))
         await app.stop()
+        if not code:
+            app.updater.on_clean_stop()
+        return code
 
-    asyncio.run(main())
-    return 0
+    return asyncio.run(main())

@@ -39,7 +39,8 @@ deckwall events watch --when "type == 'action.done'"     # stream events (see Mo
 More: `get config [KIND [ID]]`, `config set KIND ID @obj.json`, `config rm KIND ID`,
 `config undo`, `sources ls|test ID|refresh ID`, `albums ls|mk A|put A FILES…|get A -o
 a.zip|rm A [--force]`, `nodes ls|pair NAME URL` (token on stdin), `secret set NAME` (value on stdin;
-never put a secret in argv). Config kinds: sources, cards, dashboards, themes, webhooks.
+never put a secret in argv), `update status|check|apply [--node NAME]` (self-update from GitHub
+releases; `apply` restarts the server). Config kinds: sources, cards, dashboards, themes, webhooks.
 
 ## Show payload views
 

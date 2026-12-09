@@ -28,7 +28,7 @@ test('settings.js no longer offers a way to save serverUrl', () => {
 });
 
 // ---- v0.1 settings page: pure helpers ----
-const { expandKey, getPath, objectPatch, settingPatch, slug, route, describeBackup, PANELS } = await import('../../app/ui/js/settings.js');
+const { expandKey, getPath, objectPatch, settingPatch, slug, route, describeBackup, PANELS, updateSummary } = await import('../../app/ui/js/settings.js');
 
 test('expandKey turns a dotted key into a nested object', () => {
   assert.deepEqual(expandKey('longPressMs', 700), { longPressMs: 700 });
@@ -95,7 +95,7 @@ test('common tasks are basic panels; every panel lives in exactly one group', ()
   assert.deepEqual(PANELS.Security.basic, ['pin']);
   assert.ok(PANELS['Data sources'].basic.includes('sourceList'));
   assert.ok(PANELS.Nodes.basic.includes('paired'));
-  assert.deepEqual(PANELS.System.basic, ['health', 'backups']);
+  assert.deepEqual(PANELS.System.basic, ['health', 'backups', 'update']);
   const all = Object.values(PANELS).flatMap((p) => [...p.basic, ...p.advanced]);
   assert.equal(new Set(all).size, all.length);
   assert.ok(PANELS.Cards.advanced.includes('menus'), 'the Menus JSON panel sits with Cards');
@@ -288,4 +288,13 @@ test('formContext: plugins for this node, a paired node (fetched), or an error f
   assert.equal(ctx.plugins(''), local);
   assert.equal(ctx.plugins('home'), local);
   assert.deepEqual(ctx.plugins('ghost'), { error: 'not a paired node' });
+});
+
+test('updateSummary: one line per node status', () => {
+  assert.deepEqual(updateSummary({ version: '0.3.0', latest: '0.3.1', state: 'available', available: true, reason: 'update.mode is notify' }),
+    { dot: 'off', text: '0.3.0 · latest 0.3.1 · available', why: 'update.mode is notify' });
+  assert.deepEqual(updateSummary({ version: '0.3.1', latest: '0.3.1', state: 'up-to-date', available: false, reason: null }),
+    { dot: 'ok', text: '0.3.1 · up-to-date', why: '' });
+  assert.equal(updateSummary({ version: '0.3.1', latest: '0.3.2', state: 'rolled-back', reason: 'crash loop' }).dot, 'bad');
+  assert.deepEqual(updateSummary({ node: 'sat', error: 'unreachable' }), { dot: 'off', text: 'unknown', why: 'unreachable' });
 });

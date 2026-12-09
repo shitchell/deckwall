@@ -72,6 +72,8 @@ rm -rf "\$APP.old"
 if [ -e "\$APP" ]; then mv "\$APP" "\$APP.old"; fi
 mv "\$NEW" "\$APP"
 rm -rf "\$APP.old"
+# A deploy ends any self-update trial (app/bootguard.py): never roll this code back.
+rm -f "\$APP.trial.json"
 say "code installed in \$APP"
 EOF
 }

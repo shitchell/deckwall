@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Cut a deckwall release: bump VERSION, write release notes, test, commit, tag, push,
+# and publish a GitHub release with a source tarball (+ .sha256) that nodes update from.
+#
+#   scripts/release [patch|minor|major|X.Y.Z] [--dry-run]     (default: patch)
+#
+# --dry-run prints every step and changes nothing (read-only git commands still run,
+# to work out the version and the notes). See docs/deploy.md "Releases".
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+INIT=app/__init__.py
+CHANGELOG=CHANGELOG.md
+BRANCH=main
+REMOTE=origin
+
+usage() { sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+die() { echo "release: $*" >&2; exit 1; }
+say() { echo "release: $*"; }
+
+BUMP=patch DRY=0
+while (($#)); do
+    case "$1" in
+        --dry-run | -n) DRY=1 ;;
+        patch | minor | major) BUMP="$1" ;;
+        [0-9]*.[0-9]*.[0-9]*) BUMP="$1" ;;
+        -h | --help) usage; exit 0 ;;
+        *) usage >&2; die "unknown argument: $1" ;;
+    esac
+    shift
+done
+
+# Print a command (dry run) or run it.
+run() {
+    if [[ "$DRY" == 1 ]]; then
+        printf '+'
+        printf ' %q' "$@"
+        printf '\n'
+    else
+        "$@"
+    fi
+}
+
+# --- checks -------------------------------------------------------------------------
+
+[[ -z "$(git status --porcelain)" ]] || die "the working tree is not clean; commit or stash first"
+branch=$(git rev-parse --abbrev-ref HEAD)
+[[ "$branch" == "$BRANCH" ]] || die "not on $BRANCH (on $branch)"
+
+run git fetch --tags "$REMOTE"
+if git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH" >/dev/null; then
+    behind=$(git rev-list --count "HEAD..$REMOTE/$BRANCH")
+    [[ "$behind" == 0 ]] || die "$BRANCH is $behind commit(s) behind $REMOTE/$BRANCH; pull first"
+elif [[ "$DRY" == 1 ]]; then
+    say "(no $REMOTE/$BRANCH yet; the real run refuses without it)"
+else
+    die "no $REMOTE/$BRANCH to compare with"
+fi
+
+# --- version --------------------------------------------------------------------------
+
+current=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "$INIT")
+[[ "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "can't read VERSION from $INIT (got '$current')"
+major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+case "$BUMP" in
+    patch) next="$major.$minor.$((patch + 1))" ;;
+    minor) next="$major.$((minor + 1)).0" ;;
+    major) next="$((major + 1)).0.0" ;;
+    *)
+        [[ "$BUMP" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not a version: $BUMP"
+        newest=$(printf '%s\n%s\n' "$current" "$BUMP" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)
+        [[ "$BUMP" != "$current" && "$newest" == "$BUMP" ]] || die "$BUMP is not newer than $current"
+        next="$BUMP"
+        ;;
+esac
+tag="v$next"
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already exists"
+if [[ "$DRY" == 0 ]]; then
+    command -v gh >/dev/null || die "gh (the GitHub CLI) is needed"
+    gh auth status >/dev/null 2>&1 || die "gh is not logged in (gh auth login)"
+fi
+
+last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+range="${last:+$last..}HEAD"
+say "$current -> $next (${last:-no earlier tag}; commits: $range)"
+
+# --- notes ----------------------------------------------------------------------------
+
+# Commit subjects since the last tag, grouped by their conventional prefix.
+notes() {
+    local subjects
+    subjects=$(git log --no-merges --format='%s%x09%h' "$range" |
+        grep -Ev '^(release|backup)(\(|:)' || true)
+    printf '## %s (%s)\n' "$tag" "$(date +%F)"
+    local group title found=0
+    for group in "feat:Features" "fix:Fixes" "perf:Performance" "refactor:Refactoring" \
+        "docs:Documentation" "test:Tests" "build|ci|chore:Maintenance"; do
+        title=${group#*:}
+        local lines
+        lines=$(printf '%s\n' "$subjects" | awk -F '\t' -v types="${group%%:*}" '
+            NF >= 2 {
+                if (match($1, "^(" types ")(\\([^)]*\\))?!?: ")) {
+                    head = substr($1, 1, RLENGTH - 2); rest = substr($1, RLENGTH + 1)
+                    scope = ""
+                    if (match(head, /\(.*\)/)) scope = substr(head, RSTART + 1, RLENGTH - 2)
+                    printf "- %s%s (%s)\n", (scope != "" ? "**" scope ":** " : ""), rest, $2
+                }
+            }')
+        if [[ -n "$lines" ]]; then
+            printf '\n### %s\n\n%s\n' "$title" "$lines"
+            found=1
+        fi
+    done
+    local other
+    other=$(printf '%s\n' "$subjects" | awk -F '\t' '
+        NF >= 2 && $1 !~ /^(feat|fix|perf|refactor|docs|test|build|ci|chore)(\([^)]*\))?!?: / {
+            printf "- %s (%s)\n", $1, $2
+        }')
+    if [[ -n "$other" ]]; then
+        printf '\n### Other\n\n%s\n' "$other"
+        found=1
+    fi
+    [[ "$found" == 1 ]] || printf '\nNo changes since %s.\n' "${last:-the start}"
+}
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+NOTES="$WORK/notes.md"
+notes >"$NOTES"
+echo "---- release notes ----"
+cat "$NOTES"
+echo "-----------------------"
+
+# --- bump, changelog, test ------------------------------------------------------------
+
+if [[ "$DRY" == 1 ]]; then
+    say "would set VERSION = \"$next\" in $INIT"
+    say "would prepend the notes above to $CHANGELOG"
+else
+    sed -i.bak "s/^VERSION = \"$current\"/VERSION = \"$next\"/" "$INIT" && rm -f "$INIT.bak"
+    [[ "$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' "$INIT")" == "$next" ]] || die "VERSION bump failed"
+    {
+        echo "# Changelog"
+        echo
+        cat "$NOTES"
+        if [[ -f "$CHANGELOG" ]]; then
+            echo
+            sed '1{/^# Changelog$/d}' "$CHANGELOG" | sed '1{/^$/d}'
+        fi
+    } >"$WORK/changelog" && mv "$WORK/changelog" "$CHANGELOG"
+fi
+
+undo() {
+    git checkout -- "$INIT"
+    if git ls-files --error-unmatch "$CHANGELOG" >/dev/null 2>&1; then
+        git checkout -- "$CHANGELOG"
+    else
+        rm -f "$CHANGELOG"
+    fi
+}
+if [[ "$DRY" == 1 ]]; then
+    run scripts/test
+else
+    say "running scripts/test"
+    if ! scripts/test >"$WORK/test.log" 2>&1; then
+        tail -n 40 "$WORK/test.log" >&2
+        undo
+        die "scripts/test failed; VERSION and $CHANGELOG restored"
+    fi
+    tail -n 1 "$WORK/test.log"
+fi
+
+# --- commit, tag, push ----------------------------------------------------------------
+
+run git add "$INIT" "$CHANGELOG"
+run git commit -m "release: $tag"
+run git tag -a "$tag" -F "$NOTES"
+run git push --atomic "$REMOTE" "$BRANCH" "$tag"
+
+# --- GitHub release -------------------------------------------------------------------
+
+asset="deckwall-$next.tar.gz"
+if [[ "$DRY" == 1 ]]; then
+    echo "+ git archive --prefix=deckwall-$next/ $tag | gzip -n > $asset"
+    echo "+ sha256sum $asset > $asset.sha256"
+else
+    git archive --prefix="deckwall-$next/" "$tag" | gzip -n >"$WORK/$asset"
+    if command -v sha256sum >/dev/null; then
+        (cd "$WORK" && sha256sum "$asset" >"$asset.sha256")
+    else
+        (cd "$WORK" && shasum -a 256 "$asset" >"$asset.sha256")
+    fi
+fi
+run gh release create "$tag" --title "$tag" --notes-file "$NOTES" \
+    "$WORK/$asset" "$WORK/$asset.sha256"
+if [[ "$DRY" == 1 ]]; then
+    say "dry run: nothing was changed"
+else
+    say "released $tag: nodes on update.mode auto install it at their next check"
+fi

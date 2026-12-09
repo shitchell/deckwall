@@ -990,6 +990,7 @@ where the default is an object means "use the default".
 | `cues.volume` | `0.6` | update sound volume, 0 (silent) to 1 |
 | `cues.cooldown` | `"5s"` | after a cue sound, further sounds within this time are skipped |
 | `cues.holdMax` | `"1h"` | how long a held (off-screen) highlight waits for its card to show |
+| `update.mode`, `update.every`, `update.prerelease` | `"auto"`, `"6h"`, `false` | self-update from GitHub releases: `auto` installs and restarts (rolling back a crash loop), `notify` only reports, `off` never checks. See [`deploy.md`](deploy.md#auto-update) |
 | `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 
 Lists replace; objects merge with the defaults. `PATCH /api/config/settings` deep-merges and a

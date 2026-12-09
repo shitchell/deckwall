@@ -345,6 +345,41 @@ def cmd_nodes(args):
     return out(args, res, "paired %s (%s)" % (res["name"], res["url"]))
 
 
+def update_line(st):
+    """One human line for an /api/update status."""
+    line = "%s %s: %s" % (
+        st.get("node") or "this node",
+        st.get("version"),
+        st.get("state"),
+    )
+    if st.get("latest") and st.get("latest") != st.get("version"):
+        line += " (latest %s)" % st["latest"]
+    if st.get("reason"):
+        line += " - %s" % st["reason"]
+    return line
+
+
+def cmd_update(args):
+    c = connect(args)
+    node = getattr(args, "node", None)
+    base = (
+        "/api/update/nodes/%s/" % urllib.parse.quote(node, safe="")
+        if node
+        else "/api/update/"
+    )
+    if args.op == "status":
+        if node:
+            nodes = c.get("/api/update/nodes")["nodes"]
+            st = next((n for n in nodes if n.get("node") == node), None)
+            if st is None:
+                raise UsageError("no paired node %r" % node)
+        else:
+            st = c.get("/api/update")
+        return out(args, st)
+    st = c.call("POST", base + args.op, {})
+    return out(args, st, update_line(st))
+
+
 def cmd_login(args):
     from app import client
 
@@ -507,6 +542,15 @@ def add_client_commands(parser, sub):
     p.add_argument(
         "node_token", metavar="TOKEN", nargs="?", help="its node token (default: stdin)"
     )
+
+    g = group("update", "self-update from GitHub releases")
+    for op, help in (
+        ("status", "version, latest release and update state"),
+        ("check", "check for a new release now"),
+        ("apply", "install the latest release and restart"),
+    ):
+        p = cmd(g, op, cmd_update, help)
+        p.add_argument("--node", help="a paired satellite (through the home node)")
 
     cmd(sub, "login", cmd_login, "log in with the PIN and save an API token")
 

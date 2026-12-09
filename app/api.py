@@ -44,6 +44,7 @@ from app.httpd import SSE, HTTPError, Response, Router, content_disposition
 from app.sources import SourceError, run_source as run_src, test_source, timeout_of
 from app.scheduler import is_local_node
 from app.sources.actions import invoke
+from app import update_api
 
 LIVE_TYPES = (
     "source.changed",
@@ -1101,6 +1102,9 @@ def build_router(app):
             return lines[-n:] if n else []
 
         return Response.json({"lines": await run(tail)})
+
+    # Self-update routes: /api/update... (app/update_api.py).
+    update_api.add_routes(r, app, require_kiosk_or_login)
 
     # --- UI pages -------------------------------------------------------
 
