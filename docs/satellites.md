@@ -723,6 +723,9 @@ The page shows only what a satellite uses:
   JSON: all settings" for the whole file. `server.port` and `server.maxBodyMB` apply when
   the satellite restarts.
 - **Secrets**: names, set and delete (write-only, as on the home node).
+- **Webhooks** (System → Advanced): the satellite's own, with the same form as the
+  home's. A satellite runs its webhooks on the events of its own bus, such as its
+  actions' `action.done` and `action.failed`.
 - **Updates**: its version, Check now and Update now.
 - **Recent changes** and **Undo**, of the satellite's own config.
 

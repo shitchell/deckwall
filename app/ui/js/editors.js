@@ -675,7 +675,7 @@ const DASHBOARD_MORE = [{ value: 'next', label: 'Next' }, { value: 'prev', label
 
 export const OBJECT_ACTIONS = {
   menu: { label: 'Open a menu', blank: { menu: 'global' }, fields: { menu: { type: 'menu', label: 'Menu', required: true, keep: true, more: [{ value: 'global', label: 'The drawer (global)' }, { value: 'card', label: 'The card sheet (card)' }] } } },
-  edit: { label: "Edit the card's place", blank: { edit: 'card' }, fields: { edit: { type: 'select', label: 'Edit', default: 'card', options: [{ value: 'card', label: 'The card' }] } } },
+  edit: { label: 'Edit mode (a card or the layout)', blank: { edit: 'card' }, fields: { edit: { type: 'select', label: 'Edit', default: 'card', options: [{ value: 'card', label: "The card's place" }, { value: 'layout', label: 'The dashboard layout' }] } } },
   dashboard: { label: 'Switch dashboard', blank: { dashboard: 'next' }, fields: { dashboard: { type: 'dashboard', label: 'Dashboard', required: true, keep: true, more: DASHBOARD_MORE } } },
   theme: { label: 'Apply a theme', blank: { theme: '' }, fields: { theme: { type: 'theme', label: 'Theme', required: true, keep: true } } },
   action: {
@@ -1174,7 +1174,8 @@ export function textOrListWidget(host, node, path, opt = {}) {
       box.append(el('div', { class: 'sf-note', text: 'The text uses the shell (quotes, pipes, $…), so it runs as sh -c "…", exactly as before.' }));
     }
   } else {
-    box.append(templateWidget(host, { ...node, type: 'template' }, path, opt), sel);
+    // always a multi-line box, so a heredoc can be started from the form
+    box.append(templateWidget(host, { ...node, type: 'template', multiline: true }, path, opt), sel);
   }
   return box;
 }

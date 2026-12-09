@@ -418,6 +418,19 @@ test('cmd: switching text <-> list never changes what runs; switching back resto
   assert.equal(m.last().cmd, "uptime 'a b'");
 });
 
+test("cmd: Text mode is always a multi-line box (a heredoc can be started from the form); a list's items stay one-line", () => {
+  for (const cmd of [undefined, 'uptime -p']) {
+    const m = srcForm(cmd === undefined ? { id: 'n', kind: 'command' } : { id: 'n', kind: 'command', cmd });
+    const box = byPath(m.root, 'cmd');
+    assert.ok(q(box, 'textarea'), `${JSON.stringify(cmd)}: a textarea`);
+    assert.equal(q(box, 'input'), null, `${JSON.stringify(cmd)}: no one-line input`);
+    setText(box, 'cat <<EOF\nhi\nEOF');
+    assert.equal(m.last().cmd, 'cat <<EOF\nhi\nEOF', 'the newlines are kept');
+  }
+  const l = srcForm({ id: 'l', kind: 'command', cmd: ['uptime', '-p'] });
+  assert.equal(q(byPath(l.root, 'cmd[0]'), 'textarea'), null, 'a list argument stays an <input>');
+});
+
 // ------------------------------------------------------------------ bodies (textOrJson)
 
 test('a body: Text -> JSON never discards the text; text that is not JSON is a rejected edit, and Text restores it', () => {

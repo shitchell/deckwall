@@ -173,6 +173,25 @@ test('kindBody: a dashboard saved from the form keeps the layouts the server has
   assert.deepEqual(kindBody('sources', { id: 's' }, {}), { id: 's' });
 });
 
+test('kindBody: layouts edited in the JSON tab this session are sent as edited, not replaced by the server copy', async () => {
+  const { kindBody } = await import('../../app/ui/js/settings.js');
+  const form = { id: 'd', cards: ['a'], layouts: { landscape: { grid: [6, 4], place: { a: [0, 0, 1, 1] } } } };
+  const server = { id: 'd', cards: ['a'], layouts: { landscape: { grid: [4, 3], place: { a: [1, 1, 2, 2] } } } };
+  assert.deepEqual(kindBody('dashboards', form, { server, layoutsEdited: true }), form);
+  const none = { id: 'd', cards: ['a'] }; // the JSON tab removed them: removed
+  assert.deepEqual(kindBody('dashboards', none, { server, layoutsEdited: true }), none);
+  assert.deepEqual(kindBody('dashboards', form, { server, layoutsEdited: false }), { ...form, layouts: server.layouts });
+});
+
+test('newObject: "New" with an id that exists opens that object (never an empty one over it)', async () => {
+  const { newObject } = await import('../../app/ui/js/settings.js');
+  const objs = { weather: { id: 'weather', kind: 'http', url: 'u' } };
+  assert.deepEqual(newObject(objs, ' weather '), { id: 'weather', obj: objs.weather, exists: true });
+  assert.deepEqual(newObject(objs, 'todo'), { id: 'todo', obj: { id: 'todo' }, exists: false });
+  assert.equal(newObject(objs, '  '), null);
+  assert.deepEqual(newObject(objs, 'toString'), { id: 'toString', obj: { id: 'toString' }, exists: false }, 'own ids only');
+});
+
 test('kindBody: a theme overlay is saved as its differences from the preset, never the merged built-in', async () => {
   const { kindBody } = await import('../../app/ui/js/settings.js');
   const preset = { label: 'Midnight', vars: { '--bg': '#000', '--fg': '#fff' }, preview: { bg: '#000' } };
@@ -227,9 +246,12 @@ test('a satellite shows only its groups and panels; routes resolve within them',
   assert.deepEqual(sat, ['Data sources', 'Nodes', 'Security', 'System']);
   assert.deepEqual(satelliteGroups(groups, []), ['Data sources', 'Security', 'System']); // Nodes only has settings
   const all = Object.values(SATELLITE_PANELS).flatMap((p) => [...p.basic, ...p.advanced]);
-  for (const home of ['cards', 'dashboards', 'menus', 'themes', 'webhooks', 'paired', 'discovery', 'pin', 'tokens', 'logs']) {
+  for (const home of ['cards', 'dashboards', 'menus', 'themes', 'paired', 'discovery', 'pin', 'tokens', 'logs']) {
     assert.ok(!all.includes(home), home);
   }
+  // A satellite runs webhooks on its own bus (its actions' action.done / action.failed), so it edits them.
+  assert.ok(all.includes('webhooks'), 'webhooks');
+  assert.deepEqual(route('#webhooks/notify', sat, SATELLITE_PANELS), { group: 'System', panel: 'webhooks', id: 'notify' });
   assert.deepEqual(route('#sources/abc', sat, SATELLITE_PANELS), { group: 'Data sources', panel: 'sources', id: 'abc' });
   assert.deepEqual(route('#secrets', sat, SATELLITE_PANELS), { group: 'Security', panel: 'secrets', id: null });
   assert.deepEqual(route('#system', sat, SATELLITE_PANELS), { group: 'System', panel: null, id: null });

@@ -317,6 +317,18 @@ async function settingsPanel(sec) {
 
 const selected = {}; // kind -> id picked in that kind's editor (also set by #kind/id)
 
+/**
+ * What a kind's "New" opens for the typed id: {id, obj, exists}, or null for no id. An
+ * id that exists opens that object as saved, never an empty one whose Save would
+ * replace it.
+ */
+export function newObject(objs, typed) {
+  const id = String(typed ?? '').trim();
+  if (!id) return null;
+  const exists = Object.prototype.hasOwnProperty.call(objs, id);
+  return { id, obj: exists ? objs[id] : { id }, exists };
+}
+
 function kindPanel(kind) {
   return async function render(sec) {
     const { config } = await data(); // card "why?" needs config, values and screen
@@ -356,7 +368,12 @@ function kindPanel(kind) {
         h('div', { class: 'row' }, newId, h('button', {
           type: 'button',
           text: 'New',
-          onclick: () => { const id = newId.value.trim(); if (id) pick(id, { id }); },
+          onclick: () => {
+            const n = newObject(objs, newId.value);
+            if (!n) return;
+            if (n.exists) flash(`${n.id} already exists: opened it (pick another id for a new one)`);
+            pick(n.id, n.obj);
+          },
         }))),
       editor));
     sec.pick = (id) => objs[id] && pick(id, objs[id]); // #kind/id on an already-rendered panel
@@ -428,11 +445,13 @@ const KIND_CONTEXT = {
  * The body a form save sends for `kind`. A dashboard keeps the layouts the server has
  * now (`server`: its current copy, or null when new): the form shows layouts but never
  * edits them, and edit mode on a screen may have saved new ones since the form loaded.
+ * Unless `layoutsEdited`: the JSON tab changed them in this editor, so they are sent as
+ * edited (or left out, when the JSON tab removed them).
  * A theme overlay (`loaded` has `preset`) is saved as its differences from the preset
  * (theme-editor.js overlayBody), so the merged built-in is never frozen into the file.
  */
-export function kindBody(kind, value, { server = null, loaded = null } = {}) {
-  if (kind === 'dashboards' && server) {
+export function kindBody(kind, value, { server = null, loaded = null, layoutsEdited = false } = {}) {
+  if (kind === 'dashboards' && server && !layoutsEdited) {
     const out = { ...value };
     if (server.layouts === undefined) delete out.layouts;
     else out.layouts = server.layouts;
@@ -531,6 +550,10 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
   };
   const askBar = h('div', { class: 'ask-bar', role: 'alertdialog', hidden: true });
   const loaded = pretty(obj);
+  // A dashboard's layouts as loaded or last saved here. Only the JSON tab changes them in
+  // this editor, so a difference at Save is an edit made there, and it is sent.
+  const layoutsOf = (o) => JSON.stringify(isObj(o) ? o.layouts ?? null : null);
+  let layoutsBase = layoutsOf(obj);
   Object.assign(handle, {
     id,
     value: () => JSON.parse(JSON.stringify(latest)),
@@ -558,13 +581,16 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     if (data === undefined) return;
     try {
       if (tab === 'form') {
-        // Layouts edited on a screen meanwhile win (the form never edits them).
-        const server = kind === 'dashboards' && handle.stored
+        // Layouts edited on a screen meanwhile win (the form never edits them), unless
+        // the JSON tab edited them in this editor: then that edit is sent.
+        const layoutsEdited = kind === 'dashboards' && layoutsOf(data) !== layoutsBase;
+        const server = kind === 'dashboards' && handle.stored && !layoutsEdited
           ? await apiGet(on(`/api/config/dashboards/${encodeURIComponent(id)}`)).catch((e) => { if (e?.status === 404) return null; throw e; })
           : null;
-        data = kindBody(kind, data, { server, loaded: obj });
+        data = kindBody(kind, data, { server, loaded: obj, layoutsEdited });
       }
       const r = await apiSend('PUT', on(`/api/config/${kind}/${encodeURIComponent(id)}`), data);
+      layoutsBase = layoutsOf(data);
       handle.stored = true;
       showErrors(errors, null);
       form?.setErrors([]);
@@ -1050,14 +1076,15 @@ const ALIASES = { auth: 'pin', nodes: 'paired' }; // v0 section names
 /**
  * Panels when the page edits a satellite (#node=<name>/...): only what a satellite uses.
  * Its settings are the registry entries whose `roles` include "satellite". Cards,
- * dashboards, menus, themes, gestures, photos, webhooks, pairing, the PIN and tokens
- * belong to the home node, so their groups and panels are not shown.
+ * dashboards, menus, themes, gestures, photos, pairing, the PIN and tokens belong to
+ * the home node, so their groups and panels are not shown. Webhooks are shown: a
+ * satellite runs its own on its own bus (its actions' action.done and action.failed).
  */
 export const SATELLITE_PANELS = {
   'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
   Nodes: { basic: [], advanced: [] },
   Security: { basic: [], advanced: ['secrets'] },
-  System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'plugins'] },
+  System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'webhooks', 'plugins'] },
 };
 
 /** The groups a satellite's settings page shows: those with its panels or its settings. */
@@ -1769,7 +1796,7 @@ function nodeBar() {
       h('strong', { text: `Editing satellite ${page.node}` }),
       h('span', { class: 'node-banner-state', text: state }),
       h('a', { class: 'node-home', href: '#', text: `Back to ${here}` })),
-    h('p', { class: 'hint', text: `Changes are saved on ${page.node} itself. Only what a satellite uses is here: its data sources, secrets, settings, updates and backups. Cards, dashboards, menus, themes, gestures, photos and pairing belong to the home node.` }),
+    h('p', { class: 'hint', text: `Changes are saved on ${page.node} itself. Only what a satellite uses is here: its data sources, secrets, webhooks, settings, updates and backups. Cards, dashboards, menus, themes, gestures, photos and pairing belong to the home node.` }),
     st.note ? h('p', { class: 'hint node-note', text: `Version: ${st.note}.` }) : null].filter(Boolean)); // append would print a null
 }
 

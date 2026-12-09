@@ -350,6 +350,12 @@ test('action: the editor knows every action actions.js runs', () => {
   }
   // same order as run() tests them, so a mixed object picks the same kind
   assert.deepEqual(Object.keys(E.OBJECT_ACTIONS), objects.filter((o) => o !== 'in'));
+  // every {"edit": "<target>"} run() handles is a choice in the Edit select
+  const editBody = runBody.slice(runBody.indexOf("has(action, 'edit')"), runBody.indexOf("has(action, 'dashboard')"));
+  const targets = new Set(['card', ...[...editBody.matchAll(/action\.edit === '([\w-]+)'/g)].map((m) => m[1])]);
+  assert.ok(targets.size >= 2, `edit targets: ${[...targets]}`);
+  const offered = E.OBJECT_ACTIONS.edit.fields.edit.options.map((o) => o.value);
+  for (const t of targets) assert.ok(offered.includes(t), `edit target "${t}" is missing from editors.js OBJECT_ACTIONS.edit`);
 });
 
 // ------------------------------------------------------------------ sourceAction

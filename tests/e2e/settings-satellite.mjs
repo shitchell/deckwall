@@ -20,6 +20,9 @@
 //      satellite's settings have it, the home's don't; home-only settings aren't shown;
 //      its recent changes list it;
 //   5. a satellite secret set: the satellite has it (names only), the home doesn't;
+//   5b. a satellite webhook built with the form (System -> Advanced -> Webhooks: the
+//      satellite's own schema, its `when` snippets), saved: the satellite's file has it,
+//      the home has none; a bad `when` sent through the proxy is refused (422) unsaved;
 //   6. with an unsaved edit, a node switch asks in the page (Keep editing / Discard);
 //      "Back to this node" shows every group again;
 //   7. at the K88's portrait width (601 px): the banner and the source form, no
@@ -104,6 +107,9 @@ function check(ok, msg) {
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
+const sameAnyOrder = (a, b) => same(canon(a), canon(b));
 const readJSON = (p) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null);
 
 function writeJSON(p, obj) {
@@ -225,6 +231,7 @@ async function main() {
       await satApi('DELETE', '/api/config/sources/jobs');
       await satApi('PATCH', '/api/config/settings', { server: { allowedHosts: null } });
       await satApi('DELETE', '/api/secrets/sat_tok');
+      await satApi('DELETE', '/api/config/webhooks/notify');
 
       browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
       console.log(`\n# ${name}: Chromium ${browser.version()}`);
@@ -338,6 +345,28 @@ async function main() {
       check(satNames.includes('sat_tok'), `the satellite has the secret (${satNames})`);
       check(!(await api('GET', '/api/secrets')).body.names.includes('sat_tok'), "the home doesn't");
       check(!(await page.content()).includes('v-0123456789'), 'the value is never shown');
+
+      // 5b. A satellite webhook (a satellite runs its own: action.done / action.failed).
+      const WH = '[data-panel="webhooks"] .editor';
+      const WF = (p) => `${WH} .field[data-path="${p}"]`;
+      await page.goto(`${base}/settings#node=sat/system`);
+      await page.reload();
+      await openAdvanced('system');
+      await page.waitForSelector('[data-panel="webhooks"] .new-id');
+      await page.fill('[data-panel="webhooks"] .new-id', 'notify');
+      await page.click('[data-panel="webhooks"] .new-id + button');
+      await page.waitForSelector(`${WF('url')} input`);
+      await page.fill(`${WF('url')} input`, 'http://127.0.0.1:9/sat/{{event.type}}');
+      await page.press(`${WF('url')} input`, 'Tab');
+      await page.selectOption(`${WF('when')} .sf-snippets`, "type == 'action.failed'");
+      await page.click(`${WH} button.save`);
+      const satHook = () => readJSON(satFile('webhooks', 'notify.json'));
+      const wantSatHook = { id: 'notify', url: 'http://127.0.0.1:9/sat/{{event.type}}', when: "type == 'action.failed'" };
+      await waitFor('webhook saved', async () => sameAnyOrder(satHook(), wantSatHook)).catch(() => {});
+      check(sameAnyOrder(satHook(), wantSatHook), `a webhook made in the form saves in the satellite's file (${JSON.stringify(satHook())})`);
+      check((await api('GET', '/api/config/webhooks/notify')).status === 404, 'the home has no such webhook');
+      const badWhen = await api('PUT', '/api/nodes/sat/config/webhooks/notify', { ...wantSatHook, when: 'type ==' });
+      check(badWhen.status === 422 && sameAnyOrder(satHook(), wantSatHook), `a bad when is parsed on save through the proxy and refused (${badWhen.status})`);
 
       // 6. Back to this node; unsaved edits ask first (Keep editing stays, Discard goes).
       await page.goto(`${base}/settings#node=sat/sources/jobs`);

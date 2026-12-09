@@ -316,9 +316,9 @@ Open `/settings` → **Appearance**.
 | Section | Up front (basic) | Under Advanced |
 |---|---|---|
 | Appearance | Theme picker and editor | Theme rules, menu-button corner and style, chrome styles |
-| Dashboards | Default dashboard | Manual-choice hold time, message overlay time and history, raw JSON, "why is this active?" |
-| Cards | Focused card size | Zoomed card margin, card JSON editors |
-| Data sources | Source list and **Test** (raw response next to the picked value) | Interval override rules, time limit, raw JSON |
+| Dashboards | Default dashboard | Manual-choice hold time, message overlay time and history, the dashboard editor (a form), "why is this active?" |
+| Cards | Focused card size | Zoomed card margin, the card and menu editors (forms) |
+| Data sources | Source list and **Test** (raw response next to the picked value) | Interval override rules, time limit, the source editor (a form) |
 | Photos | **How photos fit**, **empty space when fitting** | Photo folder, resized-photo folder, sizes, quality, scan interval |
 | Gestures | Long-press time, swipe distance | Gesture rules |
 | Nodes | Pair a satellite, node status | Discovery, device name and role |
@@ -326,6 +326,8 @@ Open `/settings` → **Appearance**.
 | System | Backups and **Undo** | Logs, plugins and their errors, port, upload limit, extra host names, frame-rate overlay |
 
 Changes save as you make them. Each save shows a toast with **Undo**.
+
+Every editor (sources, cards, dashboards, menus, webhooks, themes) is a form. Its **JSON** tab is an optional "Edit as JSON" view, kept in step with the form, for pasting or bulk edits; nothing needs it. **New** with an id that already exists opens that one instead of starting an empty copy over it.
 
 ## Adding cards and sources
 
@@ -344,7 +346,7 @@ A **source** fetches data. A **card** shows it. A **dashboard** places cards. Fo
     "options": {"unit": "°C"}, "style": [{"when": "data.temp > 32", "--card-bg": "#6b2a1d"}]}
    ```
    `bignum` wants a number or `{value, unit, label}`. With the `pick` above, use `"view": "template"` with `"template": "{{data.temp}}°C"`, or pick a bare number: `"pick": "$.current.temperature_2m"`.
-3. **Put it on a dashboard:** add `"weather"` to the dashboard's `cards`. On a dashboard with a grid layout, also give it a place: `"weather": [col, row, colspan, rowspan]`.
+3. **Put it on a dashboard:** in Settings → Dashboards → Advanced, pick the dashboard, add `weather` to its **Cards** and **Save**. On a dashboard with a grid layout, give it a place on the screen: open edit mode (long-press a card, or the drawer's **Edit layout**), then tap `weather` in the **Cards** tray (it goes to the first free spot) or drag it onto the grid. See [Arranging a dashboard](#arranging-a-dashboard).
 
 **Other source kinds:**
 

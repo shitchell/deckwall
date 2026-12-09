@@ -41,7 +41,7 @@ Panels sit in their section's **Advanced** fold. A card sheet's **Edit card** op
 | cards | Cards → Cards | `cards.json` | the whole card, options per view, focused overlay, update cues |
 | dashboards | Dashboards → Dashboards | `dashboards.json` | title, cards in order, theme, bare; layouts shown |
 | menus | Cards → Menus | `menus.json` | title, items (folded rows), `from` |
-| webhooks | System → Webhooks | `webhooks.json` | URL, when, method, headers, body, enabled |
+| webhooks | System → Webhooks (also on a satellite) | `webhooks.json` | URL, when, method, headers, body, enabled |
 | themes | Appearance → Themes | `themes.json` | name, variables, extra CSS, picker tile |
 
 ### Sources
@@ -55,7 +55,7 @@ Panels sit in their section's **Advanced** fold. A card sheet's **Edit card** op
 | `node` | node picker (paired satellites, "This node") |
 | `actions` | map: name → built-in / HTTP request (method incl. HEAD, URL, headers, body, `timeout`) / plugin action, each with `refresh` |
 | http `request` | URL (template), method, headers (map of templates), **body** (None / Text / JSON, see below), timeout |
-| command `cmd`, `parse` | **Text** (run by the shell, a template) or **Program and arguments** (a list of templates, no shell). Switching never changes what runs: a list becomes shell-quoted text; text becomes a list only when the shell would just split it on spaces, else `["sh", "-c", text]`; switching back with no edit restores the value exactly. Parse: select |
+| command `cmd`, `parse` | **Text** (run by the shell, a template in a multi-line box, so a heredoc can be typed) or **Program and arguments** (a list of templates, no shell). Switching never changes what runs: a list becomes shell-quoted text; text becomes a list only when the shell would just split it on spaces, else `["sh", "-c", text]`; switching back with no edit restores the value exactly. Parse: select |
 | file `path`, `format` | template; select |
 | static `value` | **JSON** (by nature, below) |
 | album `albums`, `filter`, `recursive`, `order` | list of album pickers; text; switch; select |
@@ -90,7 +90,7 @@ Panels sit in their section's **Advanced** fold. A card sheet's **Edit card** op
 | `cards` | ordered list of card pickers (add, remove, up, down) |
 | `theme` | theme picker (empty = the settings' theme) |
 | `bare` | switch |
-| `layouts` | **shown, not edited, in the form**: per orientation the grid, a map of where each card sits and the cards not placed; **Show it on the screen** and **Open the dashboard** (that dashboard, after the unsaved-changes prompt). On the dashboard, edit mode (long-press a card) moves and resizes cards that are already placed and saves the layout. It does not yet place a card that isn't placed, change the grid size or go back to autoflow (in progress, separately); until then those need the JSON tab. A form save keeps the layouts the server has at that moment, so a layout saved in edit mode meanwhile is not undone |
+| `layouts` | **shown, not edited, in the form**: per orientation the grid, a map of where each card sits and the cards not placed; **Show it on the screen** and **Open the dashboard** (that dashboard, after the unsaved-changes prompt). Fully graphical on the dashboard since v0.8.0: edit mode (long-press a card, or the drawer's **Edit layout**) moves and resizes cards, places unplaced ones from the **Cards** tray, changes the grid with the **Grid** steppers, takes a card off with **Remove**, and goes back to autoflow with **Auto…** (or makes a layout with **Create layout**); see [config.md](config.md#dashboards). A form save keeps the layouts the server has at that moment, so a layout saved in edit mode meanwhile is not undone; layouts changed in the JSON tab in the same editor are saved as changed (fixed in the final audit: they used to be replaced by the server's) |
 
 ### Menus
 
@@ -143,7 +143,8 @@ or the group's Advanced fold). Settings with a `schema` save with their own **Sa
 | `dashboard` | Dashboards | rule rows (of dashboard) |
 | `screen.*`, `layoutEdit.*`, `show.*` | Dashboards → Advanced | select / switch / duration / number |
 | `cues.enabled` | Dashboards | rule rows (of bool) |
-| `cues.volume`, `cues.cooldown`, `cues.holdMax` | Dashboards | number / duration |
+| `cues.volume` | Dashboards | number |
+| `cues.cooldown`, `cues.holdMax` | Dashboards → Advanced | duration |
 | `focus.mode`, `focus.margin` | Cards | select / number |
 | `sourceTimeout` | Data sources → Advanced | duration |
 | `sourceEvery` | Data sources → Advanced | rule rows (of duration) |
@@ -152,7 +153,7 @@ or the group's Advanced fold). Settings with a `schema` save with their own **Sa
 | `longPressMs`, `swipeMinPx` | Gestures | number |
 | `gestures` | Gestures → Advanced | gesture rules |
 | `node.role`, `node.name` | Nodes → Advanced | select / text |
-| `nodes` | Nodes → Advanced | **read-only** map of name → URL; paired and unpaired under Paired satellites (the token lives in secrets, so a form that added or removed entries would break or orphan it). Gap: an entry without a `url` (only possible by hand) isn't listed as paired, so it can't be unpaired there; it needs **Edit as JSON: all settings** |
+| `nodes` | Nodes → Advanced | **read-only** map of name → URL; paired and unpaired under Paired satellites (the token lives in secrets, so a form that added or removed entries would break or orphan it). An entry without a `url` (only possible by hand) isn't listed as paired; pairing that name again (Nodes → Pair a satellite) writes its URL and token, and then it can be unpaired there, so no JSON is needed |
 | `discovery.*` | Nodes → Advanced | switch / number / duration |
 | `links.openIn` | Nodes | text (`local`, or a paired node's name) |
 | `open.command` | Nodes → Advanced | list: the program, then its arguments, `{url}` where the link goes (plain strings: `{url}` is not a template) |
@@ -182,13 +183,25 @@ With the same editors as the home's:
 | `node.name`, `discovery.*`, `open.command` (a list) | Nodes → Advanced |
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` (a list), `update.*` | System (Advanced) |
 | its secrets (names, set, delete) | Security → Advanced → Secrets |
+| its webhooks (`config/webhooks/*.json`), Form / JSON; a satellite runs its own on its bus (its actions' `action.done` / `action.failed`) | System → Advanced → Webhooks |
 | its update status, Check now / Update now | System → Updates |
 | its recent changes and undo; its whole settings file | System → Recent changes; System → Advanced → Edit as JSON: all settings |
 
 Which settings apply to a satellite is the registry's `roles` flag. The home-only groups
 (Appearance, Dashboards, Cards, Photos, Gestures) and panels (pairing, discovery, PIN,
-tokens, webhooks, logs) are not shown for a satellite. Hand-editing its files, or its API
+tokens, logs) are not shown for a satellite. Webhooks are shown (since the final audit). Hand-editing its files, or its API
 with the node token, stays as a fallback ([satellites.md](satellites.md#editing-a-satellite-from-the-home-node)).
+
+## Gaps closed by the final audit (2026-12-09)
+
+The final audit of the project found three things that still needed JSON, and fixed
+them (with two data-loss bugs and one ignored setting, in DECISIONS "Graphical config").
+
+| Gap | Was | Now |
+|---|---|---|
+| the `{"edit": "layout"}` action (edit mode with no card selected) | the action editor's **Edit** offered only `card`, so it could only be written as JSON | **Edit** offers "The card's place" and "The dashboard layout"; a test keeps the choices in step with `actions.js` |
+| a satellite's webhooks (it runs them: its `action.done` / `action.failed`) | no Webhooks panel when editing a satellite; hand-edited files only | System → Advanced → Webhooks on the satellite, through the home's proxy (the satellite's schemas, its `when` checked on save) |
+| a command source's multi-line `cmd` (a heredoc) | Text mode was a one-line box unless the value already had a newline, so a new heredoc needed the JSON tab | Text mode is always a multi-line box; **Program and arguments** is unchanged |
 
 ## Advanced views kept on purpose
 

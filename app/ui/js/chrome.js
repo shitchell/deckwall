@@ -856,6 +856,7 @@ export function createChrome({ store, run, win = window }) {
     applyStyle(scrim, resolve_merge(rules.scrim, ctx));
     applyStyle(show, resolve_merge(rules.show, ctx));
     applyStyle(countdown, resolve_merge(rules.countdown, ctx));
+    applyStyle(close, resolve_merge(rules['show-close'], ctx));
     applyStyle(toasts, resolve_merge(rules.toasts, ctx));
     applyStyle(banner, resolve_merge(rules.banner, ctx));
   }

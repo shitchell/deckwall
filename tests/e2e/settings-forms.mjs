@@ -530,6 +530,40 @@ async function kindForms(page, name, api, base, dataDir) {
   await waitFor('lay saved', async () => (await api('GET', '/api/config/dashboards/lay'))?.title === 'Laid out again').catch(() => {});
   const after = await api('GET', '/api/config/dashboards/lay');
   check(after.title === 'Laid out again' && same(after.layouts, moved), `a form save keeps a layout saved meanwhile (${JSON.stringify(after.layouts?.landscape)})`);
+  // A layout edited in the JSON tab, then saved from the Form tab, is saved as edited.
+  await page.goto(`${base}/settings#dashboards/lay`);
+  await page.reload();
+  await page.waitForSelector(`${at('dashboards', 'title')} input`);
+  await page.click(`${ED4('dashboards')} .tab-json`);
+  const TA4 = `${ED4('dashboards')} .json-pane textarea`;
+  const inJson = JSON.parse(await page.inputValue(TA4));
+  inJson.layouts.landscape.grid = [6, 4];
+  await page.fill(TA4, JSON.stringify(inJson, null, 2));
+  await page.click(`${ED4('dashboards')} .tab-form`);
+  const mapText = await page.textContent(`${ED4('dashboards')} .sf-layouts .sf-layout-text`);
+  check(/6 × 4 grid/.test(mapText), `the form's map shows the JSON tab's grid (${mapText})`);
+  await page.click(`${ED4('dashboards')} button.save`);
+  await waitFor('lay grid saved', async () => same((await api('GET', '/api/config/dashboards/lay'))?.layouts?.landscape?.grid, [6, 4])).catch(() => {});
+  const jsonLaid = await api('GET', '/api/config/dashboards/lay');
+  check(same(jsonLaid.layouts?.landscape?.grid, [6, 4]) && same(jsonLaid.layouts?.landscape?.place, moved.landscape.place),
+    `a JSON-tab layout edit saved from the Form tab is kept (${JSON.stringify(jsonLaid.layouts?.landscape)})`);
+  // ...and then, with no further JSON edit, edit mode's later layout is kept again.
+  const moved2 = { ...jsonLaid.layouts, landscape: { grid: [3, 3], place: { num: [0, 0, 1, 1] } } };
+  await page.goto(`${base}/settings#dashboards/lay`);
+  await page.reload(); // a fresh editor (a save reloads the panel)
+  await page.waitForSelector(`${at('dashboards', 'title')} input`);
+  await api('PUT', '/api/config/dashboards/lay', { ...jsonLaid, layouts: moved2 });
+  await fillIn(`${at('dashboards', 'title')} input`, 'Laid out thrice');
+  await page.click(`${ED4('dashboards')} button.save`);
+  await waitFor('lay saved again', async () => (await api('GET', '/api/config/dashboards/lay'))?.title === 'Laid out thrice').catch(() => {});
+  const after2 = await api('GET', '/api/config/dashboards/lay');
+  check(after2.title === 'Laid out thrice' && same(after2.layouts, moved2), `after that save, a layout saved meanwhile wins again (${JSON.stringify(after2.layouts?.landscape)})`);
+  // "New" with an id that exists opens that object, never an empty one over it.
+  await openNew('dashboards', 'dashboards', 'lay');
+  const reopened = await page.inputValue(`${at('dashboards', 'title')} input`);
+  const newFlash = await page.textContent('.flash');
+  check(reopened === 'Laid out thrice' && /lay already exists: opened it/.test(newFlash), `"New" with an existing id opens it (${reopened}; ${newFlash})`);
+  check(same(await api('GET', '/api/config/dashboards/lay'), after2), 'and nothing was overwritten');
 
   // 25. A menu with a dynamic `from` item.
   await openNew('cards', 'menus', 'acts');
