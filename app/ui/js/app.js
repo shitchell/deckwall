@@ -209,13 +209,11 @@ function renderAll() {
   }
   setRendered(next);
   cues.onRendered();
-  // Edit mode: leave it when the dashboard changed under it, else keep its frame on the card.
-  if (editMode && editMode.active()) {
-    if (!cardEls.has(editMode.active())) editMode.exit();
-    else {
-      editMode.reapply(); // the edited layout stays on screen (a rotation ends edit mode)
-      requestAnimationFrame(() => editMode.sync());
-    }
+  // Edit mode: the edited layout stays on screen and the frame on its card (reapply leaves
+  // edit mode after a rotation or a dashboard switch).
+  if (editMode && editMode.editing()) {
+    editMode.reapply();
+    requestAnimationFrame(() => editMode.sync());
   }
 }
 
@@ -486,7 +484,7 @@ const actions = createActions({
   edit: {
     enter: (id, handoff) => editMode.enter(id, handoff),
     exit: () => editMode.exit(),
-    active: () => editMode.active(),
+    active: () => editMode.editing(),
   },
 });
 chrome = createChrome({ store, run: actions.run });
@@ -572,7 +570,7 @@ bindGestures({
   pager: {
     // Off with settings.screen.dashboardPager = false, while focused (locally or by the
     // server's screen.focus: store.focusedId) or editing a layout.
-    enabled: () => settings().screen?.dashboardPager !== false && store.focusedId() == null && !editMode.active(),
+    enabled: () => settings().screen?.dashboardPager !== false && store.focusedId() == null && !editMode.editing(),
     move: (dx, dy, t) => pager.move(dx, dy, t),
     end: () => pager.end(),
     active: () => pager.active(),

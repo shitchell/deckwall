@@ -51,10 +51,12 @@ const rectAt = ([c, r, cs, rs]) => {
  * layouts). `send` replies with `replies` in turn (an Error rejects). `cardMargin`: what
  * getComputedStyle says a card's marginLeft is.
  */
-function setup({ layout = true, replies = [], cardMargin = `${M}px` } = {}) {
+function setup({ layout = true, replies = [], cardMargin = `${M}px`, extra = [] } = {}) {
   const place = { a: [0, 0, 1, 1], b: [2, 2, 1, 1] };
-  const dash = layout ? { id: 'd', cards: ['a', 'b'], layouts: { portrait: { grid: [4, 4], place } } } : { id: 'd', cards: ['a', 'b'] };
-  const data = { config: { settings: {}, dashboards: { d: dash } } };
+  const ids = ['a', 'b', ...extra]; // `extra`: cards on the dashboard with no place
+  const dash = layout ? { id: 'd', cards: ids, layouts: { portrait: { grid: [4, 4], place } } } : { id: 'd', cards: ids };
+  const cardCfg = Object.fromEntries(ids.map((k) => [k, { id: k, title: k.toUpperCase() }]));
+  const data = { config: { settings: {}, dashboards: { d: dash }, cards: cardCfg } };
   let orientation = 'portrait';
   const store = {
     get: (p) => p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), data),
@@ -121,8 +123,30 @@ function setup({ layout = true, replies = [], cardMargin = `${M}px` } = {}) {
     fire(e, 'pointerup', pe(x, y));
     await tick();
   }
+  const bar = doc.body.children.filter((e) => e.classList.contains('edit-bar')).pop();
+  const scrim = doc.body.children.filter((e) => e.classList.contains('edit-scrim')).pop();
+  const find = (root, pred) => {
+    for (const c of root.children) {
+      if (pred(c)) return c;
+      const f = find(c, pred);
+      if (f) return f;
+    }
+    return null;
+  };
+  const byClass = (cls) => find(bar, (e) => e.classList.contains(cls));
+  const click = (cls) => fire(byClass(cls), 'click');
+  const chip = (cid) => find(bar, (e) => e.classList.contains('edit-chip') && e.dataset.card === cid);
+  /** The app re-renders from the store: a newly placed card gets an element. */
+  const render = (cid) => {
+    if (cid && !cards[cid]) {
+      cards[cid] = doc.createElement('div');
+      cards[cid].className = 'card';
+      cards[cid].__rect = rectAt(data.config.dashboards.d.layouts.portrait.place[cid]);
+    }
+    em.reapply();
+  };
   return {
-    em, store, data, grid, cards, sent, toasts, counts, edge, pe, handoffDrag, resize,
+    em, store, data, grid, cards, sent, toasts, counts, edge, pe, handoffDrag, resize, bar, scrim, byClass, click, chip, render,
     rotate: (o) => (orientation = o),
   };
 }
@@ -222,4 +246,164 @@ test('a handed-over long-press moves nothing until the finger has moved TAP_SLOP
   assert.equal(s.sent.length, 0, 'nothing saved');
   assert.equal(s.cards.a.style.transform || '', '', 'the card did not move');
   assert.equal(s.em.active(), 'a', 'plain edit mode');
+});
+
+// ---- the toolbar: the tray, Remove, the grid size, automatic layout ----------------
+
+test('a card with no place is in the tray (open on entry); a tap places it at the first free spot and selects it', async () => {
+  const s = setup({ extra: ['c'] });
+  s.em.enter(null);
+  assert.equal(s.em.editing(), true);
+  assert.equal(s.em.active(), null, 'no card selected');
+  assert.equal(s.bar.hidden, false);
+  assert.match(s.byClass('edit-tray-btn').textContent, /Cards 1/);
+  const c = s.chip('c');
+  assert.ok(c, 'the tray lists c');
+  assert.equal(c.textContent, 'C');
+  fire(c, 'pointerdown', s.pe(300, 380));
+  fire(c, 'pointerup', s.pe(302, 380)); // a tap
+  await tick();
+  // Its natural size: an autoflow cell (2 columns of 200 px; 22vh = 90.2 px + 10) = 2 x 1
+  // tracks; the first free spot row by row is [1, 0].
+  assert.equal(s.sent.length, 1);
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place.c, [1, 0, 2, 1]);
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place.a, [0, 0, 1, 1], 'the others are kept');
+  s.render('c');
+  assert.equal(s.em.active(), 'c', 'the placed card is selected once drawn');
+  assert.match(s.byClass('edit-tray-btn').textContent, /Cards 0/);
+});
+
+test('a tray card dragged onto the grid lands where the preview showed; onto a card it is refused', async () => {
+  const s = setup({ extra: ['c'] });
+  s.em.enter(null);
+  const c = s.chip('c');
+  // Size 2 x 1, centred on the finger: at (255, 355) its top-left is the cell under
+  // (205, 355) = [2, 3].
+  fire(c, 'pointerdown', s.pe(300, 400));
+  fire(c, 'pointermove', s.pe(255, 355));
+  assert.ok(s.bar.classList.contains('dragging'));
+  fire(c, 'pointerup', s.pe(255, 355));
+  await tick();
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place.c, [2, 3, 2, 1]);
+  // Remove it again, and drop it on b: refused, nothing saved.
+  s.render('c');
+  s.click('edit-remove');
+  await tick();
+  assert.equal(s.sent.length, 2);
+  const c2 = s.chip('c');
+  fire(c2, 'pointerdown', s.pe(300, 400));
+  fire(c2, 'pointermove', s.pe(305, 255)); // top-left on b (2, 2)
+  fire(c2, 'pointerup', s.pe(305, 255));
+  await tick();
+  assert.equal(s.sent.length, 2, 'nothing saved');
+  assert.match(s.toasts.join(' '), /no room there/);
+});
+
+test('Remove takes the selected card off the layout: it stays in cards and goes back to the tray', async () => {
+  const s = setup();
+  s.em.enter('a');
+  assert.equal(s.byClass('edit-remove').disabled, false);
+  s.click('edit-remove');
+  await tick();
+  const body = s.sent[0].body;
+  assert.ok(!('a' in body.layouts.portrait.place));
+  assert.deepEqual(body.cards, ['a', 'b']);
+  assert.equal(s.em.active(), null);
+  assert.equal(s.em.editing(), true);
+  assert.ok(s.chip('a'), 'a is in the tray');
+  assert.equal(s.byClass('edit-remove').disabled, true, 'nothing selected to remove');
+});
+
+test('Grid steppers: growing keeps every place; a shrink that would cut a card is refused with a toast', async () => {
+  const s = setup();
+  s.em.enter(null);
+  s.click('edit-grid-btn');
+  const stepBtn = (k) => s.bar.children[0].children.map((w) => w.children || []).flat().find((b) => b.dataset && b.dataset.step === k);
+  fire(stepBtn('1+'), 'click');
+  await tick();
+  assert.deepEqual(s.sent[0].body.layouts.portrait.grid, [4, 5]);
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place, { a: [0, 0, 1, 1], b: [2, 2, 1, 1] });
+  assert.equal(s.grid.style.gridTemplateRows, 'repeat(5, minmax(0, 1fr))');
+  fire(stepBtn('0-'), 'click'); // column 3 is empty: fine
+  await tick();
+  assert.deepEqual(s.sent[1].body.layouts.portrait.grid, [3, 5]);
+  fire(stepBtn('0-'), 'click'); // b uses column 2
+  await tick();
+  assert.equal(s.sent.length, 2, 'refused');
+  assert.match(s.toasts.join(' '), /B uses the last column/);
+});
+
+test('Auto…: an in-page prompt, then the layout is deleted and edit mode ends', async () => {
+  const s = setup();
+  s.em.enter('a');
+  assert.equal(s.byClass('edit-auto-btn').textContent, 'Auto…');
+  s.click('edit-auto-btn');
+  assert.ok(s.byClass('edit-auto-yes'), 'the prompt');
+  assert.match(s.bar.children[0].textContent, /undo/i);
+  assert.equal(s.sent.length, 0, 'not before the prompt is answered');
+  s.click('edit-auto-yes');
+  await tick();
+  assert.equal(s.sent.length, 1);
+  assert.ok(!('layouts' in s.sent[0].body), 'no layouts left');
+  assert.equal(s.em.editing(), false);
+  assert.ok(!('layouts' in s.data.config.dashboards.d));
+});
+
+test('Auto… keeps the other orientation, and a failed PUT puts the layout back', async () => {
+  const s = setup({ replies: [new Error('offline')] });
+  s.data.config.dashboards.d.layouts.landscape = { grid: [1, 1], place: { a: [0, 0] } };
+  s.em.enter(null);
+  s.click('edit-auto-btn');
+  s.click('edit-auto-yes');
+  await tick();
+  assert.deepEqual(Object.keys(s.sent[0].body.layouts), ['landscape']);
+  assert.ok(s.data.config.dashboards.d.layouts.portrait, 'restored');
+  assert.match(s.toasts.join(' '), /layout not saved/);
+});
+
+test('an autoflow dashboard: Create layout saves the layout frozen from the screen', async () => {
+  const s = setup({ layout: false });
+  s.em.enter(null);
+  assert.equal(s.byClass('edit-auto-btn').textContent, 'Create layout');
+  s.click('edit-auto-btn');
+  await tick();
+  assert.deepEqual(s.sent[0].body.layouts.portrait, { grid: [4, 3], place: { a: [0, 0, 1, 1], b: [2, 2, 1, 1] } });
+  assert.equal(s.byClass('edit-auto-btn').textContent, 'Auto…');
+});
+
+test('a tap through the scrim selects the card under it; on empty space it leaves', () => {
+  const s = setup();
+  s.em.enter('a');
+  fire(s.scrim, 'pointerdown', s.pe(255, 255));
+  fire(s.scrim, 'pointerup', s.pe(255, 255));
+  assert.equal(s.em.active(), 'b');
+  fire(s.scrim, 'pointerdown', s.pe(355, 55));
+  fire(s.scrim, 'pointerup', s.pe(355, 55));
+  assert.equal(s.em.editing(), false);
+});
+
+test('places of ids not in cards are saved back untouched', async () => {
+  const s = setup();
+  s.data.config.dashboards.d.layouts.portrait.place.gone = [3, 3, 1, 1];
+  s.em.enter('a');
+  await s.resize('right', [100, 55], [150, 55]);
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place.gone, [3, 3, 1, 1]);
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place.a, [0, 0, 2, 1]);
+});
+
+test('a re-render after a dashboard switch ends edit mode', () => {
+  const s = setup();
+  s.em.enter('a');
+  s.data.config.dashboards.e = { id: 'e', cards: ['a'] };
+  // currentDashboard() is fixed at 'd' in setup; a second edit mode reads a changing one.
+  let dash = 'd';
+  const em = createEditMode({
+    store: { get: s.store.get, set: s.store.set, context: () => ({ orientation: 'portrait' }) },
+    send: async () => ({}), toast: () => {}, grid: s.grid, cardEl: (k) => s.cards[k], openSheet: () => {}, currentDashboard: () => dash,
+  });
+  em.enter('a');
+  assert.equal(em.editing(), true);
+  dash = 'e';
+  em.reapply();
+  assert.equal(em.editing(), false);
 });

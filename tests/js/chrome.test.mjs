@@ -104,8 +104,16 @@ test('drawerModel: dashboards (current marked), photo frame, themes, pages, stat
   assert.deepEqual(m.photoFrame, { label: 'Photo frame', do: { dashboard: 'photos' }, current: false });
   assert.deepEqual(m.themes.map((t) => [t.id, t.label, t.current]), [['midnight', 'Midnight', false], ['mine', 'mine', true]]);
   assert.deepEqual(m.themes[0].do, { theme: 'midnight' });
-  assert.deepEqual(m.pages.map((p) => p.do), [{ open: '/settings' }, { open: '/albums' }, 'reload']);
+  assert.deepEqual(m.pages.map((p) => p.do), [{ edit: 'layout' }, { open: '/settings' }, { open: '/albums' }, 'reload']);
+  assert.equal(m.pages[0].label, 'Edit layout');
   assert.deepEqual(m.status, { connected: true, nodes: [{ name: 'den', online: true }, { name: 'work', online: false }] });
+});
+
+test('drawerModel: no Edit layout with settings.layoutEdit.enabled = false, or with no dashboard shown', () => {
+  const off = drawerModel({ ctx: { dashboard: { id: 'main' } }, config: { ...config, settings: { layoutEdit: { enabled: false } } } });
+  assert.ok(!off.pages.some((p) => p.label === 'Edit layout'));
+  const none = drawerModel({ ctx: {}, config });
+  assert.ok(!none.pages.some((p) => p.label === 'Edit layout'));
 });
 
 test('drawerModel: the first bare dashboard is the Photo frame entry (not listed again); none -> no entry', () => {

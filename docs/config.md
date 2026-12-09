@@ -848,6 +848,24 @@ as `item` (the element of `data`; a string element becomes `{text, index}`).
   `[32, 128]` works: a card's size depends on its span, not on how many tracks there are.
 - **Autoflow**: with no layout for the current orientation, cards flow in order with
   spans from their `size`.
+
+**Editing layouts on screen** (no JSON needed). Long-press a card, or open the drawer →
+**Edit layout**. Edit mode frames the selected card (drag its edges to resize, hold ✥ to
+move) and shows a toolbar for the dashboard, at the bottom of the screen (at the top when
+the selected card reaches under it):
+
+| button | what it does |
+|---|---|
+| **Cards *n*** | the tray: the dashboard's `cards` with no place in this orientation (it opens by itself when there are any). Tap one to put it at the first free spot, row by row, at its natural size (its `size` in autoflow cells, converted to this grid's tracks, and shrunk if nothing that big is free), or drag it onto the grid (it is centred on the finger; a dashed outline shows where it lands; a drop on a card is refused). The placed card is then selected. |
+| **Grid *c*×*r*** | column and row steppers. Every card keeps its cells: new columns and rows are added at the right and bottom (so the existing ones get narrower or shorter), and a shrink that would cut a card is refused with a toast naming it. |
+| **Remove** | takes the selected card off this layout: its `place` is deleted, it stays in `cards`, and it is back in the tray. |
+| **Auto…** | asks first (in the page), then deletes `layouts.<orientation>`: the cards flow automatically and edit mode ends. Undo it with Settings → System → Undo (or `deckwall config undo`). |
+| **Create layout** | (on an autoflow dashboard, instead of Auto…) saves the layout edit mode made from the cards on screen. Without it, the first move or resize saves it. |
+| **Done** | leaves edit mode. A tap on empty space does too; a tap on another card selects it. |
+
+Every change is saved at once (`PUT /api/config/dashboards/<id>`); a failed save is undone
+on screen and toasted. Places stored for ids not in `cards` are kept as they are; a place
+that can't be drawn (outside the grid) counts as no place, so the card is in the tray.
 - `bare: true`: no card frames (titles, chips), e.g. a full-screen photo dashboard.
 - `theme`: a theme id that overrides `settings.theme` for this dashboard.
 - `title`: the name shown in the menu and in the switch toast (default: the id).
@@ -1018,8 +1036,9 @@ round, over a dimmed backdrop, so a tap outside always has somewhere to land. An
 Back closes an open drawer or sheet, else unfocuses.
 
 **The drawer** (from the left) lists the dashboards (the current one highlighted), a
-theme quick-pick, Photo frame (a `bare` dashboard, when there is one), Settings,
-Albums, Refresh and the paired nodes' status. **The card sheet** (from the bottom) has
+theme quick-pick, Photo frame (a `bare` dashboard, when there is one), Edit layout
+(unless `layoutEdit.enabled` is false), Settings, Albums, Refresh and the paired nodes'
+status. **The card sheet** (from the bottom) has
 Refresh, Focus, "Hide until tomorrow" (sets `ui.hidden.<card>` until local midnight; the
 card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 
@@ -1033,7 +1052,8 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `"dismiss-show"` | dismiss the active show overlay |
 | `"expand"` | from a row (`items.on`): show / hide the card's `items.detail` under that row (below) |
 | `{"menu": "global" \| ID}` | open the drawer, or the [menu](#menus) `ID` in the bottom sheet (`card` is the card sheet) |
-| `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`); from a long-press, dragging on without lifting the finger moves the card directly (edit mode stays open after the drop), ⋯ opens its sheet, a tap outside (or rotating the screen) ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen) |
+| `{"edit": "card"}` | layout edit mode for the context card (the default long-press): drag its edges to resize, hold and drag ✥ to move (onto a card: `settings.layoutEdit.collision`); from a long-press, dragging on without lifting the finger moves the card directly (edit mode stays open after the drop), ⋯ opens its sheet, a tap on another card selects it, a tap on empty space, **Done** (or rotating the screen, or another dashboard showing) ends it; each change saves the dashboard's layout for the current orientation (an autoflow dashboard gets one from the screen). The toolbar places, removes and resizes: see [Dashboards](#dashboards) |
+| `{"edit": "layout"}` | layout edit mode for the shown dashboard with no card selected (the drawer's **Edit layout**) |
 | `{"theme": ID}` | apply a theme: sets `settings.theme` to `ID` (`PATCH /api/config/settings`), so every screen follows; an unknown id toasts an error |
 | `{"dashboard": ID \| "next" \| "prev" \| "auto"}` | switch dashboards (`auto`: back to the rules) |
 | `{"action": NAME, "args": {...}, "toast": TEXT}` | invoke the card source's action; `args` are templates; `toast` (optional template) is shown only when the action succeeded (a failure toasts its error) |
@@ -1082,7 +1102,7 @@ where the default is an object means "use the default".
 | `chrome.<name>` | `{}` | merge rule spec for UI chrome: `menu-icon`, `drawer`, `sheet`, `scrim`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner` (v0's `menu` is now the drawer and sheet) |
 | `gestures` | see [defaults](#gestures-and-actions) | global gesture rules |
 | `screen.manualHold` | `"30m"` | how long a manual dashboard choice lasts |
-| `layoutEdit.enabled` | `true` | long-press edit mode on/off |
+| `layoutEdit.enabled` | `true` | layout edit mode (long-press, the drawer's Edit layout) on/off |
 | `layoutEdit.collision` | `"swap"` | a card moved onto another: `swap` or `refuse` |
 | `screen.dashboardSwitchToast` | `"all"` | toast the dashboard's title on a switch: `all`, `manual` (by hand only) or `off` |
 | `screen.dashboardSwitchToastStack` | `false` | `false`: rapid switches update one toast in place; `true`: one toast per switch |

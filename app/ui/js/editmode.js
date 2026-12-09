@@ -19,7 +19,27 @@
 //
 // The frame, its edges, the snap outline and the scrim are chrome ([data-chrome]): the gesture recogniser
 // ignores them, and touch-action: none keeps the browser from panning mid-drag.
-import { cellAt, moveDrop, resizeClamped, layoutFromRects } from './editlayout.js';
+//
+// The toolbar (.edit-bar, at the bottom; at the top when the edited card is under it)
+// is for the whole dashboard, so edit mode can also run with no card selected
+// (enter(null): the drawer's "Edit layout"). Its buttons:
+//   Cards (n)  the tray of the dashboard's cards with no place in this orientation; tap a
+//              card to put it at the first free spot (editlayout.js firstFree) at its
+//              natural size (naturalSpan), or drag it onto the grid (placeAt). It opens
+//              by itself when there are unplaced cards.
+//   Grid c×r   column and row steppers. Places are kept; new tracks go at the right and
+//              bottom; a shrink that would cut a card is refused (resizeGrid).
+//   Remove     takes the selected card off this layout (its place is deleted; it stays
+//              in the dashboard's cards and comes back in the tray).
+//   Auto… / Create layout   with a saved layout: an in-page prompt, then delete
+//              layouts[orientation] (the dashboard autoflows; edit mode ends). On
+//              autoflow: save the layout frozen from the screen now (it is otherwise
+//              saved by the first change).
+//   Done       leaves edit mode.
+// A tap on a card (through the scrim) selects it; a tap on empty space leaves.
+import {
+  cellAt, moveDrop, resizeClamped, layoutFromRects, cardAt, naturalSpan, firstFree, placeAt, resizeGrid, cleanPlace,
+} from './editlayout.js';
 import { TAP_SLOP_PX } from './gestures.js';
 
 const EDGES = ['top', 'right', 'bottom', 'left'];
@@ -33,11 +53,19 @@ function mk(tag, cls, text) {
   return e;
 }
 
+function btn(cls, text, label) {
+  const b = mk('button', cls, text);
+  b.type = 'button';
+  if (label) b.setAttribute('aria-label', label);
+  return b;
+}
+
 /**
  * createEditMode({store, send, toast, grid, cardEl, openSheet, currentDashboard})
  *   send(method, path, body) -> Promise (the API); cardEl(id) -> the card element;
  *   openSheet(id) opens the card sheet; currentDashboard() -> the shown dashboard id.
- * -> {enter(id, handoff?), exit(), active() -> id | null, sync(), reapply()}
+ * -> {enter(id | null, handoff?), exit(), active() -> selected card id | null,
+ *     editing() -> bool, sync(), reapply()}
  *   handoff {pointerId, x, y}: a pointer still down (a long-press; x, y = where it is
  *   now) that drags the card if it moves on.
  */
@@ -58,12 +86,31 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
   tools.append(moveBtn, ctxBtn);
   frame.append(...edges, tools);
   const snap = mk('div', 'edit-snap');
-  scrim.hidden = frame.hidden = snap.hidden = true;
-  document.body.append(scrim, snap, frame);
+  // The toolbar: a panel (tray, grid steppers or the automatic-layout prompt) over a row
+  // of buttons.
+  const bar = mk('div', 'edit-bar');
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Layout');
+  const panel = mk('div', 'edit-panel');
+  const row = mk('div', 'edit-bar-row');
+  const trayBtn = btn('edit-tray-btn', 'Cards');
+  const gridBtn = btn('edit-grid-btn', 'Grid');
+  const removeBtn = btn('edit-remove', 'Remove', 'Remove from this layout');
+  const autoBtn = btn('edit-auto-btn', 'Auto…');
+  const doneBtn = btn('edit-done', 'Done', 'Done editing the layout');
+  row.append(trayBtn, gridBtn, removeBtn, autoBtn, doneBtn);
+  bar.append(panel, row);
+  scrim.hidden = frame.hidden = snap.hidden = bar.hidden = panel.hidden = true;
+  document.body.append(scrim, snap, frame, bar);
 
-  let id = null; // the card being edited
-  let state = null; // {dashId, orientation, grid, place, dash}
+  let on = false; // edit mode is open
+  let id = null; // the selected card (framed), or null
+  let state = null; // {dashId, orientation, grid, place, extra, saved, dash}
   let drag = null;
+  let open = null; // the toolbar's open panel: 'tray' | 'grid' | 'auto' | null
+  let panelKey = null; // what the panel shows (rebuilt only when it changes)
+  let tray = null; // a tray card being placed: {cid, pointer, x0, y0, moved, box, size, at}
+  let pendingSelect = null; // a card just placed: select it once it is rendered
 
   const settings = () => store.get('config.settings') || {};
 
@@ -104,8 +151,14 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     if (!dash) return null;
     const orientation = store.context().orientation;
     const lay = dash.layouts && dash.layouts[orientation];
-    if (lay && Array.isArray(lay.grid) && lay.place) {
-      return { dashId, dash, orientation, grid: lay.grid, place: { ...lay.place } };
+    const ids = Array.isArray(dash.cards) ? dash.cards : [];
+    if (lay && Array.isArray(lay.grid) && lay.grid.length === 2 && lay.grid.every((n) => Number.isInteger(n) && n > 0)) {
+      // The cards' drawable places; the places of ids not in `cards` are kept as they
+      // are (saved back untouched) but not edited.
+      const stored = lay.place && typeof lay.place === 'object' ? lay.place : {};
+      const extra = {};
+      for (const k of Object.keys(stored)) if (!ids.includes(k)) extra[k] = stored[k];
+      return { dashId, dash, orientation, grid: lay.grid, place: cleanPlace(stored, lay.grid, ids), extra, saved: true };
     }
     // Autoflow: freeze what the screen shows into a layout first.
     const rects = {};
@@ -115,7 +168,7 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     }
     const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length || 1;
     const made = layoutFromRects(rects, box(), cols);
-    return { dashId, dash, orientation, grid: made.grid, place: made.place };
+    return { dashId, dash, orientation, grid: made.grid, place: made.place, extra: {}, saved: false };
   }
 
   function place(el, p) {
@@ -139,16 +192,24 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
   // centred on the top edge); a frame nearer the viewport's top gets them inside.
   const TOOLS_ROOM_PX = 24;
 
-  /** Put the frame over the card (after layout changes, scrolls, rotation). */
+  /** Put the frame over the card (after layout changes, scrolls, rotation), and the toolbar out of its way. */
   function sync() {
+    if (!on) return;
     // Mid-move the card and frame share a transform; re-measuring the (moved) card here
     // would add the offset twice and throw the frame off the card.
-    if (!id || (drag && drag.kind === 'move' && !drag.pending)) return;
+    if (drag && drag.kind === 'move' && !drag.pending) return;
+    if (!id) {
+      bar.classList.remove('top');
+      return;
+    }
     const el = cardEl(id);
-    if (!el) return exit();
+    if (!el) return select(null);
     const r = el.getBoundingClientRect();
     Object.assign(frame.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     frame.classList.toggle('tools-inside', r.top < TOOLS_ROOM_PX);
+    // The toolbar sits at the bottom, unless the card reaches under it and has room above.
+    const h = bar.getBoundingClientRect().height;
+    bar.classList.toggle('top', r.bottom > window.innerHeight - h && r.top > h + TOOLS_ROOM_PX);
   }
 
   /**
@@ -160,47 +221,108 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
    * its first save: its frozen layout exists only here, and the re-render restores
    * autoflow, which would shift a card being moved (a transform from its base place)
    * under the finger. Synchronous, so nothing is painted in between.
-   * After a rotation the layout being edited is the other orientation's: leave edit mode.
+   * After a rotation the layout being edited is the other orientation's, and after a
+   * dashboard switch another dashboard's: leave edit mode.
+   * The dashboard's other fields (its cards, say, changed in /settings) are taken from
+   * the store; its layout stays the editor's. A selected card that is no longer drawn is
+   * deselected, and a card just placed from the tray is selected once it is drawn.
    */
   function reapply() {
-    if (!id || !state) return;
-    if (store.context().orientation !== state.orientation) return exit();
+    if (!on || !state) return;
+    if (store.context().orientation !== state.orientation || currentDashboard() !== state.dashId) return exit();
+    const cur = store.get(`config.dashboards.${state.dashId}`);
+    if (cur && cur !== state.dash && !saving) {
+      state.dash = { ...cur, layouts: state.dash.layouts };
+      if (!state.dash.layouts) delete state.dash.layouts;
+      const ids = Array.isArray(cur.cards) ? cur.cards : [];
+      for (const k of Object.keys(state.place)) {
+        if (!ids.includes(k)) {
+          state.extra[k] = state.place[k];
+          delete state.place[k];
+        }
+      }
+    }
     applyAll(drag && drag.kind === 'resize' ? drag.next || drag.start : state.place);
+    if (id && !cardEl(id)) select(null);
+    if (pendingSelect && cardEl(pendingSelect) && !drag) {
+      const cid = pendingSelect;
+      pendingSelect = null;
+      if (cid in state.place) select(cid);
+    }
+    renderBar();
   }
 
-  async function save(next) {
+  let saving = 0; // PUTs in flight: the store holds the editor's own copy meanwhile
+
+  /**
+   * Save a new state of the dashboard: `apply(st)` changes the editor's state, `dash` is
+   * the dashboard to PUT. On a failed PUT both go back and a toast says why: else the
+   * re-render (reapply) would show the unsaved layout and a later save would persist it.
+   */
+  async function commit(dash, apply) {
     const st = state;
-    const lay = { grid: st.grid, place: next };
-    const dash = { ...st.dash, layouts: { ...(st.dash.layouts || {}), [st.orientation]: lay } };
-    const before = st.dash;
-    const prevPlace = st.place;
+    const before = { dash: st.dash, place: st.place, grid: st.grid, saved: st.saved, extra: st.extra };
+    apply(st);
     st.dash = dash;
-    st.place = { ...next };
     store.set(`config.dashboards.${st.dashId}`, dash); // render now; the server echoes it
+    renderBar();
+    saving += 1;
     try {
       await send('PUT', `/api/config/dashboards/${encodeURIComponent(st.dashId)}`, dash);
     } catch (e) {
-      // Back to the saved layout, the editor's copy too: else the re-render (reapply)
-      // would show the unsaved layout and a later save would persist it.
-      st.dash = before;
-      st.place = prevPlace;
-      store.set(`config.dashboards.${st.dashId}`, before);
+      Object.assign(st, before);
+      store.set(`config.dashboards.${st.dashId}`, before.dash);
       toast(`layout not saved: ${e && e.message ? e.message : e}`);
+      renderBar();
+    } finally {
+      saving -= 1;
     }
   }
 
+  /** Save the layout `next` (a place map) on grid `g` (default: the current one). */
+  function save(next, g = state.grid) {
+    const st = state;
+    const lay = { grid: g, place: { ...st.extra, ...next } };
+    const dash = { ...st.dash, layouts: { ...(st.dash.layouts || {}), [st.orientation]: lay } };
+    return commit(dash, (s) => {
+      s.place = { ...next };
+      s.grid = g;
+      s.saved = true;
+    });
+  }
+
+  /** Select card `cid` (framed, resizable, movable), or none (null). */
+  function select(cid) {
+    if (id && drag && drag.kind === 'move') stopMove();
+    for (const el of document.querySelectorAll('.card.edit-target')) el.classList.remove('edit-target');
+    if (id) cardEl(id)?.classList.remove('edit-target');
+    id = cid && state && cid in state.place && cardEl(cid) ? cid : null;
+    frame.classList.remove('bad', 'moving');
+    frame.hidden = !id;
+    if (id) cardEl(id).classList.add('edit-target');
+    sync();
+    renderBar();
+  }
+
+  /**
+   * Enter edit mode for the shown dashboard, with card `cardId` selected (null: none).
+   * The tray opens by itself when some of the dashboard's cards have no place here.
+   */
   function enter(cardId, handoff) {
     if (settings().layoutEdit?.enabled === false) return toast('layout editing is off (settings: layoutEdit)');
+    if (on) exit();
     const s = load();
-    if (!s || !(cardId in s.place)) return toast('this card has no place on the dashboard');
-    id = cardId;
+    if (!s) return toast('no dashboard to edit');
+    on = true;
     state = s;
     applyAll(state.place);
     document.body.classList.add('editing');
-    for (const el of document.querySelectorAll('.card.edit-target')) el.classList.remove('edit-target');
-    cardEl(id)?.classList.add('edit-target');
-    scrim.hidden = frame.hidden = false;
-    if (handoff && handoff.pointerId != null) {
+    scrim.hidden = bar.hidden = false;
+    open = unplaced().length ? 'tray' : null;
+    panelKey = null;
+    select(cardId != null && cardId in s.place ? cardId : null);
+    if (cardId != null && !id) toast('that card has no place here: place it from the tray');
+    if (id && handoff && handoff.pointerId != null) {
       sync(); // now: a move drag stops sync() until it ends
       beginMove(handoff.pointerId, handoff.x, handoff.y, true);
     }
@@ -208,24 +330,257 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
   }
 
   function exit() {
-    if (!id) return;
+    if (!on) return;
     if (drag && drag.kind === 'move') stopMove();
-    cardEl(id)?.classList.remove('edit-target');
+    if (tray) endTray(null);
+    if (id) cardEl(id)?.classList.remove('edit-target');
+    on = false;
     id = null;
     state = null;
     drag = null;
+    open = null;
+    pendingSelect = null;
     frame.classList.remove('bad', 'moving');
-    scrim.hidden = frame.hidden = snap.hidden = true;
+    bar.classList.remove('top', 'dragging');
+    scrim.hidden = frame.hidden = snap.hidden = bar.hidden = true;
     document.body.classList.remove('editing');
   }
+
+  // ---- the toolbar ----------------------------------------------------------------
+  /** The dashboard's cards (that exist) with no place in the layout being edited. */
+  function unplaced() {
+    if (!state) return [];
+    const cards = store.get('config.cards') || {};
+    const ids = Array.isArray(state.dash.cards) ? state.dash.cards : [];
+    return ids.filter((cid, i) => cards[cid] && !(cid in state.place) && ids.indexOf(cid) === i);
+  }
+
+  const cardTitle = (cid) => {
+    const c = store.get(`config.cards.${cid}`);
+    return (c && typeof c.title === 'string' && c.title.trim()) || cid;
+  };
+
+  /** The panel and button states from `state`, `id` and `open`. */
+  function renderBar() {
+    if (!on || !state) return;
+    const free = unplaced();
+    trayBtn.textContent = `Cards ${free.length}`;
+    trayBtn.setAttribute('aria-label', `Cards not on this layout: ${free.length}`);
+    gridBtn.textContent = `Grid ${state.grid[0]}×${state.grid[1]}`;
+    gridBtn.setAttribute('aria-label', `Grid size: ${state.grid[0]} columns, ${state.grid[1]} rows`);
+    removeBtn.disabled = !id;
+    autoBtn.textContent = state.saved ? 'Auto…' : 'Create layout';
+    autoBtn.setAttribute('aria-label', state.saved ? 'Use automatic layout' : 'Create a layout');
+    trayBtn.classList.toggle('on', open === 'tray');
+    gridBtn.classList.toggle('on', open === 'grid');
+    autoBtn.classList.toggle('on', open === 'auto');
+    if (tray) return; // a tray card is being dragged: its chip must stay
+    const key = JSON.stringify([open, open === 'tray' ? free.map((c) => [c, cardTitle(c)]) : null,
+      open === 'grid' ? state.grid : null, state.orientation]);
+    if (key === panelKey) return;
+    panelKey = key;
+    panel.hidden = !open;
+    if (open === 'tray') panel.replaceChildren(...trayPanel(free));
+    else if (open === 'grid') panel.replaceChildren(...gridPanel());
+    else if (open === 'auto') panel.replaceChildren(...autoPanel());
+    else panel.replaceChildren();
+    requestAnimationFrame(sync); // the toolbar's height changed
+  }
+
+  function toggle(which) {
+    open = open === which ? null : which;
+    renderBar();
+  }
+
+  function trayPanel(free) {
+    const head = mk('div', 'edit-panel-title', free.length
+      ? 'Not on this layout: tap a card to place it, or drag it onto the grid.'
+      : 'Every card of this dashboard is on this layout.');
+    if (!free.length) return [head];
+    const chips = mk('div', 'edit-chips');
+    for (const cid of free) {
+      const c = btn('edit-chip', cardTitle(cid), `Place ${cardTitle(cid)}`);
+      c.dataset.card = cid;
+      c.addEventListener('touchstart', holdTouch, { passive: false });
+      c.addEventListener('touchmove', holdTouch, { passive: false });
+      c.addEventListener('pointerdown', (ev) => startTray(ev, c, cid));
+      c.addEventListener('pointermove', moveTray);
+      c.addEventListener('pointerup', (ev) => endTray(ev));
+      c.addEventListener('pointercancel', () => endTray(null));
+      chips.append(c);
+    }
+    return [head, chips];
+  }
+
+  function gridPanel() {
+    const stepper = (label, axis) => {
+      const wrap = mk('div', 'edit-stepper');
+      const minus = btn('edit-step', '−', `Fewer ${label.toLowerCase()}`);
+      const plus = btn('edit-step', '+', `More ${label.toLowerCase()}`);
+      minus.dataset.step = `${axis}-`;
+      plus.dataset.step = `${axis}+`;
+      minus.addEventListener('click', () => step(axis, -1));
+      plus.addEventListener('click', () => step(axis, 1));
+      wrap.append(mk('span', 'edit-step-label', label), minus, mk('span', 'edit-step-value', String(state.grid[axis])), plus);
+      return wrap;
+    };
+    return [
+      mk('div', 'edit-panel-title', 'New columns and rows are added at the right and bottom; cards keep their cells.'),
+      stepper('Columns', 0),
+      stepper('Rows', 1),
+    ];
+  }
+
+  function autoPanel() {
+    const box = mk('div', 'edit-confirm');
+    box.setAttribute('role', 'alertdialog');
+    box.append(mk('div', 'edit-panel-title',
+      `Use the automatic layout in ${state.orientation}? This deletes the hand-made ${state.orientation} layout and the cards flow in order. `
+      + 'You can undo it: Settings → System → Undo.'));
+    const actions = mk('div', 'edit-confirm-actions');
+    const no = btn('edit-auto-cancel', 'Cancel');
+    const yes = btn('edit-auto-yes', 'Use automatic layout');
+    no.addEventListener('click', () => toggle('auto'));
+    yes.addEventListener('click', useAuto);
+    actions.append(no, yes);
+    box.append(actions);
+    return [box];
+  }
+
+  /** Grid steppers: one more or fewer column (axis 0) or row (1). */
+  function step(axis, by) {
+    if (!state) return;
+    const to = [...state.grid];
+    to[axis] += by;
+    const r = resizeGrid(state.place, state.grid, to);
+    if (!r.grid) {
+      if (r.cut.length) {
+        const what = axis === 0 ? 'the last column' : 'the last row';
+        toast(`${r.cut.map(cardTitle).join(', ')} ${r.cut.length > 1 ? 'use' : 'uses'} ${what}: move or shrink ${r.cut.length > 1 ? 'them' : 'it'} first`);
+      }
+      return;
+    }
+    save(state.place, r.grid);
+    applyAll(state.place);
+    requestAnimationFrame(sync);
+  }
+
+  /** Delete this orientation's layout: the dashboard autoflows. Ends edit mode. */
+  function useAuto() {
+    if (!state) return;
+    const st = state;
+    const layouts = { ...(st.dash.layouts || {}) };
+    delete layouts[st.orientation];
+    const dash = { ...st.dash, layouts };
+    if (!Object.keys(layouts).length) delete dash.layouts;
+    const before = st.dash;
+    exit();
+    store.set(`config.dashboards.${st.dashId}`, dash);
+    send('PUT', `/api/config/dashboards/${encodeURIComponent(st.dashId)}`, dash).then(
+      () => toast(`automatic layout (${st.orientation})`),
+      (e) => {
+        store.set(`config.dashboards.${st.dashId}`, before);
+        toast(`layout not saved: ${e && e.message ? e.message : e}`);
+      },
+    );
+  }
+
+  function removeSelected() {
+    if (!id || !state) return;
+    const next = { ...state.place };
+    delete next[id];
+    select(null);
+    open = 'tray';
+    save(next);
+  }
+
+  /** Put tray card `cid` at place `p`, save, and select it once it is drawn. */
+  function placeCard(cid, p) {
+    pendingSelect = cid;
+    if (unplaced().length <= 1) open = null;
+    save({ ...state.place, [cid]: p });
+  }
+
+  /** The grid's unit for naturalSpan: one autoflow cell (--auto-cols, --auto-row + gap). */
+  function unitPx(b) {
+    const cs = getComputedStyle(document.documentElement);
+    const portrait = state.orientation === 'portrait';
+    const cols = parseInt(cs.getPropertyValue('--auto-cols'), 10) || (portrait ? 2 : 4);
+    const raw = String(cs.getPropertyValue('--auto-row') || '').trim();
+    const n = parseFloat(raw);
+    let rowPx = (portrait ? 0.22 : 0.3) * window.innerHeight;
+    if (Number.isFinite(n) && /vh$/.test(raw)) rowPx = (n / 100) * window.innerHeight;
+    else if (Number.isFinite(n) && /px$/.test(raw)) rowPx = n;
+    return { w: (b.width - 2 * b.pad) / cols, h: rowPx + 2 * b.margin };
+  }
+
+  function startTray(ev, chip, cid) {
+    if (!on || !state || drag) return;
+    ev.preventDefault();
+    chip.setPointerCapture(ev.pointerId);
+    const b = box();
+    const card = store.get(`config.cards.${cid}`) || {};
+    tray = { cid, pointer: ev.pointerId, x0: ev.clientX, y0: ev.clientY, moved: false, box: b, size: naturalSpan(card.size, state.grid, b, unitPx(b)), at: null };
+  }
+
+  function moveTray(ev) {
+    if (!tray || ev.pointerId !== tray.pointer) return;
+    if (!tray.moved) {
+      if (Math.hypot(ev.clientX - tray.x0, ev.clientY - tray.y0) < TAP_SLOP_PX) return;
+      tray.moved = true;
+      bar.classList.add('dragging');
+    }
+    // The card is centred on the finger; its top-left snaps to the nearest track line.
+    const b = tray.box;
+    const [cs, rs] = tray.size;
+    const cw = (b.width - 2 * b.pad) / state.grid[0];
+    const ch = (b.height - 2 * b.pad) / state.grid[1];
+    const corner = cellAt(ev.clientX - ((cs - 1) * cw) / 2, ev.clientY - ((rs - 1) * ch) / 2, b, state.grid);
+    tray.at = placeAt(state.place, state.grid, corner, tray.size);
+    showSnap(tray.at || [corner.col, corner.row, Math.min(cs, state.grid[0] - corner.col), Math.min(rs, state.grid[1] - corner.row)], !tray.at, b);
+  }
+
+  /** A tray drag ends: ev = the pointerup (null: cancelled). */
+  function endTray(ev) {
+    const t = tray;
+    if (!t || (ev && ev.pointerId !== t.pointer)) return;
+    tray = null;
+    snap.hidden = true;
+    bar.classList.remove('dragging');
+    if (!ev || !on) return renderBar();
+    if (!t.moved) {
+      const p = firstFree(state.place, state.grid, t.size);
+      if (!p) {
+        toast('no free space: add rows or columns (Grid) first');
+        return renderBar();
+      }
+      return placeCard(t.cid, p);
+    }
+    if (!t.at) {
+      toast('no room there');
+      return renderBar();
+    }
+    placeCard(t.cid, t.at);
+  }
+
+  trayBtn.addEventListener('click', () => toggle('tray'));
+  gridBtn.addEventListener('click', () => toggle('grid'));
+  autoBtn.addEventListener('click', () => {
+    if (!state) return;
+    if (state.saved) return toggle('auto');
+    save(state.place); // autoflow: keep the layout frozen from the screen
+    toast(`layout created (${state.orientation})`);
+  });
+  removeBtn.addEventListener('click', removeSelected);
+  doneBtn.addEventListener('click', exit);
 
   // On the K88's WebView, touch-action: none on these handles is not enough: the
   // browser still starts a scroll after ~10 px and cancels the pointer (seen on the
   // device, 2026-12-04; desktop Chromium doesn't). A non-passive touch listener that
   // calls preventDefault() makes the browser ask the page first, and keeps the drag.
-  const holdTouch = (e) => {
-    if (id && e.cancelable) e.preventDefault();
-  };
+  function holdTouch(e) {
+    if (on && e.cancelable) e.preventDefault();
+  }
   for (const el of [...edges, moveBtn]) {
     el.addEventListener('touchstart', holdTouch, { passive: false });
     el.addEventListener('touchmove', holdTouch, { passive: false });
@@ -362,20 +717,25 @@ export function createEditMode({ store, send, toast, grid, cardEl, openSheet, cu
     exit();
     if (cid) openSheet(cid);
   });
-  // A tap on the scrim leaves (pointer events, not click: a click is not always
-  // synthesised after the pointer captures used by the drags).
+  // A tap on the scrim selects the card under it, or leaves over empty space (pointer
+  // events, not click: a click is not always synthesised after the pointer captures used
+  // by the drags).
   let scrimDown = null;
   scrim.addEventListener('pointerdown', (ev) => (scrimDown = { x: ev.clientX, y: ev.clientY }));
   scrim.addEventListener('pointerup', (ev) => {
-    if (scrimDown && Math.hypot(ev.clientX - scrimDown.x, ev.clientY - scrimDown.y) < 12) exit();
+    const tap = scrimDown && Math.hypot(ev.clientX - scrimDown.x, ev.clientY - scrimDown.y) < 12;
     scrimDown = null;
+    if (!tap || !on) return;
+    const hit = state ? cardAt(state.place, cellAt(ev.clientX, ev.clientY, box(), state.grid)) : null;
+    if (hit && hit !== id && cardEl(hit)) select(hit);
+    else exit();
   });
   // A rotation is also caught by reapply() (the app re-renders for it); this covers a
   // resize that changes the orientation before the client state does.
   window.addEventListener('resize', () => requestAnimationFrame(() => {
-    if (id && state && store.context().orientation !== state.orientation) exit();
+    if (on && state && store.context().orientation !== state.orientation) exit();
     else sync();
   }));
 
-  return { enter, exit, sync, reapply, active: () => id };
+  return { enter, exit, sync, reapply, active: () => id, editing: () => on };
 }

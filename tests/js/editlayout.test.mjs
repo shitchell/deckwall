@@ -2,7 +2,10 @@
 // moving with swap, and a layout from the cards' on-screen rectangles.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cellAt, snapCorner, resizePlace, resizeClamped, movePlace, moveDrop, layoutFromRects, validPlace } from '../../app/ui/js/editlayout.js';
+import {
+  cellAt, snapCorner, resizePlace, resizeClamped, movePlace, moveDrop, layoutFromRects, validPlace,
+  cardAt, naturalSpan, firstFree, placeAt, resizeGrid, cleanPlace,
+} from '../../app/ui/js/editlayout.js';
 
 // The work dashboard, portrait: 2 x 8.
 const GRID = [2, 8];
@@ -164,4 +167,68 @@ test('layoutFromRects: a grid from autoflow cards on screen', () => {
     grid: [2, 3],
     place: { a: [0, 0, 2, 1], b: [0, 1, 1, 1], c: [1, 1, 1, 2] },
   });
+});
+
+// ---- placing, unplacing and the grid size (the edit-mode toolbar) ------------------
+
+test('cardAt: the card whose place covers a cell, else null', () => {
+  const place = P();
+  assert.equal(cardAt(place, { col: 1, row: 2 }), 'jira');
+  assert.equal(cardAt(place, { col: 1, row: 7 }), 'world');
+  assert.equal(cardAt({ a: [0, 0, 1, 1] }, { col: 1, row: 1 }), null);
+});
+
+test('naturalSpan: a card size (s/w/t/l) in autoflow units, scaled to the grid tracks', () => {
+  // The K88 portrait: 601 x 961, pad 5; autoflow is 2 columns of 295.5 px and rows of
+  // 22vh (211.4 px) + a 10 px gap. On 32 x 128, a track is 18.47 x 7.43 px.
+  const unit = { w: 295.5, h: 221.4 };
+  assert.deepEqual(naturalSpan('s', FINE.grid, FINE.box, unit), [16, 30]);
+  assert.deepEqual(naturalSpan('w', FINE.grid, FINE.box, unit), [32, 30]);
+  assert.deepEqual(naturalSpan('t', FINE.grid, FINE.box, unit), [16, 60]);
+  assert.deepEqual(naturalSpan('l', FINE.grid, FINE.box, unit), [32, 60]);
+  assert.deepEqual(naturalSpan(undefined, FINE.grid, FINE.box, unit), [16, 30], 'no size: s');
+  // A coarse 2 x 6 grid: never below 1 x 1, never past the grid.
+  assert.deepEqual(naturalSpan('s', [2, 6], FINE.box, unit), [1, 1]);
+  assert.deepEqual(naturalSpan('l', [2, 6], FINE.box, unit), [2, 3]);
+  assert.deepEqual(naturalSpan('l', [2, 6], FINE.box, { w: 1000, h: 1000 }), [2, 6], 'clamped to the grid');
+});
+
+test('firstFree: the first free spot (row by row) that fits the size, shrinking it when nothing does', () => {
+  assert.deepEqual(firstFree({}, [4, 4], [2, 2]), [0, 0, 2, 2]);
+  assert.deepEqual(firstFree({ a: [0, 0, 1, 1] }, [4, 4], [2, 2]), [1, 0, 2, 2]);
+  assert.deepEqual(firstFree({ a: [0, 0, 2, 2], b: [2, 0, 2, 1] }, [4, 4], [2, 2]), [2, 1, 2, 2]);
+  // The work layout fills 2 x 8 but for nothing: no room at all.
+  assert.equal(firstFree(P(), GRID, [1, 1]), null);
+  // Only a 1 x 1 hole left: the 2 x 2 card shrinks into it.
+  const full = { a: [0, 0, 4, 3], b: [0, 3, 3, 1] };
+  assert.deepEqual(firstFree(full, [4, 4], [2, 2]), [3, 3, 1, 1]);
+  // A size bigger than the grid is clamped first.
+  assert.deepEqual(firstFree({}, [2, 2], [5, 9]), [0, 0, 2, 2]);
+  // The result never overlaps anything.
+  const got = firstFree({ a: [1, 1, 2, 2] }, [4, 4], [2, 2]);
+  assert.ok(validPlace({ a: [1, 1, 2, 2], n: got }, [4, 4]), JSON.stringify(got));
+});
+
+test('placeAt: a card dropped on a cell takes its size there (kept inside the grid), shrinking to fit; null on a card', () => {
+  assert.deepEqual(placeAt({}, [4, 4], { col: 1, row: 1 }, [2, 2]), [1, 1, 2, 2]);
+  assert.deepEqual(placeAt({}, [4, 4], { col: 3, row: 3 }, [2, 2]), [2, 2, 2, 2], 'kept inside the grid');
+  // A neighbour to the right: it shrinks instead of overlapping.
+  assert.deepEqual(placeAt({ a: [2, 0, 2, 4] }, [4, 4], { col: 1, row: 0 }, [2, 2]), [1, 0, 1, 2]);
+  // Dropped on a card: refused.
+  assert.equal(placeAt({ a: [0, 0, 2, 2] }, [4, 4], { col: 1, row: 1 }, [1, 1]), null);
+});
+
+test('resizeGrid: more tracks keep every place; fewer are refused while a card uses the cut tracks', () => {
+  const place = { a: [0, 0, 2, 2], b: [2, 3, 1, 1] };
+  assert.deepEqual(resizeGrid(place, [4, 4], [5, 6]), { grid: [5, 6], place, cut: [] });
+  assert.deepEqual(resizeGrid(place, [4, 4], [3, 4]), { grid: [3, 4], place, cut: [] }, 'column 3 is empty');
+  assert.deepEqual(resizeGrid(place, [4, 4], [4, 3]), { grid: null, place, cut: ['b'] }, 'row 3 holds b');
+  assert.deepEqual(resizeGrid(place, [4, 4], [1, 4]).cut, ['a', 'b']);
+  assert.deepEqual(resizeGrid(place, [4, 4], [0, 4]), { grid: null, place, cut: [] }, 'never below 1');
+  assert.deepEqual(resizeGrid(place, [4, 4], [4.5, 4]).grid, null, 'whole tracks only');
+});
+
+test("cleanPlace: the listed cards' valid places, padded to 4 numbers; others left out (shown in the tray)", () => {
+  const lay = { a: [0, 0], b: [1, 1, 1, 1], c: [3, 3, 2, 2], d: 'x', e: [0, 1, 1, 1] };
+  assert.deepEqual(cleanPlace(lay, [4, 4], ['a', 'b', 'c', 'd', 'z']), { a: [0, 0, 1, 1], b: [1, 1, 1, 1] });
 });

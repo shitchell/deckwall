@@ -34,6 +34,19 @@
 //      drop lands where the preview showed;
 //   4f. a bare autoflow dashboard: its rows are --auto-row tall (not + --gap);
 //   4g. rotating mid-edit ends edit mode and shows the landscape layout;
+//   5. the toolbar, on a [4, 6] dashboard whose layout lacks one of its cards (p3, size w):
+//      a. the drawer's Edit layout opens edit mode with the tray listing p3 (the toolbar
+//         is inside the viewport, every button >= 44 px); a tap on p3 saves it at the
+//         first free spot at its natural size, draws it and selects it;
+//      b. Remove takes p3 off the layout (still in `cards`), back into the tray;
+//      c. dragging p3 from the tray onto row 4 shows the snap preview there and saves it;
+//      d. Grid: + a row keeps every place ([4, 7]); − is refused (toast) once it would
+//         cut p3, at [4, 5];
+//      e. a tap through the scrim on a card selects it; on empty space it leaves;
+//      f. Auto…: an in-page prompt that mentions undo, then layouts.portrait is deleted
+//         and the dashboard autoflows;
+//      g. on autoflow, the drawer's Edit layout offers Create layout, which saves the
+//         layout with every card;
 //   at 1280×800 and 961×601:
 //   4. the landscape [20, 12] cards' rects equal (±0.5 px) what the old grid-gap layout
 //      gave (left = g + c(W - g)/n, width = k(W - g)/n - g, g = --gap), so spacing
@@ -144,6 +157,8 @@ const LANDSCAPE = {
 };
 const IDS = Object.keys(PORTRAIT.place);
 const FLOW = Array.from({ length: 10 }, (_, i) => `f${i + 1}`); // 5 rows of 2 in portrait: overflows
+const TRAY_IDS = ['p1', 'p2', 'p3'];
+const TRAY = { id: 'tray', cards: TRAY_IDS, layouts: { portrait: { grid: [4, 6], place: { p1: [0, 0, 2, 2], p2: [2, 0, 2, 2] } } } };
 
 function makeData() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-layout-'));
@@ -160,6 +175,12 @@ function makeData() {
     c(`cards/${id}.json`, { id, source: id, view: 'text', title: id });
   }
   c('dashboards/flow.json', { id: 'flow', cards: FLOW });
+  // The toolbar: a laid-out dashboard with a card (p3, size w) that has no place.
+  for (const id of TRAY_IDS) {
+    c(`sources/${id}.json`, { id, kind: 'static', value: id });
+    c(`cards/${id}.json`, { id, source: id, view: 'text', title: id, ...(id === 'p3' ? { size: 'w' } : {}) });
+  }
+  c('dashboards/tray.json', TRAY);
   c('dashboards/bareflow.json', { id: 'bareflow', cards: FLOW, bare: true });
   return dir;
 }
@@ -277,11 +298,19 @@ async function main() {
         await sleep(40);
         await touch('touchEnd', []);
       };
-      // A point over grid cells no card uses in any step (bottom right): a tap there
-      // after edit mode ends reaches no card (a card tap focuses it) and not the menu
-      // icon (top right; Chromium 106 still synthesises the click there).
-      const outside = (g) => [g.vw - 60, g.vh - 30];
       const editing = () => page.evaluate(() => document.body.classList.contains('editing'));
+      // The toolbar's Done (it is at the bottom, or at the top when the card is under it).
+      const centre = (sel) => page.evaluate((q) => {
+        const el = document.querySelector(q);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+      }, sel);
+      const tapOn = async (sel) => {
+        const c = await waitFor(sel, () => centre(sel), 3000);
+        await tap(...c);
+      };
+      const leave = () => tapOn('.edit-done');
       const rectOf = (sel) => page.evaluate((q) => {
         const el = document.querySelector(q);
         if (!el) return null;
@@ -339,7 +368,7 @@ async function main() {
         check(!!saved, `move to ${label}: saved place is the target cell [${target}] (got ${JSON.stringify(now)})`);
         const after = await rectOf('.edit-snap');
         check(!after || !after.visible, `move to ${label}: the snap preview is hidden after the drop`);
-        await tap(...outside(g)); // the scrim, over empty grid cells
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
         g = await geometry(page);
@@ -387,7 +416,7 @@ async function main() {
         }, 3000).catch(() => null);
         check(JSON.stringify(p) === '[0,66,18,34]', `resize: the bottom edge stops at world (saved ${JSON.stringify(p)})`);
         await shot(page, 'resized');
-        await tap(...outside(g));
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
         allOnScreen(await geometry(page), 'after the resize');
@@ -463,7 +492,7 @@ async function main() {
           return p[0] === 18 && p[1] === 50 ? p : null;
         }, 3000).catch(() => null);
         check(!!again, `✥ after a long-press drag: moves the card again (saved ${JSON.stringify(await savedPlace('portrait', 'world'))})`);
-        await tap(...outside(g));
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
 
@@ -485,7 +514,7 @@ async function main() {
         check(JSON.stringify(await savedPlace('portrait', 'today')) === JSON.stringify(before)
           && Math.abs(still.left - t.left) < 0.5 && Math.abs(still.top - t.top) < 0.5 && (!snapB || !snapB.visible),
           `long-press without a drag: nothing moved and no preview (today at ${Math.round(still.left)},${Math.round(still.top)})`);
-        await tap(...outside(g));
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
 
@@ -500,7 +529,7 @@ async function main() {
         check(tools.top >= 0 && tools.left >= 0 && tools.left + tools.width <= g.vw && hit === 'edit-move',
           `top-row card: the tools are inside the viewport (top ${Math.round(tools.top)}; a touch on ✥ hits ${hit})`);
         await shot(page, 'top-row-tools');
-        await tap(...outside(g));
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
 
@@ -533,7 +562,7 @@ async function main() {
           && Math.abs(stillD.top - d.top) < 0.5 && Math.abs(stillD.left - d.left) < 0.5,
           `long-press with drift, then jitter: nothing moved (saved ${JSON.stringify(await savedPlace('portrait', 'world'))}, was ${JSON.stringify(beforeD)}; top ${stillD.top.toFixed(1)}, was ${d.top.toFixed(1)})`);
         check(await editing(), 'long-press with drift, then jitter: plain edit mode');
-        await tap(...outside(g));
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
       }
@@ -582,7 +611,7 @@ async function main() {
         const landed = await rectOf('[data-card="f5"]');
         check(!!savedF && !!snapF && snapF.visible && Math.abs(landed.top - snapF.top) <= 1 && Math.abs(landed.left - snapF.left) <= 1,
           `autoflow: the drop lands where it was previewed (saved ${JSON.stringify(savedF)}; card ${landed.left.toFixed(1)},${landed.top.toFixed(1)}, preview ${snapF ? `${snapF.left.toFixed(1)},${snapF.top.toFixed(1)}` : 'none'})`);
-        await tap(...outside(g));
+        await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await sleep(300);
 
@@ -618,6 +647,171 @@ async function main() {
           `rotation mid-edit: edit mode ends (${rotated}) and the landscape [${LANDSCAPE.grid}] layout shows ([${gl.cols.length}, ${gl.rows.length}])`);
         await page.setViewportSize({ width: 601, height: 961 });
         await sleep(300);
+      }
+
+      // 5. the toolbar: the tray, Remove, the grid size, automatic layout, Create layout.
+      {
+        const show = async (dash, n) => {
+          await api('POST', '/api/screen', { dashboard: dash });
+          await waitFor(`dashboard ${dash} with ${n} cards`, () => page.evaluate(([id, k]) => document.body.dataset.dashboard === id
+            && document.querySelectorAll('#grid > .card').length === k, [dash, n]));
+          await sleep(300);
+        };
+        const trayDash = () => api('GET', '/api/config/dashboards/tray');
+        const portrait = async () => ((await trayDash()).layouts || {}).portrait || null;
+        const drawn = () => page.evaluate(() => [...document.querySelectorAll('#grid > .card')].map((e) => e.dataset.card).sort());
+        const chips = () => page.evaluate(() => [...document.querySelectorAll('.edit-panel:not([hidden]) .edit-chip')].map((e) => e.dataset.card));
+        const tapText = async (sel, text) => {
+          const c = await waitFor(`${sel} "${text}"`, () => page.evaluate(([q, t]) => {
+            const el = [...document.querySelectorAll(q)].find((e) => e.textContent.trim() === t);
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+          }, [sel, text]), 3000);
+          await tap(...c);
+        };
+        const editFromDrawer = async () => {
+          await tapOn('.chrome-menu-icon');
+          await sleep(400);
+          await tapText('.chrome-drawer .chrome-item', 'Edit layout');
+          await waitFor('edit mode from the drawer', editing, 3000);
+          await sleep(300);
+        };
+        const framedOn = async (cid) => {
+          const f = await rectOf('.edit-frame');
+          const c = await rectOf(`[data-card="${cid}"]`);
+          return !!f && !!c && f.visible && Math.abs(f.left - c.left) <= 1 && Math.abs(f.top - c.top) <= 1 && Math.abs(f.width - c.width) <= 1;
+        };
+        await api('PUT', '/api/config/dashboards/tray', TRAY);
+        await show('tray', 2);
+
+        // 5a. the drawer's Edit layout: the tray is open and lists p3; a tap places it.
+        await editFromDrawer();
+        check(JSON.stringify(await chips()) === '["p3"]', `toolbar: edit mode from the drawer opens the tray listing the unplaced card (${JSON.stringify(await chips())})`);
+        const barR = await rectOf('.edit-bar');
+        check(barR && barR.visible && barR.left >= 0 && barR.left + barR.width <= 601.5 && barR.bottom <= 961.5,
+          `toolbar: inside the 601 px viewport (${barR ? `${Math.round(barR.left)},${Math.round(barR.top)} ${Math.round(barR.width)}x${Math.round(barR.height)}` : 'none'})`);
+        const small = await page.evaluate(() => [...document.querySelectorAll('.edit-bar button')]
+          .filter((b) => b.getBoundingClientRect().width > 0)
+          .filter((b) => b.getBoundingClientRect().height < 44 || b.getBoundingClientRect().width < 44).map((b) => b.className));
+        check(small.length === 0, `toolbar: every button is at least 44 x 44 px (${small.join(', ') || 'all'})`);
+        await shot(page, 'toolbar-tray');
+        await tapOn('.edit-chip[data-card="p3"]');
+        const placed = await waitFor('p3 placed', async () => {
+          const l = await portrait();
+          return l && l.place.p3 ? l.place.p3 : null;
+        }, 3000).catch(() => null);
+        // size w = 2 autoflow columns (all 4 tracks) x 1 autoflow row (22vh + gap = 221 px
+        // = 1.4 tracks of 158.5 px -> 1): the first free spot is row 2.
+        check(JSON.stringify(placed) === '[0,2,4,1]', `tray tap: p3 saved at the first free spot at its natural size (${JSON.stringify(placed)})`);
+        await waitFor('p3 drawn', async () => (await drawn()).includes('p3'), 3000).catch(() => null);
+        await sleep(200);
+        check((await drawn()).join() === 'p1,p2,p3', `tray tap: p3 is drawn (${(await drawn()).join()})`);
+        check(await framedOn('p3'), 'tray tap: the placed card is selected (framed)');
+
+        // 5b. Remove from this layout: back to the tray.
+        await tapOn('.edit-remove');
+        const removed = await waitFor('p3 removed', async () => {
+          const l = await portrait();
+          return l && !('p3' in l.place) ? l : null;
+        }, 3000).catch(() => null);
+        check(!!removed && (await trayDash()).cards.includes('p3'), 'Remove: p3 loses its place but stays in the dashboard\'s cards');
+        await waitFor('p3 gone', async () => !(await drawn()).includes('p3'), 3000).catch(() => null);
+        check(!(await drawn()).includes('p3') && JSON.stringify(await chips()) === '["p3"]', `Remove: p3 is not drawn and is back in the tray (${JSON.stringify(await chips())})`);
+
+        // 5c. drag p3 from the tray onto row 4 (the card is centred on the finger).
+        {
+          const g5 = await geometry(page);
+          const ys = starts(g5.top + g5.padT, g5.rows);
+          const from = await centre('.edit-chip[data-card="p3"]');
+          const to = [300, (ys[4] + ys[5]) / 2];
+          await touch('touchStart', [from]);
+          await sleep(60);
+          const steps = 10;
+          for (let i = 1; i <= steps; i++) {
+            await sleep(25);
+            await touch('touchMove', [[from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps]]);
+          }
+          await sleep(100);
+          const sn = await rectOf('.edit-snap');
+          check(!!sn && sn.visible && Math.abs(sn.top - (ys[4] + 5)) <= 1, `tray drag: the snap preview shows row 4 (${sn ? `${sn.visible ? 'shown' : 'hidden'} at top ${Math.round(sn.top)}` : 'none'}; want ${Math.round(ys[4] + 5)})`);
+          await shot(page, 'tray-drag');
+          await touch('touchEnd', []);
+          const at = await waitFor('p3 dropped', async () => {
+            const l = await portrait();
+            return l && l.place.p3 ? l.place.p3 : null;
+          }, 3000).catch(() => null);
+          check(JSON.stringify(at) === '[0,4,4,1]', `tray drag: p3 saved where it was dropped (${JSON.stringify(at)})`);
+          await waitFor('p3 drawn', async () => (await drawn()).includes('p3'), 3000).catch(() => null);
+          check((await drawn()).join() === 'p1,p2,p3', 'tray drag: p3 is drawn');
+        }
+
+        // 5d. the grid: + a row keeps every card; shrinking is refused once it would cut p3.
+        await tapOn('.edit-grid-btn');
+        await sleep(200);
+        await shot(page, 'toolbar-grid');
+        await tapOn('[data-step="1+"]');
+        let lay = await waitFor('the grid grown', async () => {
+          const l = await portrait();
+          return l && l.grid[1] === 7 ? l : null;
+        }, 3000).catch(() => null);
+        check(!!lay && JSON.stringify(lay.place) === JSON.stringify({ p1: [0, 0, 2, 2], p2: [2, 0, 2, 2], p3: [0, 4, 4, 1] }),
+          `grid +1 row: [4, 7] with every place kept (${JSON.stringify(lay)})`);
+        await sleep(300);
+        g = await geometry(page);
+        check(g.rows.length === 7 && Object.keys(g.cards).sort().join() === 'p1,p2,p3', `grid +1 row: 7 row tracks and all three cards drawn (${g.rows.length}; ${Object.keys(g.cards).join()})`);
+        for (let i = 0; i < 3; i++) {
+          await tapOn('[data-step="1-"]');
+          await sleep(400);
+        }
+        lay = await portrait();
+        const toastText = await page.evaluate(() => document.querySelector('.chrome-toasts')?.textContent || '');
+        check(JSON.stringify(lay.grid) === '[4,5]' && Object.keys(lay.place).length === 3 && /p3 uses the last row/.test(toastText),
+          `grid shrink: stops at [4, 5] where p3 would be cut, with a toast (${JSON.stringify(lay.grid)}; "${toastText.slice(0, 80)}")`);
+        await tapOn('.edit-grid-btn'); // close the panel
+
+        // 5e. a tap through the scrim selects a card; one on empty space leaves.
+        g = await geometry(page);
+        const p1 = g.cards.p1;
+        await tap(p1.left + p1.width / 2, p1.top + p1.height / 2);
+        await sleep(300);
+        check(await editing() && await framedOn('p1'), 'scrim tap on a card: it is selected');
+        const ys5 = starts(g.top + g.padT, g.rows);
+        await tap(300, (ys5[2] + ys5[3]) / 2); // row 2: empty
+        check(await waitFor('edit mode to end', async () => !(await editing()), 3000).then(() => true, () => false), 'scrim tap on empty space: edit mode ends');
+        await sleep(300);
+
+        // 5f. Use automatic layout: the in-page prompt, then the layout is gone and the cards flow.
+        const q = g.cards.p2;
+        await longpress(q.left + q.width / 2, q.top + q.height / 2);
+        await waitFor('edit mode', editing);
+        await sleep(300);
+        await tapOn('.edit-auto-btn');
+        await sleep(200);
+        const prompt = await page.evaluate(() => document.querySelector('.edit-confirm')?.textContent || '');
+        check(/undo/i.test(prompt) && !!(await portrait()), `automatic layout: an in-page prompt that mentions undo, nothing deleted yet ("${prompt.slice(0, 60)}…")`);
+        await shot(page, 'auto-prompt');
+        await tapOn('.edit-auto-yes');
+        const gone = await waitFor('the layout deleted', async () => ((await portrait()) ? null : true), 3000).catch(() => false);
+        await sleep(400);
+        const flows = await page.evaluate(() => document.getElementById('grid').classList.contains('autoflow'));
+        check(gone && flows && !(await editing()) && (await drawn()).join() === 'p1,p2,p3',
+          `automatic layout: layouts.portrait deleted (${gone}), the dashboard autoflows (${flows}) with every card, edit mode ended`);
+
+        // 5g. on autoflow: Edit layout from the drawer, then Create layout.
+        await editFromDrawer();
+        const label = await page.evaluate(() => document.querySelector('.edit-auto-btn').textContent);
+        check(label === 'Create layout', `autoflow: the toolbar offers Create layout ("${label}")`);
+        await shot(page, 'toolbar-autoflow');
+        await tapOn('.edit-auto-btn');
+        const made = await waitFor('the layout created', portrait, 3000).catch(() => null);
+        check(!!made && Object.keys(made.place).sort().join() === 'p1,p2,p3' && made.grid[0] === 2,
+          `Create layout: saved with every card (${JSON.stringify(made)})`);
+        await sleep(300);
+        check(await editing() && (await page.evaluate(() => document.querySelector('.edit-auto-btn').textContent)) === 'Auto…', 'Create layout: still editing; the button now offers Auto…');
+        await leave();
+        await waitFor('edit mode to end', async () => !(await editing()));
+        await show('work', IDS.length);
       }
       await ctx.close();
 

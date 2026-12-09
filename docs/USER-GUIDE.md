@@ -136,15 +136,39 @@ Back it up by copying the directory. Deploys never touch it.
 | Open the menu (drawer) | Tap the faint **☰** in the corner, **long-press** empty space, or **swipe in from the left edge**. |
 | Card actions | **Long-press** a card to enter layout edit mode; keep your finger down and drag to move the card straight away (or drag its **✥** button later). Its **⋯** button opens the card's sheet: Refresh, Focus, Hide until tomorrow, Edit card. |
 | Photo-frame mode | Drawer → Photo frame, which switches to a `bare` full-screen photo dashboard. |
+| Arrange the dashboard | **Long-press** a card, or Drawer → **Edit layout**. See [Arranging a dashboard](#arranging-a-dashboard). |
 
 The drawer has:
 
 - the dashboard list;
 - a **theme quick-pick**. If your theme is set by rules (for example day and night), it asks before replacing them;
-- Settings, Albums and Refresh (reload the page);
+- Edit layout, Settings, Albums and Refresh (reload the page);
 - the status of paired satellites.
 
 A dashboard you pick by hand stays for 30 minutes (`screen.manualHold`). After that, the rules take over again.
+
+### Arranging a dashboard
+
+Each orientation (portrait, landscape) has its own layout, a grid of cells. With none, the
+cards flow in order. To change it, long-press a card, or open the drawer and tap **Edit
+layout**. Every change saves at once.
+
+- **Move or resize a card:** drag its edges, or hold **✥** and drag. Tap another card to
+  work on that one.
+- **Show a card that isn't on the layout** (for example one you just added to the
+  dashboard in Settings): tap **Cards**, then tap the card to put it in the first free
+  space, or drag it to where you want it. Edit mode opens with this list already showing
+  when there are such cards.
+- **Take a card off the layout:** select it and tap **Remove**. It stays on the dashboard
+  and goes back to the **Cards** list.
+- **More room or a finer grid:** tap **Grid** and use − and + for columns and rows. New
+  columns and rows are added at the right and bottom. Removing one that a card uses is
+  refused, so nothing is cut off.
+- **Back to automatic:** tap **Auto…** and confirm. The hand-made layout for this
+  orientation is deleted (Settings → System → Undo brings it back). On an automatic
+  dashboard the same button is **Create layout**, which turns what you see into a
+  layout you can edit.
+- **Finish:** tap **Done**, or tap empty space.
 
 Card states:
 

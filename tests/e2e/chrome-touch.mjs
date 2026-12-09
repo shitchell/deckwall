@@ -301,8 +301,11 @@ async function main() {
     });
     await swipe(jx, jb, jx, H - 60, 400, 12);
     check(await waitFor(async () => JSON.stringify(await placeOf('weather')) === '[1,0,1,2]'), `dragging the bottom edge resizes and saves (${JSON.stringify(await placeOf('weather'))})`);
-    await tap(20, H / 2); // the scrim
-    check(await waitFor(async () => !(await editing())), 'a tap outside leaves edit mode');
+    await tap(20, H / 4); // the scrim, over todo: selects it (edit mode stays open)
+    check(await waitFor(() => page.evaluate(() => document.querySelector('[data-card="todo"]')?.classList.contains('edit-target'))) && await editing(),
+      'a tap through the scrim on another card selects it');
+    await tap(...(await btnCenter('.edit-done')));
+    check(await waitFor(async () => !(await editing())), 'the toolbar\'s Done leaves edit mode');
     // todo dragged by ✥ onto hn: they swap
     await longpress(...(await center('todo')));
     await waitFor(editing);
@@ -316,7 +319,7 @@ async function main() {
     }
     await touch('touchEnd', []);
     check(await waitFor(async () => JSON.stringify(await placeOf('todo')) === '[0,1,1,1]' && JSON.stringify(await placeOf('hn')) === '[0,0,1,1]'), 'dragging ✥ onto another card swaps them');
-    await tap(W - 20, H / 2);
+    await tap(...(await btnCenter('.edit-done')));
     await waitFor(async () => !(await editing()));
     await api('POST', '/api/screen', { dashboard: 'main' });
     await waitFor(() => page.evaluate(() => document.body.dataset.dashboard === 'main'));

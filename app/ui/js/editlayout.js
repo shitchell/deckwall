@@ -159,3 +159,106 @@ export function layoutFromRects(rects, box, cols) {
   }
   return { grid: [cols, rows], place };
 }
+
+// ---- placing, unplacing and the grid size (the edit-mode toolbar) ------------------
+
+/** The id of the card whose place covers `cell` ({col, row}), else null. */
+export function cardAt(place, cell) {
+  for (const [id, p] of Object.entries(place)) if (overlap(p, [cell.col, cell.row, 1, 1])) return id;
+  return null;
+}
+
+// Autoflow spans by card size (layout.js SIZES): [columns, rows] of autoflow cells.
+const SIZES = { s: [1, 1], w: [2, 1], t: [1, 2], l: [2, 2] };
+
+/**
+ * A card's natural [colspan, rowspan] in a fixed grid: its `size` (s/w/t/l, default s)
+ * in autoflow cells, `unit` {w, h} px each (an autoflow column, and an --auto-row plus
+ * the gap), converted to the grid's tracks in `box` (as for cellAt). Never below 1 x 1
+ * nor past the grid.
+ */
+export function naturalSpan(size, grid, box, unit) {
+  const [k, l] = SIZES[size] || SIZES.s;
+  const { cw, ch } = pitch(box, grid);
+  return [clamp(Math.round((k * unit.w) / cw), 1, grid[0]), clamp(Math.round((l * unit.h) / ch), 1, grid[1])];
+}
+
+const fits = (place, grid, p) => inside(p, grid) && Object.values(place).every((q) => !overlap(p, q));
+
+/**
+ * The first free spot, row by row then column by column, for a card of `size`
+ * [colspan, rowspan] (clamped to the grid). When nothing that big fits, the size is
+ * scaled down (3/4, 1/2, 1/4, then 1 x 1) and the scan repeated. -> [col, row, cs, rs]
+ * or null when not even one cell is free.
+ */
+export function firstFree(place, grid, size) {
+  const [cols, rows] = grid;
+  const cs0 = clamp(size[0], 1, cols);
+  const rs0 = clamp(size[1], 1, rows);
+  const tried = new Set();
+  for (const f of [1, 0.75, 0.5, 0.25, 0]) {
+    const cs = Math.max(1, Math.round(cs0 * f));
+    const rs = Math.max(1, Math.round(rs0 * f));
+    if (tried.has(`${cs}x${rs}`)) continue;
+    tried.add(`${cs}x${rs}`);
+    for (let r = 0; r + rs <= rows; r++) {
+      for (let c = 0; c + cs <= cols; c++) {
+        const p = [c, r, cs, rs];
+        if (fits(place, grid, p)) return p;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * A card of `size` dropped with its top-left on `cell`: placed there (moved up or left
+ * just enough to stay inside the grid), at the largest size up to `size` that overlaps
+ * nothing (by area, then height). -> [col, row, cs, rs], or null when the cell itself
+ * holds a card.
+ */
+export function placeAt(place, grid, cell, size) {
+  const [cols, rows] = grid;
+  if (cardAt(place, cell)) return null;
+  const cs0 = clamp(size[0], 1, cols);
+  const rs0 = clamp(size[1], 1, rows);
+  const sizes = [];
+  for (let w = cs0; w >= 1; w--) for (let h = rs0; h >= 1; h--) sizes.push([w, h]);
+  sizes.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[1] - a[1]);
+  for (const [w, h] of sizes) {
+    const p = [Math.min(cell.col, cols - w), Math.min(cell.row, rows - h), w, h];
+    if (fits(place, grid, p)) return p;
+  }
+  return null;
+}
+
+/**
+ * Change the grid to `to` [cols, rows]. Places are kept as they are (cells are counted
+ * from the top-left, so new tracks are added at the right and bottom, and the existing
+ * ones get narrower or shorter). A shrink that would cut a card is refused, naming the
+ * cards in the way. -> {grid: `to`, or null when refused (or not whole numbers >= 1),
+ * place (unchanged), cut: [ids]}.
+ */
+export function resizeGrid(place, grid, to) {
+  const ok = Array.isArray(to) && to.length === 2 && to.every((n) => Number.isInteger(n) && n >= 1);
+  if (!ok) return { grid: null, place, cut: [] };
+  const cut = Object.keys(place).filter((id) => !inside(place[id], to));
+  return { grid: cut.length ? null : [to[0], to[1]], place, cut };
+}
+
+/**
+ * The editable places of a stored layout: for each card id in `ids` with a place that
+ * layout.js would draw ([col, row, colspan = 1, rowspan = 1], whole numbers, inside the
+ * grid), padded to four numbers. Cards with no place or a broken one are left out: they
+ * aren't drawn, so the editor lists them as unplaced.
+ */
+export function cleanPlace(place, grid, ids) {
+  const out = {};
+  for (const id of ids) {
+    const p = place && Object.prototype.hasOwnProperty.call(place, id) ? place[id] : null;
+    if (!Array.isArray(p) || p.length < 2 || p.length > 4) continue;
+    const q = [p[0], p[1], p[2] ?? 1, p[3] ?? 1];
+    if (q.every((n) => Number.isInteger(n)) && inside(q, grid)) out[id] = q;
+  }
+  return out;
+}

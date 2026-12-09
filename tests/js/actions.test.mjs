@@ -556,6 +556,9 @@ test('{"edit": "card"} enters edit mode; a long-press still held hands its point
   await actions.run({ edit: 'card' }, { card });
   // The finger drifted during the hold: the handoff starts from where it is now (cx, cy).
   await actions.run({ edit: 'card' }, { card, gesture: { type: 'longpress', pointerId: 7, x: 10, y: 20, cx: 17, cy: 24, held: true } });
+  // {"edit": "layout"} (the drawer): the dashboard, no card selected, even with no card in ctx.
+  await actions.run({ edit: 'layout' }, {});
+  assert.deepEqual(entered.pop(), [null]);
   assert.deepEqual(entered, [
     ['a', { pointerId: 4, x: 10, y: 20 }],
     ['a', undefined],

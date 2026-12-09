@@ -325,7 +325,9 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
         // From a long-press whose finger is still down, that pointer is handed over, so
         // dragging on without lifting moves the card. It starts from where the finger is
         // now (cx, cy), not where it landed: it may have drifted during the hold.
+        // {"edit": "layout"}: edit mode for the dashboard, no card selected (the drawer).
         if (!edit) return;
+        if (action.edit === 'layout') return edit.enter(null);
         if (!ctx.card?.id) return toast('edit: no card here');
         const g = ctx.gesture;
         const held = g && g.type === 'longpress' && g.held === true && g.pointerId != null;

@@ -673,3 +673,132 @@ body.chrome-focused .chrome-edge {
 .edit-frame.moving .edit-edge {
   display: none;
 }
+
+/* The edit-mode toolbar (editmode.js): the dashboard's tools, at the bottom of the screen
+   (.top when the edited card reaches under it). Above the scrim and the frame; the panel
+   (tray, grid steppers, automatic-layout prompt) opens over the row of buttons. */
+.edit-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 76;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  color: var(--fg);
+  box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.45);
+  touch-action: manipulation;
+}
+
+/* display: flex would beat the hidden attribute's display: none. */
+.edit-bar[hidden],
+.edit-panel[hidden] {
+  display: none;
+}
+
+.edit-bar.top {
+  top: 0;
+  bottom: auto;
+  flex-direction: column-reverse;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* A tray card being dragged onto the grid: the toolbar fades so the grid shows through. */
+.edit-bar.dragging {
+  opacity: 0.35;
+}
+
+.edit-bar-row {
+  display: flex;
+  gap: 6px;
+}
+
+.edit-bar button {
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-size: 14px;
+  font-family: inherit;
+}
+
+.edit-bar-row button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.edit-bar-row button.on,
+.edit-bar .edit-done,
+.edit-bar .edit-auto-yes {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.edit-bar button:disabled {
+  opacity: 0.4;
+}
+
+.edit-panel {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.edit-panel-title {
+  margin: 4px 2px 8px;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.edit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.edit-bar .edit-chip {
+  padding: 0 16px;
+  border: 2px dashed var(--accent);
+  background: transparent;
+  font-size: 15px;
+  touch-action: none;
+}
+
+.edit-stepper {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 2px;
+}
+
+.edit-step-label {
+  flex: 0 0 5em;
+}
+
+.edit-bar .edit-step {
+  width: 44px;
+  font-size: 22px;
+}
+
+.edit-step-value {
+  min-width: 3em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.edit-confirm-actions button {
+  padding: 0 16px;
+}

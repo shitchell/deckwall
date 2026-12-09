@@ -113,7 +113,8 @@ export function dashboardSwitchToast({ mode = 'all', prev, next, manual, dashboa
 /**
  * The drawer's content as data:
  * {dashboards: [{id, label, current, do}], auto, photoFrame | null,
- *  themes: [{id, label, current, swatch, do}], pages: [{label, do}],
+ *  themes: [{id, label, current, swatch, do}], pages: [{label, do}] (Edit layout first,
+ *  for the shown dashboard, unless settings.layoutEdit.enabled is false),
  *  status: {connected, nodes: [{name, online}]}}.
  * Photo frame = the first bare dashboard (sorted); it is listed only there.
  */
@@ -136,6 +137,8 @@ export function drawerModel({ ctx = {}, config = {}, themeId = null, connected =
     photoFrame: frameId ? { label: 'Photo frame', do: { dashboard: frameId }, current: frameId === current } : null,
     themes,
     pages: [
+      ...(current && config.settings?.layoutEdit?.enabled !== false
+        ? [{ label: 'Edit layout', do: { edit: 'layout' } }] : []),
       { label: 'Settings', do: { open: '/settings' } },
       { label: 'Albums', do: { open: '/albums' } },
       { label: 'Refresh', do: 'reload' },
