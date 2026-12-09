@@ -107,8 +107,17 @@ def check(root, version, now=None):
         write_json(root + ROLLBACK, dict(record, rolled_back=False))
         remove(trial_path)
         return "no-prev"
+    # Order for recovery: a crash between the two renames leaves no ROOT and the
+    # complete previous copy in ROOT.prev (`[ -d APP ] || mv APP.prev APP`).
     failed = root + FAILED
     shutil.rmtree(failed, ignore_errors=True)
+    if os.path.lexists(failed):
+        stuck = failed
+        failed = "%s.%d.%d" % (failed, os.getpid(), int(now))
+        sys.stderr.write(
+            "update guard: WARNING: cannot remove %s; using %s instead. "
+            "Remove it by hand.\n" % (stuck, failed)
+        )
     os.rename(root, failed)
     try:
         os.rename(prev, root)
@@ -116,6 +125,11 @@ def check(root, version, now=None):
         os.rename(failed, root)  # put the new code back rather than leave nothing
         raise
     shutil.rmtree(failed, ignore_errors=True)
+    if os.path.lexists(failed):
+        sys.stderr.write(
+            "update guard: WARNING: cannot remove the broken copy %s; remove it by "
+            "hand\n" % failed
+        )
     record["reason"] = (
         "%s exited within %d s of starting after the update (crash loop); "
         "rolled back to %s"

@@ -1082,7 +1082,7 @@ async function updatePanel(sec) {
     h('p', { class: 'hint', text: st.last_check ? `checked ${when(st.last_check)} · ${st.repo}` : `not checked yet · ${st.repo}` }),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'update-check', text: 'Check now', onclick: () => run(async () => { await apiSend('POST', '/api/update/check', {}); load(sec); }) }),
-      h('button', { type: 'button', class: 'update-apply', text: 'Update now', disabled: !(st.available && st.can_apply), onclick: () => apply('/api/update/apply', st.latest) })),
+      h('button', { type: 'button', class: 'update-apply', text: 'Update now', disabled: !(st.available && st.can_apply) || st.state === 'trial', onclick: () => apply('/api/update/apply', st.latest) })),
     errors);
   let nodes = [];
   try {

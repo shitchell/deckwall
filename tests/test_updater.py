@@ -111,30 +111,42 @@ class Stub:
         self.httpd.shutdown()
         self.httpd.server_close()
 
+    def asset_url(self, version, name, repo="o/r"):
+        """Where GitHub serves a release asset (on the stub's origin)."""
+        return "%s/%s/releases/download/v%s/%s" % (self.url, repo, version, name)
+
     def release(self, version, tarball, sha=None, prerelease=False, asset=True):
-        """Publish one release (replacing the list) with its asset + .sha256."""
+        """Publish one release (replacing the list) with its asset + .sha256, laid out
+        like GitHub: assets under /<repo>/releases/download/<tag>/, the tag tarball
+        under /repos/<repo>/tarball/<tag>, the release under /repos/<repo>/releases/
+        tags/<tag>."""
         name = "deckwall-%s.tar.gz" % version
-        self.routes["/dl/" + name] = (200, {}, tarball)
         digest = sha or hashlib.sha256(tarball).hexdigest()
-        self.routes["/dl/%s.sha256" % name] = (
+        self.routes[self.path_of(self.asset_url(version, name))] = (200, {}, tarball)
+        self.routes[self.path_of(self.asset_url(version, name + ".sha256"))] = (
             200,
             {},
             ("%s  %s\n" % (digest, name)).encode(),
         )
-        self.routes["/tarball/v" + version] = (200, {}, tarball)
+        self.routes["/repos/o/r/tarball/v" + version] = (200, {}, tarball)
         rel = {
             "tag_name": "v" + version,
             "name": "v" + version,
             "draft": False,
             "prerelease": prerelease,
             "html_url": "https://example.invalid/v" + version,
-            "tarball_url": self.url + "/tarball/v" + version,
+            "tarball_url": self.url + "/repos/o/r/tarball/v" + version,
             "assets": (
                 [
-                    {"name": name, "browser_download_url": self.url + "/dl/" + name},
+                    {
+                        "name": name,
+                        "browser_download_url": self.asset_url(version, name),
+                    },
                     {
                         "name": name + ".sha256",
-                        "browser_download_url": self.url + "/dl/%s.sha256" % name,
+                        "browser_download_url": self.asset_url(
+                            version, name + ".sha256"
+                        ),
                     },
                 ]
                 if asset
@@ -144,12 +156,22 @@ class Stub:
         self.set_releases([rel])
         return rel
 
+    def path_of(self, url):
+        return url[len(self.url) :]
+
     def set_releases(self, releases):
         self.routes["/repos/o/r/releases?per_page=30"] = (
             200,
             {"Content-Type": "application/json"},
             json.dumps(releases).encode(),
         )
+        for rel in releases:
+            if isinstance(rel, dict) and rel.get("tag_name"):
+                self.routes["/repos/o/r/releases/tags/" + rel["tag_name"]] = (
+                    200,
+                    {"Content-Type": "application/json"},
+                    json.dumps(rel).encode(),
+                )
 
 
 class Tmp(unittest.TestCase):
@@ -252,6 +274,9 @@ class TestStaging(Tmp):
                     ti.type = tarfile.SYMTYPE
                     ti.linkname = data
                     tf.addfile(ti)
+                elif kind == "fifo":
+                    ti.type = tarfile.FIFOTYPE
+                    tf.addfile(ti)
                 else:
                     ti.size = len(data)
                     ti.mode = 0o755 if name.endswith("deckwall") else 0o644
@@ -342,7 +367,7 @@ class TestStaging(Tmp):
         make_code(broken, "1.0.0", extra={"app/server.py": "def (:\n"})
         with open(tar, "wb") as f:
             f.write(tarball_of(broken, "x"))
-        with self.assertRaisesRegex(UpdateError, "does not import"):
+        with self.assertRaisesRegex(UpdateError, "fails to compile"):
             updater.stage(tar, self.root, "1.0.0")
         # No bin/deckwall.
         os.remove(os.path.join(broken, "bin", "deckwall"))
@@ -350,6 +375,112 @@ class TestStaging(Tmp):
             f.write(tarball_of(broken, "x"))
         with self.assertRaisesRegex(UpdateError, "bin/deckwall"):
             updater.stage(tar, self.root, "1.0.0")
+
+    def test_extract_needs_one_expected_top_dir(self):
+        cases = {
+            "absolute": [("/etc/x", "file", b"x")],
+            "top-is-a-file": [
+                ("deckwall-1", "file", b"1"),
+                ("deckwall-1/x", "file", b"2"),
+            ],
+            "two-tops": [("a/x", "file", b"1"), ("b/y", "file", b"2")],
+            "fifo": [("deckwall-1/", "dir", None), ("deckwall-1/f", "fifo", None)],
+        }
+        for name, entries in cases.items():
+            out = tempfile.mkdtemp(dir=self.tmp)
+            with self.assertRaises(UpdateError, msg=name):
+                safe_extract(self.tar(entries), out)
+        wrong = self.tar([("evil/", "dir", None), ("evil/bin/deckwall", "file", b"#")])
+        with self.assertRaisesRegex(UpdateError, "top-level"):
+            safe_extract(wrong, tempfile.mkdtemp(dir=self.tmp), top="deckwall-1.0.0")
+        right = self.tar([("deckwall-1.0.0/bin/deckwall", "file", b"#")])
+        out = tempfile.mkdtemp(dir=self.tmp)
+        safe_extract(right, out, top="deckwall-1.0.0")
+        self.assertTrue(os.path.isfile(os.path.join(out, "bin", "deckwall")))
+
+    def test_extract_caps(self):
+        many = self.tar([("d/f%d" % i, "file", b"x") for i in range(30)])
+        with unittest.mock.patch.object(updater, "MAX_MEMBERS", 10):
+            with self.assertRaisesRegex(UpdateError, "too many"):
+                safe_extract(many, tempfile.mkdtemp(dir=self.tmp))
+        big = self.tar([("d/big", "file", b"x" * 5000)])
+        with unittest.mock.patch.object(updater, "MAX_EXTRACT_BYTES", 1000):
+            with self.assertRaisesRegex(UpdateError, "too large"):
+                safe_extract(big, tempfile.mkdtemp(dir=self.tmp))
+
+    def test_extract_turns_a_truncated_archive_into_an_update_error(self):
+        good = self.tar([("d/f%d" % i, "file", os.urandom(4000)) for i in range(5)])
+        with open(good, "rb") as f:
+            data = f.read()
+        with open(good, "wb") as f:
+            f.write(data[: len(data) // 2])
+        with self.assertRaises(UpdateError):
+            safe_extract(good, tempfile.mkdtemp(dir=self.tmp))
+
+    def test_sanity_check_compiles_everything_and_runs_the_entry_point(self):
+        tar = os.path.join(self.tmp, "r.tar.gz")
+        os.makedirs(self.root)
+        for label, extra in (
+            ("__main__ syntax", {"app/__main__.py": "def (:\n"}),
+            ("lazy module syntax", {"app/lazy.py": "x = = 1\n"}),
+            ("entry point fails", {"app/__main__.py": "raise SystemExit(3)\n"}),
+        ):
+            src = os.path.join(self.tmp, "src-" + label.replace(" ", "-"))
+            make_code(src, "1.0.0", extra=extra)
+            with open(tar, "wb") as f:
+                f.write(tarball_of(src, "x"))
+            with self.assertRaises(UpdateError, msg=label):
+                updater.stage(tar, self.root, "1.0.0")
+            self.assertFalse(os.path.exists(self.root + ".new"), label)
+
+    def test_swap_crash_between_renames_is_recoverable(self):
+        """Death after the first rename leaves no APP, and APP.prev must then be the
+        complete old copy, so `[ -d APP ] || mv APP.prev APP` restores it."""
+        make_code(self.root, "1.0.0")
+        make_code(self.root + ".prev", "0.9.0")
+        new = self.root + ".new"
+        make_code(new, "1.1.0")
+        real_rename, calls = os.rename, []
+
+        def dying_rename(a, b):
+            calls.append((a, b))
+            if a == new:
+                raise SystemExit("power cut")
+            real_rename(a, b)
+
+        with unittest.mock.patch.object(updater.os, "rename", dying_rename):
+            with self.assertRaises(SystemExit):
+                updater.swap(self.root, new)
+        self.assertFalse(os.path.exists(self.root))
+        self.assertEqual(updater.read_version(self.root + ".prev"), "1.0.0")
+        subprocess.run(
+            [
+                "sh",
+                "-c",
+                '[ -d "$1" ] || { [ -d "$1.prev" ] && mv "$1.prev" "$1"; }',
+                "sh",
+                self.root,
+            ],
+            check=True,
+        )
+        self.assertEqual(updater.read_version(self.root), "1.0.0")
+
+    def test_swap_never_leaves_a_half_deleted_prev(self):
+        make_code(self.root, "1.0.0")
+        make_code(self.root + ".prev", "0.9.0")
+        new = self.root + ".new"
+        make_code(new, "1.1.0")
+
+        def dying_rmtree(path, *a, **k):
+            os.remove(os.path.join(path, "app", "__init__.py"))  # part-way through
+            raise SystemExit("power cut")
+
+        with unittest.mock.patch.object(updater.shutil, "rmtree", dying_rmtree):
+            with self.assertRaises(SystemExit):
+                updater.swap(self.root, new)
+        prev = self.root + ".prev"
+        if os.path.exists(prev):
+            self.assertIsNotNone(updater.read_version(prev), "APP.prev is half-deleted")
 
     def test_swap_keeps_one_prev(self):
         make_code(self.root, "1.0.0")
@@ -451,46 +582,99 @@ class TestUpdater(Tmp):
             u.check()  # read once at startup: a later change has no effect
         self.assertEqual(self.stub.hits[-1][0], "/repos/o/r/releases?per_page=30")
 
-    def test_download_hosts_are_allowlisted(self):
-        ok = updater.url_allowed
+    def test_download_urls_are_pinned_to_the_repo_and_tag(self):
+        ok = lambda url, repo="o/r", tag="v1.1.0", base=updater.API_BASE: (
+            updater.asset_allowed(url, repo, tag, base)
+        )
+        good = "https://github.com/o/r/releases/download/v1.1.0/deckwall-1.1.0.tar.gz"
+        self.assertTrue(ok(good))
+        self.assertTrue(ok(good.replace("o/r", "O/R")))  # case-insensitive
         for url in (
-            "https://github.com/o/r/releases/download/v1/x.tar.gz",
-            "https://objects.githubusercontent.com/x",
-            "https://release-assets.githubusercontent.com/x",
-            "https://codeload.github.com/o/r/legacy.tar.gz/v1",
-            "https://api.github.com/repos/o/r/tarball/v1",
-        ):
-            self.assertTrue(ok(url), url)
-        for url in (
-            "http://github.com/o/r/x.tar.gz",  # not https
-            "https://evil.example/x.tar.gz",
-            "https://github.com.evil.example/x",
-            "https://user:pw@github.com/x",
-            "https://raw.githubusercontent.com/o/r/x",
-            "file:///etc/passwd",
-            self.stub.url + "/dl/x",  # a local host, without an API override
+            "https://github.com/attacker/x/releases/download/v1.1.0/a.tar.gz",
+            "https://github.com/o/r/releases/download/v9.9.9/a.tar.gz",  # other tag
+            "https://github.com/o/r/releases/download/v1.1.0/../../../x/y/a.tar.gz",
+            "https://github.com/o/r/releases/download/v1.1.0/%2e%2e/a.tar.gz",
+            "https://github.com/o/r/releases/download/v1.1.0/a.tar.gz?x=1",
+            "https://github.com/o/r/releases/download/v1.1.0/sub/a.tar.gz",
+            "https://GITHUB.COM:8443/o/r/releases/download/v1.1.0/a.tar.gz",
+            "https://github.com:443@evil.example/o/r/releases/download/v1.1.0/a",
+            "http://github.com/o/r/releases/download/v1.1.0/a.tar.gz",
+            "https://objects.githubusercontent.com/o/r/releases/download/v1.1.0/a",
+            "https://evil.example/o/r/releases/download/v1.1.0/a.tar.gz",
+            self.stub.asset_url("1.1.0", "a.tar.gz"),  # local, without an override
+            None,
         ):
             self.assertFalse(ok(url), url)
-        # An overridden API base (machine-local env) allows its own host and scheme.
-        self.assertTrue(ok(self.stub.url + "/dl/x", self.stub.url))
-        self.assertFalse(ok("http://127.0.0.2:1/dl/x", self.stub.url))
+        # With an overridden API base (machine-local env), its own origin serves.
+        self.assertTrue(
+            ok(self.stub.asset_url("1.1.0", "a.tar.gz"), base=self.stub.url)
+        )
+        self.assertFalse(
+            ok(self.stub.asset_url("1.1.0", "a.tar.gz", repo="x/y"), base=self.stub.url)
+        )
 
-    def test_an_asset_hosted_elsewhere_is_refused(self):
+    def test_cdn_hosts_are_redirect_targets_only(self):
+        r = lambda url, base=updater.API_BASE: updater.redirect_allowed(url, base)
+        for url in (
+            "https://objects.githubusercontent.com/x",
+            "https://release-assets.githubusercontent.com/x?sig=1",
+            "https://codeload.github.com/o/r/legacy.tar.gz/v1",
+            "https://objects.githubusercontent.com:443/x",
+        ):
+            self.assertTrue(r(url), url)
+        for url in (
+            "https://github.com/attacker/x/releases/download/v1/a",
+            "https://objects.githubusercontent.com:8443/x",
+            "http://objects.githubusercontent.com/x",
+            "https://evil.example/x",
+            "https://u:p@objects.githubusercontent.com/x",
+        ):
+            self.assertFalse(r(url), url)
+        self.assertFalse(
+            updater.asset_allowed(
+                "https://objects.githubusercontent.com/x", "o/r", "v1", updater.API_BASE
+            )
+        )
+
+    def test_an_asset_off_the_repo_is_refused(self):
         rel = self.publish()
-        rel["assets"][0][
-            "browser_download_url"
-        ] = "https://evil.example.invalid/x.tar.gz"
-        self.stub.set_releases([rel])
+        for bad in (
+            "https://evil.example.invalid/x.tar.gz",
+            "https://github.com/attacker/x/releases/download/v1.1.0/deckwall-1.1.0.tar.gz",
+        ):
+            rel["assets"][0]["browser_download_url"] = bad
+            self.stub.set_releases([rel])
+            u = self.updater()
+            u.check()
+            with self.assertRaisesRegex(UpdateError, "not the release's own download"):
+                u.apply()
+            self.assertEqual(updater.read_version(self.root), "1.0.0")
+            self.assertIsNone(u.busy)
+
+    def test_apply_refetches_the_release_and_ignores_persisted_urls(self):
+        self.publish()
         u = self.updater()
         u.check()
-        with self.assertRaisesRegex(UpdateError, "not an allowed download host"):
-            u.apply()
-        self.assertEqual(updater.read_version(self.root), "1.0.0")
+        u.state["latest"][
+            "asset"
+        ] = "https://github.com/attacker/x/releases/download/v1.1.0/a.tar.gz"
+        u.state["latest"]["sha256_url"] = "https://evil.example/a.sha256"
+        u._save()
+        u = self.updater()  # a fresh start reads the tampered state.json
+        u.apply()
+        self.assertEqual(updater.read_version(self.root), "1.1.0")
+        self.assertIn(
+            "/repos/o/r/releases/tags/v1.1.0", [p for p, _h in self.stub.hits]
+        )
+        self.assertFalse(
+            any("attacker" in p or "evil" in p for p, _h in self.stub.hits)
+        )
 
     def test_a_redirect_off_the_allowed_hosts_is_refused(self):
         self.publish()
-        name = "/dl/deckwall-1.1.0.tar.gz"
-        self.stub.routes[name] = (
+        self.stub.routes[
+            self.stub.path_of(self.stub.asset_url("1.1.0", "deckwall-1.1.0.tar.gz"))
+        ] = (
             302,
             {"Location": "https://evil.example.invalid/x.tar.gz"},
             b"",
@@ -500,6 +684,132 @@ class TestUpdater(Tmp):
         with self.assertRaisesRegex(UpdateError, "refused a redirect to evil"):
             u.apply()
         self.assertEqual(updater.read_version(self.root), "1.0.0")
+
+    def test_no_apply_while_a_trial_is_active(self):
+        self.publish()
+        make_code(self.root + ".prev", "0.9.0")  # the known-good copy
+        bootguard.write_json(
+            self.root + ".trial.json",
+            {"version": "1.0.0", "from": "0.9.0", "starts": 1, "applied_at": 1},
+        )
+        u = self.updater()
+        st = u.check()
+        self.assertEqual(st["state"], "trial")
+        self.assertFalse(u.should_apply())
+        with self.assertRaisesRegex(UpdateError, "on trial"):
+            u.apply(manual=True)
+        self.assertEqual(updater.read_version(self.root + ".prev"), "0.9.0")
+        self.assertEqual(updater.read_version(self.root), "1.0.0")
+
+    def test_first_check_waits_until_healthy(self):
+        self.publish()
+        u = self.updater(mode="notify")
+        order = []
+        u.mark_healthy = lambda: order.append("healthy")
+        u.check = lambda manual=False: order.append("check")
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            run = lambda fn: loop.run_in_executor(None, fn)
+            task = loop.create_task(u.run(run, first_after=0, healthy_after=0.3))
+            while "check" not in order:
+                await asyncio.sleep(0.02)
+            task.cancel()
+
+        asyncio.run(asyncio.wait_for(go(), 10))
+        self.assertEqual(order[:2], ["healthy", "check"])
+
+    def test_trial_is_written_before_the_swap_and_removed_if_it_fails(self):
+        self.publish()
+        u = self.updater()
+        u.check()
+        seen = []
+
+        def failing_swap(root, staging):
+            seen.append(os.path.exists(root + ".trial.json"))
+            raise OSError(28, "No space left on device")
+
+        with unittest.mock.patch.object(updater, "swap", failing_swap):
+            with self.assertRaises(UpdateError):
+                u.apply()
+        self.assertEqual(seen, [True])
+        self.assertFalse(os.path.exists(self.root + ".trial.json"))
+        self.assertEqual(updater.read_version(self.root), "1.0.0")
+        self.assertIsNone(u.busy)
+
+    def test_auto_never_installs_the_unverified_tag_tarball(self):
+        self.publish(asset=False)
+        u = self.updater()
+        st = u.check()
+        self.assertFalse(u.should_apply())
+        self.assertIn("no checksummed asset", st["reason"])
+        with self.assertRaisesRegex(UpdateError, "no checksummed asset"):
+            u.apply()  # auto (not manual)
+        self.assertEqual(updater.read_version(self.root), "1.0.0")
+        st = u.apply(manual=True)  # an explicit Update now
+        self.assertEqual(updater.read_version(self.root), "1.1.0")
+        self.assertIn("UNVERIFIED", u.state["note"])
+
+    def test_check_is_non_blocking_and_manual_checks_are_rate_limited(self):
+        self.publish()
+        u = self.updater()
+        n = lambda: len(
+            [p for p, _h in self.stub.hits if p.startswith("/repos/o/r/releases?")]
+        )
+        u.check(manual=True)
+        u.check(manual=True)  # within 30 s: the current status, no request
+        self.assertEqual(n(), 1)
+        u._lock.acquire()
+        try:
+            st = u.check()  # busy elsewhere: answer at once, no request
+        finally:
+            u._lock.release()
+        self.assertEqual((n(), st["latest"]), (1, "1.1.0"))
+
+    def test_a_corrupt_download_clears_busy(self):
+        self.publish()
+        data = b"\x1f\x8b" + b"garbage" * 50
+        path = self.stub.path_of(self.stub.asset_url("1.1.0", "deckwall-1.1.0.tar.gz"))
+        self.stub.routes[path] = (200, {}, data)
+        sha = self.stub.path_of(
+            self.stub.asset_url("1.1.0", "deckwall-1.1.0.tar.gz.sha256")
+        )
+        self.stub.routes[sha] = (200, {}, hashlib.sha256(data).hexdigest().encode())
+        u = self.updater()
+        u.check()
+        with self.assertRaises(UpdateError):
+            u.apply()
+        self.assertIsNone(u.busy)
+        self.assertEqual(u.status()["state"], "error")
+
+    def test_an_unexpected_error_clears_busy(self):
+        self.publish()
+        u = self.updater()
+        u.check()
+
+        def boom(*a, **k):
+            raise RuntimeError("unexpected")
+
+        with unittest.mock.patch.object(updater, "stage", boom):
+            with self.assertRaisesRegex(UpdateError, "install failed"):
+                u.apply()
+        self.assertIsNone(u.busy)
+        self.assertEqual(u.status()["state"], "error")
+
+    def test_status_has_no_filesystem_paths(self):
+        u = self.updater()
+        with unittest.mock.patch.object(updater.os, "access", lambda *a: False):
+            st = u.status()
+        self.assertEqual(st["blocked_code"], "not-writable")
+        self.assertNotIn(self.tmp, json.dumps(st))
+        self.publish()
+        u.check()
+        broken = os.path.join(self.tmp, "src-broken")
+        make_code(broken, "1.1.0", extra={"app/lazy.py": "def (:\n"})
+        self.stub.release("1.1.0", tarball_of(broken, "deckwall-1.1.0"))
+        with self.assertRaises(UpdateError):
+            u.apply()
+        self.assertNotIn(self.tmp, json.dumps(u.status()))
 
     def test_up_to_date_and_no_releases(self):
         u = self.updater()
@@ -571,14 +881,6 @@ class TestUpdater(Tmp):
         self.assertEqual(updater.read_version(self.root), "1.0.0")
         self.assertFalse(os.path.exists(self.root + ".prev"))
         self.assertEqual(u.status()["state"], "error")
-
-    def test_apply_falls_back_to_the_tag_tarball(self):
-        self.publish(asset=False)
-        u = self.updater()
-        u.check()
-        st = u.apply()
-        self.assertEqual(updater.read_version(self.root), "1.1.0")
-        self.assertIn("tag tarball", st["reason"] or u.state["note"])
 
     def test_apply_refuses_a_git_checkout(self):
         self.publish()
@@ -692,6 +994,42 @@ class TestBootGuard(Tmp):
         self.assertEqual(bootguard.check(self.root, "1.1.0"), "stale")
         self.assertFalse(os.path.exists(self.root + ".trial.json"))
 
+    def test_a_stuck_failed_dir_does_not_block_rollback(self):
+        self.trial(starts=1)
+        make_code(self.root + ".failed", "0.0.1")  # left over, can't be removed
+        with unittest.mock.patch.object(
+            bootguard.shutil, "rmtree", lambda *a, **k: None
+        ):
+            self.assertEqual(bootguard.check(self.root, "1.1.0"), "rolled-back")
+        self.assertEqual(updater.read_version(self.root), "1.0.0")
+
+    def test_rollback_crash_between_renames_is_recoverable(self):
+        self.trial(starts=1)
+        real_rename = os.rename
+
+        def dying_rename(a, b):
+            if a == self.root + ".prev":
+                raise SystemExit("power cut")
+            real_rename(a, b)
+
+        with unittest.mock.patch.object(bootguard.os, "rename", dying_rename):
+            with self.assertRaises(SystemExit):
+                bootguard.check(self.root, "1.1.0")
+        self.assertFalse(os.path.exists(self.root))
+        subprocess.run(
+            [
+                "sh",
+                "-c",
+                '[ -d "$1" ] || { [ -d "$1.prev" ] && mv "$1.prev" "$1"; }',
+                "sh",
+                self.root,
+            ],
+            check=True,
+        )
+        self.assertEqual(updater.read_version(self.root), "1.0.0")
+        # The trial file is for 1.1.0, so the restored 1.0.0 drops it and starts.
+        self.assertEqual(bootguard.check(self.root, "1.0.0"), "stale")
+
     def test_no_prev(self):
         shutil.rmtree(self.root + ".prev")
         self.trial(starts=1)
@@ -796,6 +1134,21 @@ class TestPluginRefresh(Tmp):
         self.code(newer, "1.2.0", {"work/plugins/jira.py": "v3"})
         self.assertEqual(refresh_plugins(pdir, newer, None, manifest), ["jira.py"])
         self.assertEqual(read("jira.py"), "v3")
+
+    def test_symlinked_plugins_are_skipped(self):
+        prev, new = self.root + ".prev", self.root
+        self.code(prev, "1.0.0", {"w/plugins/p.py": "v1"})
+        self.code(new, "1.1.0", {"w/plugins/p.py": "v2"})
+        target = os.path.join(self.tmp, "elsewhere.py")
+        with open(target, "w") as f:
+            f.write("v1")
+        os.symlink(target, os.path.join(self.data, "plugins", "p.py"))
+        manifest = os.path.join(self.data, "update", "plugins-shipped.json")
+        self.assertEqual(
+            refresh_plugins(os.path.join(self.data, "plugins"), new, prev, manifest), []
+        )
+        with open(target) as f:
+            self.assertEqual(f.read(), "v1")
 
     def test_mark_healthy_refreshes_after_a_version_change(self):
         prev = self.root + ".prev"

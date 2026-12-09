@@ -71,12 +71,12 @@ def add_routes(r, app, require_kiosk_or_login):
         return Response.json(await run(upd.status))
 
     async def check(req):
-        return Response.json(await run(upd.check))
+        return Response.json(await run(upd.check, True))
 
     async def apply(req):
         require_kiosk_or_login(req)
         try:
-            st = await run(upd.apply)
+            st = await run(upd.apply, False, True)
         except UpdateError as e:
             raise HTTPError(409, str(e))
         restart_soon()

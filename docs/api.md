@@ -390,30 +390,41 @@ its node token, as for every route):
  "mode": "auto", "repo": "shitchell/deckwall", "prerelease": false,
  "last_check": 1765200000.0, "next_check": 1765221600.0,
  "state": "available", "reason": null, "available": true,
- "can_apply": true, "blocked": null, "rollback": null,
+ "can_apply": true, "blocked": null, "blocked_code": null, "verified": true,
+ "rollback": null,
  "updated_from": null, "plugins_refreshed": []}
 ```
 - `state`: `unchecked`, `checking`, `up-to-date`, `available`, `downloading`,
   `installing`, `restarting`, `trial` (a new version not yet healthy), `rolled-back`
   (the latest release crash-looped and was rolled back; not retried automatically) or
   `error` (the last check or install failed; `reason` says why).
-- `reason`: a human explanation for the state, or `null`: the error, the rollback,
-  `update.mode is notify`, or `can't update itself: …` when `blocked`.
-- `can_apply` / `blocked`: whether this copy may replace itself, and why not (a git
-  checkout, or an unwritable code dir).
+- `reason`: a human explanation for the state, or `null`: the error, the rollback, the
+  trial, `update.mode is notify`, a release without a checksummed asset, or `can't
+  update itself: …` when `blocked`. Reasons never contain this machine's paths (the
+  full detail goes to the server log).
+- `can_apply` / `blocked` / `blocked_code`: whether this copy may replace itself, and
+  why not: `git-checkout` or `not-writable`, with a short message.
+- `verified`: the latest release has a pinned `.tar.gz` asset and `.sha256`. `auto`
+  mode installs only verified releases.
 - `rollback`: the last rollback (`{version, to, at, reason, rolled_back}`), or `null`.
 - `updated_from` / `plugins_refreshed`: after an update, the previous version and the
   `DATA/plugins/` files that were refreshed.
 
 `POST /api/update/check` → the status after asking GitHub. A failed check is not an HTTP
-error: the status has `state: "error"` and the `reason`.
+error: the status has `state: "error"` and the `reason`. It never waits: while a check
+or an install runs, and within 30 s of the last manual check, it returns the current
+status without asking GitHub.
 
 `POST /api/update/apply` → **202** with the status (`state: "restarting"`): the release
 was downloaded, verified, staged and swapped in, and the server exits with status 75
 about a second later, for its supervisor to restart it. **409** `{"error"}` when it
-can't: `can't update itself: …`, `already up to date (…)`, `no release known yet; check
-first`, a checksum mismatch, a release that fails the sanity check, or another install
-already running. Auth as any other write; on a home node it also needs a loopback client
+can't: `can't update itself: …`, `… is on trial (not yet healthy)…` (no install until
+the running version has served 120 s), `already up to date (…)`, `no release known yet;
+check first`, a download that isn't the release's own (pinned paths, see
+[`deploy.md`](deploy.md#where-updates-come-from)), a checksum mismatch, a release that
+fails the sanity check, or another install already running. This is an explicit install,
+so a release without a checksummed asset is installed from GitHub's tag tarball, and
+the status `reason` then starts with `UNVERIFIED`. Auth as any other write; on a home node it also needs a loopback client
 (the kiosk) or a real credential (PIN session or API token), else **403** `remote
 actions need the kiosk or a login`.
 

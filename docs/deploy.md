@@ -210,24 +210,35 @@ scripts/release                    # patch: 0.3.0 -> 0.3.1
 scripts/release minor              # 0.3.0 -> 0.4.0 (also: major, or an exact X.Y.Z)
 ```
 
-It needs a clean tree on `main`, push access to `origin`, and `gh` logged in. In order, it:
+It needs a clean tree on `main`, push access to `origin`, and `gh` logged in to the
+`shitchell/deckwall` repo. In order, it:
 
 1. refuses a dirty tree, or a branch other than `main`;
 2. runs `git fetch --tags origin`, and refuses when `main` is behind `origin/main`;
-3. bumps `VERSION` in `app/__init__.py`;
-4. writes release notes from the commit subjects since the last `v*` tag (all history for
+3. checks that `gh repo view --json nameWithOwner` is `shitchell/deckwall` (the repo
+   nodes update from), and refuses otherwise;
+4. bumps `VERSION` in `app/__init__.py`;
+5. writes release notes from the commit subjects since the last `v*` tag (all history for
    the first release), grouped by conventional prefix (`feat`, `fix`, `perf`, `refactor`,
    `docs`, `test`, `build`/`ci`/`chore`, then the rest; `release:` and `backup:` commits
    are left out), and prepends them to `CHANGELOG.md` (created on the first release);
-5. runs `scripts/test`; if it fails, it restores `VERSION` and `CHANGELOG.md` and stops;
-6. commits `release: vX.Y.Z` (through your `git`), tags `vX.Y.Z` (annotated, with the
-   notes as its message), and pushes the commit and the tag together (`--atomic`);
-7. runs `gh release create vX.Y.Z --notes-file <notes>` with two assets:
-   `deckwall-X.Y.Z.tar.gz` (`git archive --prefix=deckwall-X.Y.Z/ vX.Y.Z | gzip -n`) and
-   `deckwall-X.Y.Z.tar.gz.sha256` (`sha256sum` format).
+6. runs `scripts/test`; if it fails, it restores `VERSION` and `CHANGELOG.md` and stops;
+7. commits `release: vX.Y.Z` (through your `git`) and tags `vX.Y.Z` (annotated, with the
+   notes as its message);
+8. builds the assets **before pushing anything**: `deckwall-X.Y.Z.tar.gz`
+   (`git archive --prefix=deckwall-X.Y.Z/ vX.Y.Z | gzip -n`) and
+   `deckwall-X.Y.Z.tar.gz.sha256` (`sha256sum` format);
+9. pushes the commit and the tag together (`--atomic`);
+10. runs `gh release create vX.Y.Z --repo shitchell/deckwall --notes-file <notes>` with
+    the two assets.
 
-`--dry-run` still runs the read-only git commands (to work out the version and the
-notes), and prints everything else as `+ command` lines.
+**If a step fails from the commit on**, it prints the remaining steps as exact commands
+to finish by hand (run them from the repo root) and keeps its temp dir (the notes, the
+tarball and its checksum), whose path it prints.
+
+`--dry-run` runs the fetch (it only updates remote-tracking refs, so the behind check is
+current), the read-only git commands and the `gh` checks, and prints every other step as
+a `+ command` line.
 
 ## Auto-update
 
@@ -239,8 +250,8 @@ refresh below and the updater's own `DATA/update/`.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `update.mode` | `auto` | `auto`: install, restart, roll back on a crash loop. `notify`: only report it. `off`: never check |
-| `update.every` | `6h` | how often to check (at least 10 min; the first check is 1 min after start) |
+| `update.mode` | `auto` | `auto`: install verified releases, restart, roll back on a crash loop. `notify`: only report it. `off`: never check |
+| `update.every` | `6h` | how often to check (at least 10 min; the first check comes once the server is healthy, 2 min after start) |
 | `update.prerelease` | `false` | also install releases marked as pre-releases (or with a `-pre` version) |
 
 ### Where updates come from
@@ -263,44 +274,73 @@ at startup):
 For a systemd unit, `Environment=DECKWALL_UPDATE_REPO=owner/name`; on the K88, an
 `export` in the boot script.
 
-**Download hosts.** The release's asset URL, its `.sha256` and the tag tarball URL come
-only from the GitHub API's answer for that repo, and the checksum is the `.sha256` asset
-of the **same release**. Every download, and every redirect on the way, must be
-`https` on one of these hosts, or it is refused (`not an allowed download host`) before
-anything is fetched from it:
+**Pinned download paths.** At install time the release is fetched again from the API
+(`/repos/<repo>/releases/tags/<tag>`); URLs remembered from the check
+(`DATA/update/state.json`) are never used. The tarball and its checksum must then be
+files of **that release**:
 
-- `github.com`
-- `api.github.com`
-- `codeload.github.com` (tag tarballs)
-- `objects.githubusercontent.com` and `release-assets.githubusercontent.com` (release
-  assets)
+- the asset and its `.sha256` must each be one file directly under
+  `https://github.com/<repo>/releases/download/<tag>/` (compared case-insensitively;
+  no query, `..`, `%`-escapes, other ports or user info), and the checksum is the
+  `.sha256` of the same release;
+- the tag tarball (manual installs only, below) must be exactly
+  `https://api.github.com/repos/<repo>/tarball/<tag>`;
+- redirects are followed only to GitHub's download CDN, `https` on port 443:
+  `objects.githubusercontent.com`, `release-assets.githubusercontent.com` and
+  `codeload.github.com` (tag tarballs). These hosts are never accepted as a first URL.
+  API answers may only redirect within the API's own origin.
 
-A release whose asset points anywhere else is not installed. With `DECKWALL_UPDATE_API`
-set, that base's own host (and scheme) is allowed too.
+Anything else (an asset on another host, or on `github.com` under another repo or tag)
+is refused before anything is fetched from it. With `DECKWALL_UPDATE_API` set, the same
+paths are pinned on that base's origin instead of `github.com`, and redirects may stay
+on it.
+
+**Verified installs only, automatically.** A release needs a `.tar.gz` asset **and** its
+`.sha256` (what `scripts/release` publishes) to be installed by `auto` mode. Without
+them the status says so and nothing is installed. Only an explicit **Update now** (the
+settings button, `deckwall update apply`, `POST /api/update/apply`) then falls back to
+GitHub's tag tarball, and the status says `UNVERIFIED`: no checksum was checked; only
+TLS to GitHub vouches for it.
 
 `/settings` → System shows the version, the latest release, the state and reason, and
 **Check now** / **Update now**; on a home node also each paired satellite's status, with
 its own check and update buttons. The CLI: `deckwall update status|check|apply [--node
 NAME]`. The API: `GET /api/update`, `POST /api/update/check`, `POST /api/update/apply`
-(see [`api.md`](api.md#updates)).
+(see [`api.md`](api.md#updates)). Manual checks run at most every 30 s (more often, the
+current status comes back without asking GitHub), and a check never waits for another
+check or an install.
+
+Who can trigger an install: a satellite needs its node token; a home node needs the
+kiosk (a loopback client) or a login/API token. So **any app on the tablet itself** can
+trigger one through loopback. It can only install the pinned repo's latest release, the
+one `auto` mode would install anyway.
 
 ### What a check and an update do
 
-1. **Check**: `GET https://api.github.com/repos/shitchell/deckwall/releases`, unauthenticated, with
-   `User-Agent: deckwall/<version>` and the last `ETag` (a `304` doesn't count against
-   GitHub's 60-requests-an-hour limit). The highest semver release wins; drafts never
-   count, pre-releases only with `update.prerelease`. A failure is logged and shown, and
-   retried at the next interval; a rate limit waits for its reset time.
-2. **Download**: the release's `.tar.gz` asset and its `.sha256`, and the hash must
-   match. A release without an asset falls back to GitHub's tag tarball (no checksum;
-   the status says so).
-3. **Stage**: extracted into `APP.new` (beside the code dir; only regular files and
-   directories, no links or `..`), then checked: `bin/deckwall` exists,
-   `app/__init__.py` has the release's version, and the new `app`, `app.cli`,
-   `app.server` and `app.bootguard` import with the **same Python** the server runs on.
-4. **Swap**: `APP` → `APP.prev` (replacing an older one; exactly one is kept), `APP.new`
-   → `APP`, write `APP.trial.json`, then the server exits with status **75**. The
-   supervisor starts it again, now on the new code.
+1. **Check**: `GET https://api.github.com/repos/shitchell/deckwall/releases`,
+   unauthenticated, with `User-Agent: deckwall/<version>` and the last `ETag` (a `304`
+   doesn't count against GitHub's 60-requests-an-hour limit). The highest semver release
+   wins; drafts never count, pre-releases only with `update.prerelease`. A failure is
+   logged and shown, and retried at the next interval; a rate limit waits for its reset
+   time.
+2. **Refuse** while this version is still on trial (below): no install, automatic or
+   manual, until it is healthy. Otherwise an install during a trial would replace the
+   known-good `APP.prev` with the unproven version.
+3. **Download**: re-fetch the release, then its `.tar.gz` asset and `.sha256` (pinned as
+   above); the hash must match.
+4. **Stage**: extracted into `APP.new` beside the code dir. Every entry must sit under
+   one top-level dir (`deckwall-X.Y.Z/` for a release asset); only regular files and
+   directories; no links, devices, absolute paths or `..`; at most 5000 entries and
+   200 MB. Then checked with the **same Python** the server runs on: `bin/deckwall`
+   exists, `app/__init__.py` has the release's version, every `.py` compiles
+   (`python -m compileall -q`, which covers `app/__main__.py` and lazily imported
+   modules), `app`, `app.cli`, `app.server` and `app.bootguard` import from the staging
+   dir, and `python -m app --help` runs.
+5. **Trial file, then swap**: write `APP.trial.json`, then rename an older `APP.prev`
+   away whole (`APP.prev.old.<pid>`), `APP` → `APP.prev`, `APP.new` → `APP`, and delete
+   the old one. If the swap fails, the trial file is removed and the old code stays.
+   Then the server exits with status **75**, and the supervisor starts it again on the
+   new code.
 
 ### Health and rollback
 
@@ -309,20 +349,34 @@ the rollback runs at startup, inside the new code, before anything else:
 
 - `app/__main__.py` calls `app/bootguard.py` first when the command is `serve`. It is
   stdlib only, reads nothing from the app but `app.VERSION`, and never raises.
-- `APP.trial.json` (`{version, from, starts, applied_at}`) is written by the swap with
-  `starts: 0`. Each start of that version adds one.
+- `APP.trial.json` (`{version, from, starts, applied_at}`) is written just before the
+  swap, with `starts: 0`. Each start of that version adds one. (If the process dies
+  between the write and the swap, the old code finds a trial for another version and
+  drops it.)
 - After **120 s** of serving, the server deletes the trial file: the update is healthy.
 - A **second start while the trial file exists** means the new version exited before it
-  became healthy (a crash, a crash loop, a failed start). The guard moves `APP` aside,
-  moves `APP.prev` back into place, deletes the broken copy, writes the reason to
-  `APP.rollback.json`, and re-executes the same command (same pid) on the restored
-  code. If there is no `APP.prev`, it records that and carries on.
+  became healthy (a crash, a crash loop, a failed start). The guard renames `APP` to
+  `APP.failed`, renames `APP.prev` back to `APP`, deletes the broken copy, writes the
+  reason to `APP.rollback.json`, and re-executes the same command (same pid) on the
+  restored code. If there is no `APP.prev`, it records that and carries on. If an old
+  `APP.failed` can't be removed, it uses `APP.failed.<pid>.<time>` instead and prints a
+  warning to remove it by hand.
 - A clean stop by a signal during the window resets the count, so restarting a node by
   hand isn't a crash. A trial file for another version (a deploy replaced the code) is
   dropped, and `scripts/deploy` deletes it anyway.
 - A rolled-back version is never installed automatically again (the status shows
   `rolled-back` with the reason); a newer release is, and **Update now** can still
-  force it.
+  install it.
+
+**What the trial does not cover:**
+
+- **Only the first 120 s.** A version that starts fine and fails later (an hour in, or
+  in a code path that runs once a day) is not rolled back. Fix forward with a new
+  release, or reinstall the old one with `scripts/deploy --ref vX.Y.Z`.
+- **False rollbacks.** Anything that ends the process without a clean signal inside the
+  window counts as a crash: a power loss or reboot, the kernel's OOM killer, `kill -9`,
+  a `systemctl kill`. The next start then rolls back a version that was fine. Its
+  status shows `rolled-back`, and **Update now** reinstalls it.
 
 The files beside the code dir, e.g. for `~/deckwall-app`:
 
@@ -332,32 +386,63 @@ The files beside the code dir, e.g. for `~/deckwall-app`:
 | `~/deckwall-app.new/` | staging (only during an install) |
 | `~/deckwall-app.trial.json` | present while a new version is on trial |
 | `~/deckwall-app.rollback.json` | the last rollback and why |
+| `~/deckwall-app.prev.old.<pid>/`, `~/deckwall-app.failed*/` | short-lived (a crash can leave one; removed at the next swap or rollback) |
+
+### Recovering from a crash mid-swap
+
+Each swap (and each rollback) is two renames. If the machine dies between them, there is
+**no `APP` dir**, and `APP.prev` holds the complete copy that ran before (the renames
+are ordered so that `APP.prev` is never a half-deleted copy). Nothing can start until
+`APP.prev` is moved back, so every supervisor should run this one line before starting
+the server:
+
+```sh
+[ -d "$APP" ] || { [ -d "$APP.prev" ] && mv "$APP.prev" "$APP"; }
+```
+
+- **The K88's boot script** (`~/.termux/boot/deckwall`, kept in the k88-tablet repo):
+  put it inside the restart loop, before the `bin/deckwall serve` line, with
+  `APP="$HOME/deckwall-app"` as the script already sets it.
+- **systemd**: an `ExecStartPre=` in the unit (it runs before every start, including
+  restarts). For `~/deckwall-app`:
+  ```ini
+  ExecStartPre=/bin/sh -c '[ -d "%h/deckwall-app" ] || { [ -d "%h/deckwall-app.prev" ] && mv "%h/deckwall-app.prev" "%h/deckwall-app"; }'
+  ```
+  The `-c` script exits 0 when `APP` exists, so it never blocks a normal start; when both
+  are missing, it fails and systemd shows why.
+- **Any other supervisor** (runit, s6, supervisord, a `while true` loop, cron's
+  `@reboot`): run the same line before each start of `bin/deckwall serve`, with `APP` set
+  to the code dir.
+
+The restored copy then starts normally: the trial file left behind names the version
+that was being installed, so the old code drops it as stale.
 
 ### Plugin copies
 
 Plugins in `DATA/plugins/` are copies of `examples/*/plugins/*.py`. After a version
 change (once the new version is healthy), each copy that is **byte-identical** to a copy
 some earlier version shipped is replaced by the new version's copy of the same example
-file. A copy you changed is never touched. The shipped hashes are kept in
-`DATA/update/plugins-shipped.json` (recorded at each version change, and from
-`APP.prev`), so this works even without `APP.prev`. The status lists what was refreshed
-(`plugins_refreshed`).
+file. A copy you changed is never touched, and neither is a symlinked plugin. The
+shipped hashes are kept in `DATA/update/plugins-shipped.json` (recorded at each version
+change, and from `APP.prev`), so this works even without `APP.prev`. The status lists
+what was refreshed (`plugins_refreshed`).
 
 ### What a node needs
 
 - **An installed copy, not a git checkout.** A code dir with `.git` (a directory, or a
-  worktree's `.git` file) is never replaced: the status says "can't update itself". Its
-  parent dir must be writable (the updater creates `APP.new` and `APP.prev` beside it).
-- **A supervisor that restarts on a non-zero exit.** systemd with `Restart=on-failure`
-  (or `always`) restarts on 75; the K88's boot script restarts on any exit (after 2 s
-  when the server ran for a minute or more). A server started by hand (`nohup`) just
-  stops after an update.
+  worktree's `.git` file) is never replaced: the status says "can't update itself"
+  (`blocked_code: git-checkout`). Its parent dir must be writable (the updater creates
+  `APP.new` and `APP.prev` beside it; else `not-writable`).
+- **A supervisor that restarts on a non-zero exit**, with the recovery line above.
+  systemd with `Restart=on-failure` (or `always`) restarts on 75; the K88's boot script
+  restarts on any exit (after 2 s when the server ran for a minute or more). A server
+  started by hand (`nohup`) just stops after an update.
 - **HTTPS to `api.github.com` and GitHub's download hosts** from the server's Python.
   The fetch uses the same urllib client as the `http` source; on Termux, its own CA
   bundle.
-- **Nothing on the K88**: `scripts/deploy` already installs `~/deckwall-app` as a plain
-  copy, and its boot script runs `~/deckwall-app/bin/deckwall`, which picks up the new
-  code on its next loop.
+- **On the K88**, nothing but the recovery line: `scripts/deploy` already installs
+  `~/deckwall-app` as a plain copy, and its boot script runs
+  `~/deckwall-app/bin/deckwall`, which picks up the new code on its next loop.
 
 ### Moving a node from a dev checkout to an installed copy
 
@@ -369,8 +454,9 @@ itself. To move it to an installed copy:
 #    --no-restart: systemd, not deploy, runs this server.
 scripts/deploy --local --app-dir ~/deckwall-app \
     --data-dir ~/.local/share/deckwall-satellite --port 8090 --no-restart
-# 2. Point the unit at it: WorkingDirectory=%h/deckwall-app and
-#    ExecStart=%h/deckwall-app/bin/deckwall serve --role satellite ...
+# 2. Point the unit at it: WorkingDirectory=%h/deckwall-app,
+#    ExecStart=%h/deckwall-app/bin/deckwall serve --role satellite ...,
+#    and the ExecStartPre= recovery line above.
 systemctl --user edit --full deckwall-satellite
 systemctl --user daemon-reload && systemctl --user restart deckwall-satellite
 # 3. Check: can_apply should be true.
