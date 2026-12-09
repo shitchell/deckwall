@@ -22,10 +22,10 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/jira.py` | `jira-search` | `[{key, title, status, assignee, url, priority, category, category_name, updated}]` (see [below](#jira-fields)) |
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
-| `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention) |
+| `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention). `what: calendar`: your Outlook meetings, `{value, label, range, today, start, end, count, items, days}` (see [below](#outlook-calendar)) |
 | `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, needs_you, shells, stuck, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host, shells, shells_bg, shell_stuck, stuck_command, ...}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
-| `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`) |
+| `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`), `calendar` (`what: calendar`, today's meetings still to come) |
 
 The plugins are read-only, except for the Jira transition actions and the m365 `mark-read` action (see [Plugin actions](#plugin-actions)). The example holds **no secrets**.
 
@@ -42,10 +42,13 @@ The plugins are read-only, except for the Jira transition actions and the m365 `
 | | `max` | 20 (clamped to 1–200) |
 | `ado-pipelines` | `project` | the `ado_project` secret |
 | | `max` | 10 (clamped to 1–100) |
-| `m365-unread` | `what` | `mail` (Focused Inbox unread), `teams` (unread chats) or `all` (`{teams, mail, value}`) |
-| | `max` | 5 items (0–25); the count is always the full count |
+| `m365-unread` | `what` | `mail` (Focused Inbox unread), `teams` (unread chats), `all` (`{teams, mail, value}`) or `calendar` (your meetings; see [Outlook calendar](#outlook-calendar)) |
+| | `max` | 5 items (0–25); the count is always the full count. `calendar`: 200 meetings (0–500) |
+| | `range` | `calendar` only: `day` (today), `week` (Monday to Sunday) or `month`, around today |
+| | `past` | `calendar` only: `hide` (meetings that have ended are left out; one in progress stays) or `show` (every meeting in the range, earlier today's too) |
+| | `declined` | `calendar` only: `false`; `true` keeps meetings you declined. Cancelled ones are always left out |
 | | `ignore` | `[]`: Teams chats to skip, by name (topic, or the other members' names; any case) or chat id. Graph can't see muted chats, so list them here |
-| | `previews` | `true`; `false` leaves the message text out (`text` in `sources` items, `preview` in the old items). See the privacy note under [the `sources` convention](#the-sources-convention) |
+| | `previews` | `true`; `false` leaves the message text out (`text` in `sources` items, `preview` in the old items) and, for `calendar`, the meeting `notes` (bodies aren't even fetched). See the privacy note under [the `sources` convention](#the-sources-convention) |
 | | `token_file`, `config_file` | the o365 CLI's `~/.config/o365/tokens.json` and `config` |
 | `claude-sessions` | `dir` | `~/.claude/live` (the live markers) |
 | | `host` | `""`: the machine's hostname; sets `host` in the output and in each item |
@@ -95,6 +98,62 @@ tables for the focused view (the card JSON is in [config.md](config.md#views)).
 below, that is the tablet, which serves it on its open LAN API like any other source data,
 as with the Claude sessions' `last_text`. `m365-unread`'s `previews: false` leaves the text
 out; the counts, senders and subjects still go.
+
+### Outlook calendar
+
+`m365-unread` with `"what": "calendar"` lists your Outlook meetings, in the satellite's
+local time zone (the work laptop's: US Eastern). It needs the `Calendars.Read` scope,
+which the o365 CLI's sign-in has. The example source `calendar` is today's meetings still
+to come:
+
+```json
+{"id": "calendar", "kind": "plugin", "plugin": "m365-unread",
+ "options": {"what": "calendar", "range": "day", "past": "hide"}, "every": "2m"}
+```
+
+- **`range`**: `day` is today, 00:00 to 24:00; `week` is Monday 00:00 to the next Monday;
+  `month` is the 1st 00:00 to the next month's 1st.
+- **`past`**: `hide` drops every meeting whose end has passed (`end <= now`). A meeting in
+  progress stays. `show` keeps every meeting in the range, including earlier today's
+  (with `past: true` on the ended ones).
+- **`declined`** (`false`) and cancelled meetings: see the options table above.
+
+It returns:
+
+| field | what |
+|---|---|
+| `value`, `count` | the number of meetings (left, with `past: hide`), before `max`; `value`/`label` suit `bignum` |
+| `label` | `meetings left today` / `this week` / `this month`, or `meetings today` (…) with `past: show` |
+| `range` | the `range` option |
+| `today` | today's local date, `2026-12-08` |
+| `start`, `end` | the range, ISO-8601 with the local offset (`2026-12-08T00:00:00-05:00`) |
+| `items` | the meetings in start order, each once (up to `max`) |
+| `days` | one entry per day of the range, empty days included: `{date: "2026-12-08", label: "Tue 8 Dec", count, items}`. A meeting is listed on every day it covers (an all-day or overnight one). A month has every day of the month |
+
+Each meeting:
+
+| field | what |
+|---|---|
+| `id`, `subject` | Graph's event id (each occurrence of a series has its own); the subject, or `(no subject)` |
+| `start`, `end` | ISO-8601 with the local offset; an all-day meeting runs from local midnight to midnight |
+| `all_day` | `true` for an all-day meeting |
+| `time` | for display, 24-hour: `09:30–10:00`; `23:30–Tue 00:30` when it ends on another day; `22:00–24:00` when it ends at midnight; `all day` |
+| `location` | the location's display name, or `""` |
+| `online`, `join_url` | `true` for a Teams (online) meeting; its join link, or `null` |
+| `url`, `url_label` | the join link, else the meeting in Outlook on the web (`webLink`); `Join` or `Open in Outlook`, for a link in a row detail (`[{{item.url_label}}]({{item.url}})`) |
+| `where` | the location and/or `online`, joined by ` ∙ ` (`Room 4 ∙ online`), or `""` |
+| `organizer` | `{name, email}` |
+| `attendees` | the invitees, without the organizer: `[{name, email, type, response}]`, `type` `required`, `optional` or `resource` (a room), `response` `accepted`, `tentative`, `declined` or `none`; required first, then optional, then resources, each by name |
+| `attendees_text` | the same, one line per person, ready for a template: `Rosalind Franklin (accepted)`, `Bob (no response)`, `Zed (tentative, optional)`, `Room 1 (resource)`; `""` with none. (Templates can `join` a list of strings but can't format a list of objects, hence this field.) In markdown, pipe it through the `breaks` filter to keep the lines |
+| `notes` | the agenda: the meeting body as plain text, line by line (HTML stripped, each line trimmed, runs of blank lines down to one), cut where Outlook's Teams join block starts (a line of underscores) and at 1500 characters with `…`; `""` when empty. Left out with `previews: false` |
+| `show_as` | Graph's `showAs`: `free`, `tentative`, `busy`, `oof`, `workingElsewhere`, `unknown` |
+| `now` | `true` while it runs |
+| `state` | `now`, `upcoming` or `past`, e.g. for a table `icon` column |
+| `past` | only with `past: show`: `true` once it has ended |
+
+With `previews: false` the plugin doesn't ask Graph for bodies, and `notes` is left out
+(the organizer and invitees still go, as senders do for mail). The cards for it (a day `table`, a week `stack`, a month `calendar`) are in
+[config.md, "Calendar cards"](config.md#calendar-cards).
 
 ### Plugin actions
 
@@ -502,6 +561,13 @@ hollow, half and checked circle for to do, in progress and done.
   `chatType`, `topic` and `webUrl`, and the last message's `from.user.displayName` and
   `body` (HTML, stripped with `html.parser`) come with that request; mail's `id`,
   `subject`, `bodyPreview` (plain text) and `webLink` with its `$select`.
+- Calendar: `GET /v1.0/me/calendarView?startDateTime=…Z&endDateTime=…Z&$select=id,subject,start,end,isAllDay,location,isOnlineMeeting,onlineMeeting,webLink,organizer,showAs,responseStatus,isCancelled,attendees,body&$orderby=start/dateTime&$top=100`
+  with `Prefer: outlook.timezone="UTC"`, so timed meetings come back in UTC and are
+  converted to the local zone (`body` only with `previews` on; Python 3.8 has no `zoneinfo`; `datetime.astimezone()`
+  uses the system's zone). All-day meetings are floating midnights and are read as local
+  dates. `@odata.nextLink` is followed for up to 10 pages, and only when it points at the
+  same Graph base URL (the token is never sent elsewhere). Meetings outside the range are
+  dropped even if Graph returns them.
 - Token refresh: `POST https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`
   (`grant_type=refresh_token`, the token file's scopes plus `offline_access`), when the
   token is within 5 minutes of expiry or Graph answers 401.

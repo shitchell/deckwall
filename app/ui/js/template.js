@@ -343,6 +343,8 @@ export const FILTERS = {
   json: (v) => toJSON(v),
   urlencode: (v) => urlencode(toStr(v)),
   join: (v, arg) => (Array.isArray(v) ? v.map(toStr).join(arg ?? ', ') : v),
+  // each line break -> a markdown hard break, so plain multi-line text keeps its lines
+  breaks: (v) => toStr(v).replace(/\r\n?/g, '\n').replace(/\n/g, '  \n'),
   base64: (v) => b64(toStr(v)),
   strftime: (v, arg) => strftime(v, arg, false),
   strftime_utc: (v, arg) => strftime(v, arg, true),

@@ -459,6 +459,12 @@ def _f_join(v, arg):
     return (", " if arg is None else arg).join(to_str(e) for e in v)
 
 
+def _f_breaks(v, arg):
+    """Each line break becomes a markdown hard break (two spaces, then the newline), so
+    plain multi-line text keeps its lines in a markdown template."""
+    return to_str(v).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "  \n")
+
+
 def _well_formed(s):
     """Replace lone surrogates with U+FFFD, as JS TextEncoder does."""
     return _SURROGATE_RE.sub("\ufffd", s)
@@ -481,6 +487,7 @@ FILTERS = {
     "json": lambda v, arg: to_json(v),
     "urlencode": lambda v, arg: quote(_well_formed(to_str(v)), safe="!*'()"),
     "join": _f_join,
+    "breaks": _f_breaks,
     "base64": _f_b64,
     "strftime": lambda v, arg: strftime(v, arg),
     "strftime_utc": lambda v, arg: strftime(v, arg, utc=True),

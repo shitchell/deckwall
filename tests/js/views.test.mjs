@@ -15,7 +15,7 @@ import { abbreviateCount, countText } from '../../app/ui/js/views/counters.js';
 import { ICON_NAMES, iconElement } from '../../app/ui/js/icons.js';
 import { itemFromElement } from '../../app/ui/js/gestures.js';
 
-const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock', 'counters', 'stack'];
+const NAMES = ['bignum', 'list', 'table', 'kv', 'text', 'logtail', 'image', 'slideshow', 'sparkline', 'html', 'template', 'clock', 'counters', 'stack', 'calendar'];
 const views = {};
 for (const n of NAMES) views[n] = (await import(`../../app/ui/js/views/${n}.js`)).default;
 
@@ -187,6 +187,22 @@ test('list renders data-item indices, checklist state and text via textContent',
   views.list.update(el, ['only'], card('list'), {});
   assert.equal(el.querySelectorAll('li').length, 1);
   assert.ok(!el.querySelector('ul').classList.contains('checklist'));
+});
+
+test('table empty: text in place of the table when there are no rows', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const c = card('table', { columns: ['a'], empty: 'No more meetings today' });
+  views.table.render(el, { count: 0, items: [] }, c, {});
+  assert.equal(el.querySelector('table'), null);
+  assert.equal(el.querySelector('.table-empty').textContent, 'No more meetings today');
+  views.table.render(el, [{ a: 1 }], c, {});
+  assert.equal(el.querySelector('.table-empty'), null);
+  assert.equal(el.querySelectorAll('tr').length, 2);
+  // without `empty`, an empty table as before (its header row only)
+  views.table.render(el, [], card('table', { columns: ['a'] }), {});
+  assert.ok(el.querySelector('table'));
+  assert.equal(el.querySelector('.table-empty'), null);
 });
 
 test('table rows carry data-item and dotted column keys', () => {

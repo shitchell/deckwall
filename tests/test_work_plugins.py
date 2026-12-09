@@ -875,6 +875,7 @@ class ExampleConfigTest(unittest.TestCase):
             [
                 ("ado-builds", "ado-pipelines"),
                 ("ado-items", "ado-workitems"),
+                ("calendar", "m365-unread"),
                 ("jira-mine", "jira-search"),
                 ("m365", "m365-unread"),
             ],

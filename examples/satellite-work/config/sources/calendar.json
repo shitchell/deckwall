@@ -1,0 +1,11 @@
+{
+  "id": "calendar",
+  "kind": "plugin",
+  "plugin": "m365-unread",
+  "options": {
+    "what": "calendar",
+    "range": "day",
+    "past": "hide"
+  },
+  "every": "2m"
+}

@@ -40,6 +40,36 @@ Actions (declare them in the source's ``actions``, on the satellite and the home
   The id must look like Graph's (a chat id ``19:…@…``; a message id URL-safe base64),
   else the action fails without calling Graph.
 
+``what: calendar`` lists your Outlook meetings (``GET /me/calendarView``, times in UTC
+through ``Prefer: outlook.timezone="UTC"``, shown in the satellite's local zone):
+- ``range``: ``day`` (default; today 00:00 to 24:00), ``week`` (Monday 00:00 to the next
+  Monday) or ``month`` (the 1st 00:00 to the next month's 1st), around today;
+- ``past``: ``hide`` (default) drops meetings that have ended (``end <= now``; one in
+  progress stays); ``show`` keeps every meeting in the range;
+- ``declined`` (default false) keeps meetings you declined; cancelled ones always go;
+- ``max`` caps the meetings listed (default 200 here, up to 500), not the count.
+
+It returns ``{value, label, range, today, start, end, count, items, days}``:
+``value``/``count`` the number of meetings (left, with ``past: hide``), ``label`` e.g.
+``meetings left today``; ``start``/``end`` the range, ISO-8601 with the local offset;
+``items`` the meetings in start order, each once:
+``{id, subject, start, end, all_day, time, location, online, join_url, url, url_label,
+where, organizer, attendees, attendees_text, notes, show_as, now, state, past}``
+(``time`` ``09:30–10:00``, ``23:30–Tue 00:30`` across midnight, ``all day``; ``now`` true
+while it runs; ``state`` ``now``/``upcoming``/``past``; ``past`` only with ``past: show``;
+``url`` the Teams join link, else the Outlook link, and ``url_label`` ``Join`` or ``Open in
+Outlook``; ``where`` the location and/or ``online``, joined by `` ∙ ``; ``organizer``
+``{name, email}``; ``attendees`` ``[{name, email, type, response}]`` without the organizer,
+required first, then optional, then resources, each by name (``response`` ``accepted``,
+``tentative``, ``declined``, ``none``); ``attendees_text`` one line per person,
+``Rosalind Franklin (accepted)``, ``(no response)``, ``(tentative, optional)``,
+``Room 1 (resource)``; ``notes`` the body as plain text, line by line, blank-line runs
+collapsed, cut at Outlook's Teams join block and at 1500 characters).
+``days`` one entry per day of the range, empty days too:
+``{date: "2026-12-08", label: "Tue 8 Dec", count, items}``, a meeting listed on every day
+it covers. ``previews: false`` leaves ``notes`` out and doesn't fetch bodies at all.
+Needs ``Calendars.Read``.
+
 ``options.previews: false`` leaves the message text out (``text`` and the old
 ``preview``): previews go to every node that polls this source.
 
@@ -53,6 +83,7 @@ deckwall secrets; tokens never appear in errors.
 
 import asyncio
 import configparser
+import datetime as dt
 import json
 import os
 import re
@@ -68,8 +99,31 @@ from app.sources import http as _http
 KIND = "m365-unread"
 
 OPTIONS = {
-    "what": {"type": "string", "default": "mail", "label": "mail, teams or all"},
-    "max": {"type": "number", "default": 5, "label": "Items to include (0-25)"},
+    "what": {
+        "type": "string",
+        "default": "mail",
+        "label": "mail, teams, all or calendar",
+    },
+    "max": {
+        "type": "number",
+        "default": 5,
+        "label": "Items to include (0-25; calendar: 0-500, default 200)",
+    },
+    "range": {
+        "type": "string",
+        "default": "day",
+        "label": "Calendar: day, week (Mon-Sun) or month",
+    },
+    "past": {
+        "type": "string",
+        "default": "hide",
+        "label": "Calendar: hide meetings that have ended, or show them",
+    },
+    "declined": {
+        "type": "bool",
+        "default": False,
+        "label": "Calendar: include meetings you declined",
+    },
     "ignore": {
         "type": "list",
         "default": [],
@@ -78,7 +132,7 @@ OPTIONS = {
     "previews": {
         "type": "bool",
         "default": True,
-        "label": "Include message previews (text); they go to every polling node",
+        "label": "Include message previews (text) and meeting notes; they go to every polling node",
     },
     "token_file": {
         "type": "string",
@@ -127,12 +181,15 @@ def _path(p):
     return os.path.expanduser(str(p))
 
 
-def _max(options):
+def _max_int(options):
     try:
-        n = int(_opt(options, "max"))
+        return int(_opt(options, "max"))
     except (TypeError, ValueError):
         raise SourceError("option 'max' must be a whole number")
-    return max(0, min(n, 25))
+
+
+def _max(options):
+    return max(0, min(_max_int(options), 25))
 
 
 def _load_tokens(path):
@@ -252,7 +309,14 @@ async def _graph(options, path, headers=None, method="GET", body=None):
 
     A write (``body`` given) may answer 204 with no body, so its result is the parsed
     JSON when there is some, else ``None``."""
-    url = str(_opt(options, "graph_url")).rstrip("/") + "/v1.0" + path
+    root = str(_opt(options, "graph_url")).rstrip("/") + "/v1.0"
+    if path.startswith("/"):
+        url = root + path
+    elif path.startswith(root + "/"):
+        url = path  # an @odata.nextLink
+    else:
+        # never send the token anywhere but Graph
+        raise SourceError("m365: refusing a nextLink outside %s" % root)
     access = await _token(options)
     write = body is not None
     for attempt in (1, 2):
@@ -275,33 +339,44 @@ async def _graph(options, path, headers=None, method="GET", body=None):
 
 class _Plain(HTMLParser):
     """HTML -> its text: tags dropped (block tags and ``<br>`` become spaces), entities
-    decoded, script/style content dropped, an ``<emoji alt=…>`` (Teams) as its alt."""
+    decoded, script/style content dropped, an ``<emoji alt=…>`` (Teams) as its alt.
+
+    With ``lines``, block tags end a line instead (one break however many block tags
+    meet), each ``<br>`` is a line break, and whitespace in the source (its own newlines
+    too) collapses to spaces: what the page shows, line by line (meeting notes)."""
 
     BREAKS = {"br", "p", "div", "li", "tr", "td", "th", "h1", "h2", "h3", "blockquote"}
-    SKIP = {"script", "style"}
+    SKIP = {"script", "style", "head", "title"}
 
-    def __init__(self):
+    def __init__(self, lines=False):
         super().__init__(convert_charrefs=True)
         self.out = []
         self.skipping = 0
+        self.lines = lines
+
+    def _break(self, tag):
+        if not self.lines:
+            self.out.append(" ")
+        elif tag == "br" or not "".join(self.out).rstrip(" ").endswith("\n"):
+            self.out.append("\n")
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
             self.skipping += 1
         elif tag in self.BREAKS:
-            self.out.append(" ")
+            self._break(tag)
         elif tag == "emoji":
             self.out.append(dict(attrs).get("alt") or "")
 
     def handle_endtag(self, tag):
         if tag in self.SKIP:
             self.skipping = max(0, self.skipping - 1)
-        elif tag in self.BREAKS:
-            self.out.append(" ")
+        elif tag in self.BREAKS and tag != "br":
+            self._break(tag)
 
     def handle_data(self, data):
         if not self.skipping:
-            self.out.append(data)
+            self.out.append(re.sub(r"\s+", " ", data) if self.lines else data)
 
 
 def _text(s, html_body=False, limit=PREVIEW_CHARS):
@@ -507,8 +582,319 @@ async def _teams(options, n):
     }
 
 
+# ---------------------------------------------------------------- calendar
+
+CAL_MAX = 500
+CAL_DEFAULT_MAX = 200
+CAL_PAGE = 100  # $top per calendarView page
+CAL_PAGES = 10  # nextLinks followed at most
+RANGES = ("day", "week", "month")
+CAL_SELECT = (
+    "id,subject,start,end,isAllDay,location,isOnlineMeeting,onlineMeeting,webLink,"
+    "organizer,showAs,responseStatus,isCancelled,attendees"
+)
+NOTES_CHARS = 1500
+# Outlook puts the Teams join block after a line of underscores; the notes stop there.
+TEAMS_RULE = re.compile(r"_{10,}")
+RESPONSES = {"tentativelyAccepted": "tentative", "notResponded": "none"}
+ATTENDEE_ORDER = {"required": 0, "optional": 1, "resource": 2}
+WEEKDAYS = tuple("Mon Tue Wed Thu Fri Sat Sun".split())
+MONTHS = tuple("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())
+GRAPH_TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?")
+# Tests set these on the loaded module: a fixed tzinfo, and a fixed aware "now". None:
+# the system's local zone (``astimezone()`` with no argument; no zoneinfo in 3.8) and
+# the clock.
+_TZ = None
+_NOW = None
+
+
+def _now():
+    return (_NOW or dt.datetime.now(dt.timezone.utc)).astimezone(_TZ)
+
+
+def _midnight(day):
+    """Local 00:00 of a date, with that day's own offset (DST included)."""
+    naive = dt.datetime(day.year, day.month, day.day)
+    return naive.replace(tzinfo=_TZ) if _TZ is not None else naive.astimezone()
+
+
+def _range(name, today):
+    """-> (first day, day after the last) of the range around ``today``."""
+    if name == "day":
+        return today, today + dt.timedelta(days=1)
+    if name == "week":
+        monday = today - dt.timedelta(days=today.weekday())
+        return monday, monday + dt.timedelta(days=7)
+    first = today.replace(day=1)
+    nxt = (first + dt.timedelta(days=32)).replace(day=1)
+    return first, nxt
+
+
+def _choice(options, name, allowed):
+    v = str(_opt(options, name)).strip().lower()
+    if v not in allowed:
+        raise SourceError(
+            "option %r must be %s, got %r"
+            % (name, " or ".join(repr(a) for a in allowed), v)
+        )
+    return v
+
+
+def _flag(options, name):
+    v = options.get(name)
+    if isinstance(v, str):
+        return v.strip().lower() in ("true", "yes", "on", "1")
+    return OPTIONS[name]["default"] if v is None else bool(v)
+
+
+def _cal_max(options):
+    if options.get("max") in (None, ""):
+        return CAL_DEFAULT_MAX
+    return max(0, min(_max_int(options), CAL_MAX))
+
+
+def _graph_time(t, all_day):
+    """A Graph ``{dateTime, timeZone}`` -> an aware local datetime, or None. Timed
+    events are UTC (the Prefer header); an all-day one is a floating midnight, read as
+    that local date's 00:00."""
+    raw = t.get("dateTime") if isinstance(t, dict) else None
+    m = GRAPH_TIME_RE.match(raw) if isinstance(raw, str) else None
+    if not m:
+        return None
+    y, mo, d, hh, mm, ss = (int(x or 0) for x in m.groups())
+    if all_day:
+        return _midnight(dt.date(y, mo, d))
+    utc = dt.datetime(y, mo, d, hh, mm, ss, tzinfo=dt.timezone.utc)
+    return utc.astimezone(_TZ)
+
+
+def _iso_local(t):
+    return t.isoformat(timespec="seconds")
+
+
+def _hm(t):
+    return "%02d:%02d" % (t.hour, t.minute)
+
+
+def _time_text(start, end, all_day):
+    if all_day:
+        return "all day"
+    if end.date() == start.date():
+        return "%s–%s" % (_hm(start), _hm(end))
+    if end == _midnight(start.date() + dt.timedelta(days=1)):
+        return "%s–24:00" % _hm(start)
+    return "%s–%s %s" % (_hm(start), WEEKDAYS[end.weekday()], _hm(end))
+
+
+def _day_label(day):
+    return "%s %d %s" % (WEEKDAYS[day.weekday()], day.day, MONTHS[day.month - 1])
+
+
+def _overlaps(start, end, lo, hi):
+    """[start, end) meets [lo, hi); a zero-length event counts where it starts."""
+    if end <= start:
+        return lo <= start < hi
+    return start < hi and end > lo
+
+
+async def _calendar_view(options, lo, hi, notes):
+    q = urllib.parse.urlencode(
+        {
+            "startDateTime": lo.astimezone(dt.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "endDateTime": hi.astimezone(dt.timezone.utc).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "$select": CAL_SELECT + (",body" if notes else ""),
+            "$orderby": "start/dateTime",
+            "$top": str(CAL_PAGE),
+        },
+        quote_via=urllib.parse.quote,
+    )
+    headers = {"Prefer": 'outlook.timezone="UTC"'}
+    path, out = "/me/calendarView?" + q, []
+    for _ in range(CAL_PAGES):
+        data = await _graph(options, path, headers)
+        out.extend(e for e in (data.get("value") or []) if isinstance(e, dict))
+        path = data.get("@odata.nextLink")
+        if not isinstance(path, str) or not path:
+            break
+    return out
+
+
+def _notes(body):
+    """A meeting body -> plain text, line by line: HTML stripped (``_Plain``), each line
+    trimmed, runs of blank lines down to one, cut at Outlook's Teams join block, then at
+    ``NOTES_CHARS`` with "…"; "" when there is nothing."""
+    body = body if isinstance(body, dict) else {}
+    raw = str(body.get("content") or "")
+    if str(body.get("contentType") or "").lower() == "html":
+        p = _Plain(lines=True)
+        p.feed(raw)
+        p.close()
+        raw = "".join(p.out)
+    out = []
+    for line in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = re.sub(r"\s+", " ", line).strip()
+        if TEAMS_RULE.fullmatch(line):
+            break
+        if line or (out and out[-1]):
+            out.append(line)
+    text = "\n".join(out).strip()
+    return text if len(text) <= NOTES_CHARS else text[: NOTES_CHARS - 1] + "…"
+
+
+def _person(p):
+    addr = (p.get("emailAddress") if isinstance(p, dict) else None) or {}
+    return str(addr.get("name") or ""), str(addr.get("address") or "")
+
+
+def _attendees(e, organizer_email):
+    """Graph's attendees -> ``[{name, email, type, response}]``, the organizer left out,
+    required first, then optional, then resources (rooms), each by name."""
+    out = []
+    raw = e.get("attendees")
+    for a in raw if isinstance(raw, list) else []:
+        if not isinstance(a, dict):
+            continue
+        name, email = _person(a)
+        response = str(((a.get("status") or {}).get("response")) or "none")
+        if response == "organizer" or (
+            email and email.casefold() == organizer_email.casefold()
+        ):
+            continue
+        out.append(
+            {
+                "name": name,
+                "email": email,
+                "type": str(a.get("type") or "required"),
+                "response": RESPONSES.get(response, response),
+            }
+        )
+    out.sort(
+        key=lambda a: (
+            ATTENDEE_ORDER.get(a["type"], 3),
+            (a["name"] or a["email"]).casefold(),
+        )
+    )
+    return out
+
+
+def _attendee_line(a):
+    if a["type"] == "resource":
+        note = "resource"
+    else:
+        note = "no response" if a["response"] == "none" else a["response"]
+        if a["type"] == "optional":
+            note += ", optional"
+    return "%s (%s)" % (a["name"] or a["email"], note)
+
+
+def _event(e, now, show_past, notes):
+    all_day = bool(e.get("isAllDay"))
+    start = _graph_time(e.get("start"), all_day)
+    end = _graph_time(e.get("end"), all_day)
+    if start is None:
+        return None
+    if end is None or end < start:
+        end = start
+    join = (e.get("onlineMeeting") or {}).get("joinUrl") or None
+    org_name, org_email = _person(e.get("organizer"))
+    location = (e.get("location") or {}).get("displayName") or ""
+    online = bool(e.get("isOnlineMeeting") or join)
+    people = _attendees(e, org_email)
+    running = start <= now < end
+    ended = end <= now
+    out = {
+        "id": e.get("id"),
+        "subject": e.get("subject") or "(no subject)",
+        "start": _iso_local(start),
+        "end": _iso_local(end),
+        "all_day": all_day,
+        "time": _time_text(start, end, all_day),
+        "location": location,
+        "online": online,
+        "join_url": join,
+        "url": join or e.get("webLink") or None,
+        "url_label": "Join" if join else "Open in Outlook",
+        "where": " ∙ ".join(x for x in (location, "online" if online else "") if x),
+        "organizer": {"name": org_name or org_email, "email": org_email},
+        "attendees": people,
+        "attendees_text": "\n".join(_attendee_line(a) for a in people),
+        "show_as": e.get("showAs") or "",
+        "now": running,
+        "state": "now" if running else "past" if ended else "upcoming",
+    }
+    if notes:
+        out["notes"] = _notes(e.get("body"))
+    if show_past:
+        out["past"] = ended
+    return out, start, end
+
+
+async def _calendar(options):
+    span = _choice(options, "range", RANGES)
+    show_past = _choice(options, "past", ("hide", "show")) == "show"
+    declined = _flag(options, "declined")
+    n = _cal_max(options)
+    notes = _previews(options)
+    now = _now()
+    first, after = _range(span, now.date())
+    lo, hi = _midnight(first), _midnight(after)
+    kept, seen = [], set()
+    for e in await _calendar_view(options, lo, hi, notes):
+        if e.get("isCancelled"):
+            continue
+        if (
+            not declined
+            and (e.get("responseStatus") or {}).get("response") == "declined"
+        ):
+            continue
+        one = _event(e, now, show_past, notes)
+        if one is None or not _overlaps(one[1], one[2], lo, hi):
+            continue
+        if not show_past and one[0]["state"] == "past":
+            continue
+        key = one[0]["id"] or id(e)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(one)
+    kept.sort(key=lambda x: (x[1], x[2], x[0]["subject"]))
+    count = len(kept)
+    kept = kept[:n]
+    days, day = [], first
+    while day < after:
+        d_lo, d_hi = _midnight(day), _midnight(day + dt.timedelta(days=1))
+        items = [ev for ev, s, e in kept if _overlaps(s, e, d_lo, d_hi)]
+        days.append(
+            {
+                "date": day.isoformat(),
+                "label": _day_label(day),
+                "count": len(items),
+                "items": items,
+            }
+        )
+        day += dt.timedelta(days=1)
+    period = {"day": "today", "week": "this week", "month": "this month"}[span]
+    return {
+        "value": count,
+        "label": ("meetings %s" if show_past else "meetings left %s") % period,
+        "range": span,
+        "today": now.date().isoformat(),
+        "start": _iso_local(lo),
+        "end": _iso_local(hi),
+        "count": count,
+        "items": [ev for ev, _, _ in kept],
+        "days": days,
+    }
+
+
 async def fetch(options, ctx):
     what = str(_opt(options, "what")).strip().lower()
+    if what == "calendar":
+        return await _calendar(options)
     n = _max(options)
     if what in ("mail", "teams"):
         out = await (_mail(options, n) if what == "mail" else _teams(options, n))
@@ -526,7 +912,7 @@ async def fetch(options, ctx):
             "sources": sources,
         }
     raise SourceError(
-        "option 'what' must be 'mail', 'teams' or 'all', got %r" % (what,)
+        "option 'what' must be 'mail', 'teams', 'all' or 'calendar', got %r" % (what,)
     )
 
 

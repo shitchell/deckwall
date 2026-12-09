@@ -18,7 +18,8 @@
 //           rules (gestures.js columnAction); `label` is its aria-label and tooltip, and
 //           its header cell is blank. The table element keeps the specs by column index
 //           (table.__colActions); each button carries its index (data-col-action).
-// Other options: header: false (no header row); per column strong: true (bold),
+// Other options: empty: "<text>" (shown instead of the table when there are no rows);
+// header: false (no header row); per column strong: true (bold),
 // nowrap: true (one line) and ellipsis: true (one line, takes the remaining width,
 // trails off with "…"), sub: "<key>" (that key's value as a muted second line under
 // the cell's own, e.g. a chat name under its sender; none when empty) and lines: n
@@ -268,6 +269,11 @@ function render(el, data, card, ctx) {
   const expanded = expandedKeys(card, ctx);
   const details = [];
   const o = opts(card);
+  if (!rows.length && typeof o.empty === 'string' && o.empty) {
+    el.replaceChildren(h('div', 'table-empty', o.empty));
+    el.__expanded = [];
+    return;
+  }
   const cols = columnsFor(rows, o);
   const table = h('table', 'view-table');
   if (cols.some((c) => c.ellipsis)) table.classList.add('has-ellipsis');

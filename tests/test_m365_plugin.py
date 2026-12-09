@@ -7,6 +7,7 @@ tenant``), refreshing and writing the token file back when it expires.
 """
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import os
@@ -156,6 +157,7 @@ class _Handler(BaseHTTPRequestHandler):
             "query": dict(urllib.parse.parse_qsl(u.query)),
             "auth": self.headers.get("Authorization"),
             "consistency": self.headers.get("ConsistencyLevel"),
+            "prefer": self.headers.get("Prefer"),
         }
         self.server.requests.append(req)
         if req["auth"] != "Bearer " + self.server.valid_access:
@@ -169,7 +171,34 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, {"value": self.server.chats})
         if u.path == "/graph/v1.0/organization":
             return self._send(200, {"value": [{"id": ORG_TENANT}]})
+        if u.path == "/graph/v1.0/me/calendarView":
+            return self._calendar(req["query"])
         self._send(404, {"error": {"code": "NotFound"}})
+
+    def _calendar(self, q):
+        """calendarView like Graph: the events overlapping [startDateTime, endDateTime)
+        (times read as UTC), paged by ``$top`` (capped at ``page_size``) and ``$skip``
+        with an absolute ``@odata.nextLink``."""
+        lo, hi = _utc(q["startDateTime"]), _utc(q["endDateTime"])
+        events = [
+            e
+            for e in self.server.events
+            if not self.server.filter
+            or (_utc(e["start"]["dateTime"]) < hi and _utc(e["end"]["dateTime"]) > lo)
+        ]
+        skip = int(q.get("$skip", "0"))
+        size = min(int(q.get("$top", "10")), self.server.page_size)
+        body = {"value": events[skip : skip + size]}
+        if skip + size < len(events):
+            host = self.server.next_host or (
+                "http://127.0.0.1:%d" % self.server.server_address[1]
+            )
+            body["@odata.nextLink"] = (
+                host
+                + "/graph/v1.0/me/calendarView?"
+                + urllib.parse.urlencode(dict(q, **{"$skip": str(skip + size)}))
+            )
+        self._send(200, body)
 
     def _graph_write(self, method):
         """A Graph write (mark-read): recorded raw (the path as sent, still encoded)."""
@@ -224,6 +253,109 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
 
+def _utc(s):
+    """A Graph or query time ("2026-12-08T05:00:00Z", "2026-12-08T14:30:00.0000000")
+    as an aware UTC datetime."""
+    return dt.datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(
+        tzinfo=dt.timezone.utc
+    )
+
+
+EST = dt.timezone(dt.timedelta(hours=-5))
+NOW = dt.datetime(2026, 12, 8, 10, 0, tzinfo=EST)  # Tue 8 Dec 2026, 10:00 at -05:00
+
+
+def event(
+    eid,
+    start,
+    end,
+    all_day=False,
+    cancelled=False,
+    response="accepted",
+    join=None,
+    location="",
+    body=None,
+):
+    """A calendarView event; ``start``/``end`` are UTC (Graph's, with the Prefer header).
+    Its body is "SECRET …" unless given: it must only reach ``notes``, and only with
+    previews on."""
+    return {
+        "id": eid,
+        "subject": "Subject " + eid,
+        "start": {"dateTime": start + ".0000000", "timeZone": "UTC"},
+        "end": {"dateTime": end + ".0000000", "timeZone": "UTC"},
+        "isAllDay": all_day,
+        "isCancelled": cancelled,
+        "responseStatus": {"response": response, "time": "0001-01-01T00:00:00Z"},
+        "location": {"displayName": location},
+        "isOnlineMeeting": bool(join),
+        "onlineMeeting": {"joinUrl": join} if join else None,
+        "webLink": "https://outlook.office365.com/owa/?itemid=" + eid,
+        "organizer": {
+            "emailAddress": {"name": "Ada Lovelace", "address": "ada@example.com"}
+        },
+        "showAs": "busy",
+        "body": body or {"contentType": "html", "content": "<p>SECRET body</p>"},
+        "bodyPreview": "SECRET preview",
+        "attendees": ATTENDEES,
+    }
+
+
+def attendee(name, address, kind, response):
+    return {
+        "type": kind,
+        "status": {"response": response, "time": "0001-01-01T00:00:00Z"},
+        "emailAddress": {"name": name, "address": address},
+    }
+
+
+ATTENDEES = [
+    attendee("Zed Optional", "zed@example.com", "optional", "tentativelyAccepted"),
+    attendee("Ada Lovelace", "ADA@example.com", "required", "organizer"),  # organizer
+    attendee("Room 1", "room1@example.com", "resource", "accepted"),
+    attendee("rosalind Franklin", "rosalind@example.com", "required", "accepted"),
+    attendee("Bob Builder", "bob@example.com", "required", "notResponded"),
+    attendee("", "nameless@example.com", "required", "declined"),
+]
+# An Outlook invite: HTML whitespace, entities, <br>, empty paragraphs and the Teams join
+# block (after a line of underscores), which is cut off.
+NOTES_HTML = (
+    "<html><head><style>p {color: red}</style></head><body>\n"
+    "<div>Agenda:</div>\n<div>1. Q4 numbers &amp; risks</div>\n"
+    "<div>2.   Hiring</div><div><br></div><div><br></div><div><br></div>\n"
+    "<p>Bring&nbsp;the deck.<br>Thanks</p>\n"
+    "<div>________________________________________________________________________________</div>"
+    "<div>Microsoft Teams meeting</div><div>Join on your computer</div></body></html>"
+)
+
+
+JOIN = "https://teams.microsoft.com/l/meetup-join/e-later"
+EVENTS = [
+    # Mon 7 Dec 23:30 to Tue 00:30 local: crosses midnight, ended
+    event("e-midnight", "2026-12-08T04:30:00", "2026-12-08T05:30:00"),
+    # all day Tue 8 Dec (all-day events are floating midnights)
+    event("e-allday", "2026-12-08T00:00:00", "2026-12-09T00:00:00", all_day=True),
+    event("e-early", "2026-12-08T13:00:00", "2026-12-08T13:30:00"),  # 08:00, ended
+    event(
+        "e-now",
+        "2026-12-08T14:30:00",
+        "2026-12-08T15:30:00",
+        location="Room 1",
+        body={"contentType": "html", "content": NOTES_HTML},
+    ),
+    event("e-later", "2026-12-08T19:00:00", "2026-12-08T20:00:00", join=JOIN),
+    event("e-cancel", "2026-12-08T21:00:00", "2026-12-08T21:30:00", cancelled=True),
+    event(
+        "e-declined", "2026-12-08T22:00:00", "2026-12-08T22:30:00", response="declined"
+    ),
+    event("e-wed", "2026-12-09T14:00:00", "2026-12-09T15:00:00"),  # Wed 09:00
+    event("e-sun", "2026-12-13T15:00:00", "2026-12-13T16:00:00"),  # Sun 10:00
+    event("e-nextmon", "2026-12-14T05:00:00", "2026-12-14T06:00:00"),  # Mon 00:00
+    event("e-dec31", "2026-12-31T22:00:00", "2027-01-01T04:00:00"),  # Thu 17:00-23:00
+    event("e-jan1", "2027-01-01T05:00:00", "2027-01-01T06:00:00"),  # Fri 1 Jan 00:00
+]
+
+
 def run(coro):
     loop = asyncio.new_event_loop()
     try:
@@ -239,6 +371,10 @@ class M365Test(unittest.TestCase):
         self.server.mode = "ok"
         self.server.valid_access = OLD_ACCESS
         self.server.chats = CHATS
+        self.server.events = EVENTS
+        self.server.filter = True
+        self.server.page_size = 100
+        self.server.next_host = None
         threading.Thread(
             target=self.server.serve_forever, args=(0.05,), daemon=True
         ).start()
@@ -556,7 +692,334 @@ class M365Test(unittest.TestCase):
         self.assertIn("text", out["sources"][0]["items"][0])
 
     def test_bad_what(self):
-        self.assertIn("what", self.fetch_error(what="calendar"))
+        msg = self.fetch_error(what="nope")
+        self.assertIn("what", msg)
+        self.assertIn("calendar", msg)
+
+    # ---------------------------------------------------------- calendar
+
+    def cal(self, now=NOW, tz=EST, **options):
+        mod = self.pm.get("m365-unread")
+        mod._NOW, mod._TZ = now, tz
+        return self.fetch(what="calendar", **options)
+
+    def cal_error(self, **options):
+        with self.assertRaises(SourceError) as cm:
+            self.cal(**options)
+        return str(cm.exception)
+
+    def cal_gets(self):
+        return [r for r in self.graph_gets() if r["path"].endswith("/calendarView")]
+
+    @staticmethod
+    def ids(items):
+        return [e["id"] for e in items]
+
+    def test_calendar_day_hides_ended_meetings_by_default(self):
+        out = self.cal()
+        (req,) = self.cal_gets()
+        q = req["query"]
+        self.assertEqual(q["startDateTime"], "2026-12-08T05:00:00Z")
+        self.assertEqual(q["endDateTime"], "2026-12-09T05:00:00Z")
+        self.assertEqual(q["$orderby"], "start/dateTime")
+        self.assertEqual(req["prefer"], 'outlook.timezone="UTC"')
+        for field in (
+            "subject",
+            "start",
+            "end",
+            "isAllDay",
+            "onlineMeeting",
+            "webLink",
+        ):
+            self.assertIn(field, q["$select"].split(","))
+        self.assertIn("body", q["$select"].split(","))  # the notes (previews on)
+        # ended (e-midnight, e-early), cancelled and declined meetings are left out;
+        # the in-progress one stays
+        self.assertEqual(self.ids(out["items"]), ["e-allday", "e-now", "e-later"])
+        self.assertEqual(out["count"], 3)
+        self.assertEqual(out["value"], 3)
+        self.assertEqual(out["label"], "meetings left today")
+        self.assertEqual(out["range"], "day")
+        self.assertEqual(out["today"], "2026-12-08")
+        self.assertEqual(out["start"], "2026-12-08T00:00:00-05:00")
+        self.assertEqual(out["end"], "2026-12-09T00:00:00-05:00")
+        (day,) = out["days"]
+        self.assertEqual(day["date"], "2026-12-08")
+        self.assertEqual(day["label"], "Tue 8 Dec")
+        self.assertEqual(day["count"], 3)
+        self.assertEqual(self.ids(day["items"]), ["e-allday", "e-now", "e-later"])
+
+    def test_calendar_event_shape(self):
+        out = self.cal()
+        allday, now, later = out["items"]
+        self.assertEqual(
+            now,
+            {
+                "id": "e-now",
+                "subject": "Subject e-now",
+                "start": "2026-12-08T09:30:00-05:00",
+                "end": "2026-12-08T10:30:00-05:00",
+                "all_day": False,
+                "time": "09:30–10:30",
+                "location": "Room 1",
+                "online": False,
+                "join_url": None,
+                "url": "https://outlook.office365.com/owa/?itemid=e-now",
+                "url_label": "Open in Outlook",
+                "where": "Room 1",
+                "organizer": {"name": "Ada Lovelace", "email": "ada@example.com"},
+                "attendees": [
+                    {
+                        "name": "Bob Builder",
+                        "email": "bob@example.com",
+                        "type": "required",
+                        "response": "none",
+                    },
+                    {
+                        "name": "",
+                        "email": "nameless@example.com",
+                        "type": "required",
+                        "response": "declined",
+                    },
+                    {
+                        "name": "rosalind Franklin",
+                        "email": "rosalind@example.com",
+                        "type": "required",
+                        "response": "accepted",
+                    },
+                    {
+                        "name": "Zed Optional",
+                        "email": "zed@example.com",
+                        "type": "optional",
+                        "response": "tentative",
+                    },
+                    {
+                        "name": "Room 1",
+                        "email": "room1@example.com",
+                        "type": "resource",
+                        "response": "accepted",
+                    },
+                ],
+                "attendees_text": "Bob Builder (no response)\n"
+                "nameless@example.com (declined)\n"
+                "rosalind Franklin (accepted)\n"
+                "Zed Optional (tentative, optional)\n"
+                "Room 1 (resource)",
+                "notes": "Agenda:\n1. Q4 numbers & risks\n2. Hiring\n\n"
+                "Bring the deck.\nThanks",
+                "show_as": "busy",
+                "now": True,
+                "state": "now",
+            },
+        )
+        self.assertEqual(later["url_label"], "Join")
+        self.assertEqual(later["where"], "online")
+        self.assertEqual(later["notes"], "SECRET body")
+        self.assertTrue(later["online"])
+        self.assertEqual(later["join_url"], JOIN)
+        self.assertEqual(later["url"], JOIN)  # the join link wins over the web link
+        self.assertEqual(later["time"], "14:00–15:00")
+        self.assertFalse(later["now"])
+        self.assertEqual(later["state"], "upcoming")
+        self.assertTrue(allday["all_day"])
+        self.assertEqual(allday["time"], "all day")
+        self.assertEqual(allday["start"], "2026-12-08T00:00:00-05:00")
+        self.assertEqual(allday["end"], "2026-12-09T00:00:00-05:00")
+        self.assertTrue(allday["now"])  # it runs all day
+        self.assertNotIn("past", now)  # only with past: show
+
+    def test_calendar_past_show_keeps_todays_ended_meetings(self):
+        out = self.cal(past="show")
+        self.assertEqual(
+            self.ids(out["items"]),
+            ["e-midnight", "e-allday", "e-early", "e-now", "e-later"],
+        )
+        self.assertEqual(out["label"], "meetings today")
+        by = {e["id"]: e for e in out["items"]}
+        self.assertTrue(by["e-early"]["past"])
+        self.assertEqual(by["e-early"]["state"], "past")
+        self.assertFalse(by["e-now"]["past"])
+        self.assertFalse(by["e-later"]["past"])
+        # a meeting across midnight names the day it ends on
+        self.assertEqual(by["e-midnight"]["time"], "23:30–Tue 00:30")
+        self.assertEqual(out["days"][0]["count"], 5)
+
+    def test_calendar_declined_option_but_never_cancelled(self):
+        out = self.cal(declined=True)
+        self.assertIn("e-declined", self.ids(out["items"]))
+        self.assertNotIn("e-cancel", self.ids(out["items"]))
+        out = self.cal(declined="false")  # a rendered template
+        self.assertNotIn("e-declined", self.ids(out["items"]))
+
+    def test_calendar_week_is_monday_to_monday_with_empty_days(self):
+        out = self.cal(range="week", past="show")
+        q = self.cal_gets()[0]["query"]
+        self.assertEqual(q["startDateTime"], "2026-12-07T05:00:00Z")
+        self.assertEqual(q["endDateTime"], "2026-12-14T05:00:00Z")
+        self.assertEqual(out["range"], "week")
+        self.assertEqual(out["start"], "2026-12-07T00:00:00-05:00")
+        self.assertEqual(out["end"], "2026-12-14T00:00:00-05:00")
+        days = out["days"]
+        self.assertEqual(
+            [d["label"] for d in days],
+            [
+                "Mon 7 Dec",
+                "Tue 8 Dec",
+                "Wed 9 Dec",
+                "Thu 10 Dec",
+                "Fri 11 Dec",
+                "Sat 12 Dec",
+                "Sun 13 Dec",
+            ],
+        )
+        self.assertEqual(days[0]["date"], "2026-12-07")
+        # a meeting across midnight shows on both days; the flat list has it once
+        self.assertEqual(self.ids(days[0]["items"]), ["e-midnight"])
+        self.assertEqual(self.ids(days[1]["items"])[0], "e-midnight")
+        self.assertEqual(self.ids(out["items"]).count("e-midnight"), 1)
+        self.assertEqual(self.ids(days[2]["items"]), ["e-wed"])
+        self.assertEqual((days[3]["count"], days[3]["items"]), (0, []))
+        self.assertEqual(self.ids(days[6]["items"]), ["e-sun"])
+        self.assertNotIn("e-nextmon", self.ids(out["items"]))  # next week's
+        self.assertEqual(out["label"], "meetings this week")
+
+    def test_calendar_week_hide_drops_earlier_days_meetings_but_keeps_the_days(self):
+        out = self.cal(range="week")
+        self.assertEqual(len(out["days"]), 7)
+        self.assertEqual(out["days"][0]["items"], [])
+        self.assertEqual(
+            self.ids(out["items"]), ["e-allday", "e-now", "e-later", "e-wed", "e-sun"]
+        )
+        self.assertEqual(out["label"], "meetings left this week")
+
+    def test_calendar_out_of_range_events_are_dropped_even_if_graph_sends_them(self):
+        self.server.filter = False  # the stub returns every event
+        out = self.cal(range="week", past="show")
+        self.assertNotIn("e-nextmon", self.ids(out["items"]))
+        self.assertNotIn("e-jan1", self.ids(out["items"]))
+
+    def test_calendar_month_starting_mid_week(self):
+        out = self.cal(range="month", past="show")
+        q = self.cal_gets()[0]["query"]
+        self.assertEqual(q["startDateTime"], "2026-12-01T05:00:00Z")
+        self.assertEqual(q["endDateTime"], "2027-01-01T05:00:00Z")  # across the year
+        self.assertEqual(out["start"], "2026-12-01T00:00:00-05:00")
+        days = out["days"]
+        self.assertEqual(len(days), 31)
+        self.assertEqual(days[0]["label"], "Tue 1 Dec")  # December 2026 starts on a Tue
+        self.assertEqual(days[-1]["label"], "Thu 31 Dec")
+        self.assertEqual(self.ids(days[-1]["items"]), ["e-dec31"])
+        self.assertIn("e-nextmon", self.ids(out["items"]))
+        self.assertNotIn("e-jan1", self.ids(out["items"]))
+        self.assertEqual(out["label"], "meetings this month")
+
+    def test_calendar_today_is_the_local_day(self):
+        # 23:59 on Tue 8 Dec at -05:00 is already Wed in UTC: still Tue's day
+        late = dt.datetime(2026, 12, 8, 23, 59, tzinfo=EST)
+        out = self.cal(now=late)
+        self.assertEqual(
+            self.cal_gets()[-1]["query"]["startDateTime"], "2026-12-08T05:00:00Z"
+        )
+        self.assertEqual(out["today"], "2026-12-08")
+        self.assertEqual(self.ids(out["items"]), ["e-allday"])
+        # far east of UTC: the local day starts the previous evening in UTC
+        tz = dt.timezone(dt.timedelta(hours=13))
+        out = self.cal(now=dt.datetime(2026, 12, 8, 10, 0, tzinfo=tz), tz=tz)
+        q = self.cal_gets()[-1]["query"]
+        self.assertEqual(q["startDateTime"], "2026-12-07T11:00:00Z")
+        self.assertEqual(q["endDateTime"], "2026-12-08T11:00:00Z")
+        self.assertEqual(out["start"], "2026-12-08T00:00:00+13:00")
+
+    def test_calendar_uses_the_system_zone_and_clock_by_default(self):
+        out = self.cal(now=None, tz=None)
+        local = dt.datetime.now().astimezone()
+        self.assertEqual(out["today"], local.date().isoformat())
+        self.assertEqual(out["start"][:10], local.date().isoformat())
+        self.assertRegex(out["start"], r"T00:00:00[+-]\d\d:\d\d$")
+        self.assertEqual(len(out["days"]), 1)
+
+    def test_calendar_follows_next_links(self):
+        self.server.page_size = 2
+        out = self.cal(range="month", past="show", declined=True)
+        self.assertEqual(len(self.cal_gets()), 6)  # 11 in range, 2 per page
+        self.assertEqual(len(out["items"]), 10)
+        self.assertEqual(out["count"], 10)
+
+    def test_calendar_refuses_a_next_link_off_graph(self):
+        self.server.page_size = 2
+        self.server.next_host = "http://example.invalid"
+        msg = self.cal_error(range="month")
+        self.assertIn("nextLink", msg)
+        self.assertEqual(len(self.cal_gets()), 1)
+
+    def test_calendar_max_caps_items_not_count(self):
+        out = self.cal(max=1)
+        self.assertEqual(out["count"], 3)
+        self.assertEqual(out["value"], 3)
+        self.assertEqual(self.ids(out["items"]), ["e-allday"])
+        self.assertEqual(self.ids(out["days"][0]["items"]), ["e-allday"])
+        # without max, a busy day is not cut at the mail default (5)
+        self.server.events = [
+            event(
+                "b%d" % i,
+                "2026-12-08T%02d:00:00" % (15 + i),
+                "2026-12-08T%02d:30:00" % (15 + i),
+            )
+            for i in range(8)
+        ]
+        self.assertEqual(len(self.cal()["items"]), 8)
+
+    def test_calendar_notes_only_with_previews(self):
+        out = self.cal(range="month", past="show")
+        q = self.cal_gets()[-1]["query"]["$select"].split(",")
+        self.assertIn("body", q)
+        self.assertIn("attendees", q)
+        for e in out["items"]:
+            self.assertNotIn("body", e)
+            self.assertNotIn("bodyPreview", e)
+        self.assertNotIn("SECRET preview", json.dumps(out))
+        for previews in (False, "false"):
+            out = self.cal(range="month", past="show", previews=previews)
+            self.assertNotIn("body", self.cal_gets()[-1]["query"]["$select"])
+            self.assertNotIn("SECRET", json.dumps(out))
+            self.assertNotIn("Agenda", json.dumps(out))
+            for e in out["items"]:
+                self.assertNotIn("notes", e)
+                self.assertTrue(e["attendees"])  # invitees still go
+
+    def test_calendar_notes_text_and_html_are_cleaned_and_clipped(self):
+        long = "word " * 600
+        self.server.events = [
+            event(
+                "t1",
+                "2026-12-08T19:00:00",
+                "2026-12-08T19:30:00",
+                body={"contentType": "text", "content": "a  b\r\n\r\n\r\n\r\nc\n"},
+            ),
+            event(
+                "t2",
+                "2026-12-08T20:00:00",
+                "2026-12-08T20:30:00",
+                body={"contentType": "html", "content": "<p>" + long + "</p>"},
+            ),
+            event(
+                "t3",
+                "2026-12-08T21:00:00",
+                "2026-12-08T21:30:00",
+                body={"contentType": "html", "content": "<p> </p>"},
+            ),
+        ]
+        self.server.events[2]["attendees"] = None
+        t1, t2, t3 = self.cal()["items"]
+        self.assertEqual(t1["notes"], "a b\n\nc")
+        self.assertEqual(len(t2["notes"]), 1500)
+        self.assertTrue(t2["notes"].endswith("…"))
+        self.assertEqual(t3["notes"], "")
+        self.assertEqual((t3["attendees"], t3["attendees_text"]), ([], ""))
+
+    def test_calendar_bad_options(self):
+        self.assertIn("range", self.cal_error(range="year"))
+        self.assertIn("past", self.cal_error(past="maybe"))
 
     # ---------------------------------------------------------- mark-read action
 

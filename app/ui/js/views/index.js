@@ -17,6 +17,7 @@ import * as template from './template.js';
 import * as clock from './clock.js';
 import * as counters from './counters.js';
 import * as stack from './stack.js';
+import * as calendar from './calendar.js';
 
-export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template, clock, counters, stack };
+export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template, clock, counters, stack, calendar };
 export default views;

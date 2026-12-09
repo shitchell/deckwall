@@ -367,6 +367,8 @@ A satellite is a second copy of deckwall running on another computer, for exampl
 
 When the laptop sleeps or leaves the network, those cards go grey and recover on their own. Full guide: [`satellites.md`](satellites.md).
 
+**Calendar.** The work satellite's Microsoft 365 plugin can list your Outlook meetings for the day, week or month, with or without the ones that have already ended; show them as a list for the day, one group per day for the week, or a month grid (the `calendar` view). Tap the card to focus it, then tap a meeting to see its organizer, invitees and agenda notes, with a Join (Teams) or Open in Outlook link; a long-press on a meeting opens it straight away. Setup and the three cards: [satellites.md → Outlook calendar](satellites.md#outlook-calendar) and [config.md → Calendar cards](config.md#calendar-cards).
+
 ## PIN and security
 
 - **With no PIN, anyone on your network can change anything**, including command sources, which run shell commands. That's fine on a network that's only yours. Otherwise, set a PIN in `/settings` → Security.

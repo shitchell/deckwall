@@ -65,6 +65,8 @@
   {"name": "join with separator", "fn": "render", "tpl": "{{ l | join:' / ' }}", "ctx": {"l": ["a", 1, true]}, "result": "a / 1 / true"},
   {"name": "join default separator", "fn": "render", "tpl": "{{ l | join }}", "ctx": {"l": ["a", "b"]}, "result": "a, b"},
   {"name": "join non-list passes through", "fn": "render", "tpl": "{{ l | join:'-' }}", "ctx": {"l": "abc"}, "result": "abc"},
+  {"name": "breaks makes each newline a markdown hard break", "fn": "render", "tpl": "{{ s | breaks }}", "ctx": {"s": "a\nb\r\n\nc"}, "result": "a  \nb  \n  \nc"},
+  {"name": "breaks without newlines, and missing", "fn": "render", "tpl": "[{{ s | breaks }}][{{ m | breaks }}]", "ctx": {"s": "one"}, "result": "[one][]"},
   {"name": "base64 utf-8", "fn": "render", "tpl": "{{ s | base64 }}", "ctx": {"s": "user:pä"}, "result": "dXNlcjpww6Q="},
   {"name": "filter chain", "fn": "render", "tpl": "{{ x | default:'abc' | upper | base64 }}", "ctx": {}, "result": "QUJD"},
   {"name": "filter on typed result then upper", "fn": "render", "tpl": "{{ n | fixed:1 | upper }}", "ctx": {"n": 2}, "result": "2.0"},
