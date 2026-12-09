@@ -273,16 +273,16 @@ async function settingsPanel(sec) {
   // and retry only if they are unchanged, so a stale editor never clobbers newer settings.
   const put = async (obj) => {
     try {
-      return await send('PUT', '/api/config/settings', obj);
+      return await send('PUT', at('/api/config/settings'), obj);
     } catch (err) {
       if (err?.status !== 401) throw err;
       await login();
-      const fresh = await getJSON('/api/config/settings');
+      const fresh = await getJSON(at('/api/config/settings'));
       if (JSON.stringify(fresh.raw) !== base) {
         base = JSON.stringify(fresh.raw);
         throw new Error('the stored settings changed since this page loaded; reload the section, re-apply your edit and save again');
       }
-      return send('PUT', '/api/config/settings', obj);
+      return send('PUT', at('/api/config/settings'), obj);
     }
   };
   const save = async () => {
@@ -303,10 +303,11 @@ async function settingsPanel(sec) {
     : null;
   // Rule specs no registry entry owns (custom keys); the rest show by their setting.
   const other = ruleSpecs(s.effective).filter((r) => !registry.get(r.path) && !registry.get(r.path.split('.')[0]));
-  const ctxView = h('details', {}, h('summary', { text: 'client context' }), h('pre', { text: pretty(store.context()) }));
+  // The client context is this browser's (for "why?" on this node); a satellite has none.
+  const ctxView = page.node ? null : h('details', {}, h('summary', { text: 'client context' }), h('pre', { text: pretty(store.context()) }));
   sec.append(...[
     h('h3', { text: 'Edit as JSON: all settings' }),
-    h('p', { class: 'hint', text: 'Advanced. Every setting has its own field in its group; this is the stored file itself (only what differs from the defaults). Save replaces the stored settings.' }),
+    h('p', { class: 'hint', text: `Advanced. Every setting has its own field in its group; this is the stored file itself${page.node ? ` on ${page.node}` : ''} (only what differs from the defaults). Save replaces the stored settings.` }),
     ta, h('div', { class: 'row' }, h('button', { class: 'save', type: 'button', text: 'Save', onclick: save })), errors, problems,
     ...(other.length ? [h('h4', { text: 'Other rules' }), h('p', { class: 'hint', text: 'Rule lists under keys no setting owns (shown, with why?; edit them as JSON above).' }), ...other.map(ruleView)] : []),
     ctxView].filter(Boolean)); // Element.append would print a null
@@ -322,7 +323,7 @@ function kindPanel(kind) {
     let ctx = null;
     if (page.schemas[kind]) {
       pluginLists.clear(); // re-list satellites' plugins on each panel load
-      const albums = kind === 'sources' ? await apiGet('/api/albums').catch(() => null) : null;
+      const albums = kind === 'sources' && !page.node ? await apiGet('/api/albums').catch(() => null) : null;
       ctx = (id) => formContext(config, id, albums, kind);
     }
     let open = null; // the open editor's {dirty(), ask()}
@@ -371,8 +372,10 @@ const pluginLists = new Map();
  * sources (a merge can't read itself); for cards, objEditor swaps in the edited card's
  * context (store.cardContext) and a sound preview.
  */
-export function formContext(config, id, albums, kind = 'sources') {
-  const paired = store.get('nodes')?.paired || [];
+export function formContext(config, id, albums, kind = 'sources', sat = page.node) {
+  // Editing satellite `sat`: its sources run there, so `node` has nothing to pick, and
+  // its plugins are the ones in its own config.
+  const paired = sat ? [] : store.get('nodes')?.paired || [];
   const opts = (names) => names.map((n) => ({ value: n, label: n }));
   const base = {
     nodes: paired.map((n) => ({ value: n.name, label: n.online ? n.name : `${n.name} (offline)` })),
@@ -385,6 +388,7 @@ export function formContext(config, id, albums, kind = 'sources') {
     whenContext: () => store.context(),
     templateSample: () => ({ now: Date.now() / 1000, source: { id } }),
     plugins(node) {
+      if (sat) return !node || node === sat ? config.plugins || [] : { error: `a source on ${sat} runs there` };
       if (!node || node === 'home' || node === page.nodeName) return config.plugins || []; // this node
       if (!paired.some((n) => n.name === node)) return { error: 'not a paired node' };
       if (!pluginLists.has(node)) {
@@ -551,11 +555,11 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
       if (tab === 'form') {
         // Layouts edited on a screen meanwhile win (the form never edits them).
         const server = kind === 'dashboards' && handle.stored
-          ? await apiGet(`/api/config/dashboards/${encodeURIComponent(id)}`).catch((e) => { if (e?.status === 404) return null; throw e; })
+          ? await apiGet(at(`/api/config/dashboards/${encodeURIComponent(id)}`)).catch((e) => { if (e?.status === 404) return null; throw e; })
           : null;
         data = kindBody(kind, data, { server, loaded: obj });
       }
-      const r = await apiSend('PUT', `/api/config/${kind}/${encodeURIComponent(id)}`, data);
+      const r = await apiSend('PUT', at(`/api/config/${kind}/${encodeURIComponent(id)}`), data);
       handle.stored = true;
       showErrors(errors, null);
       form?.setErrors([]);
@@ -568,7 +572,7 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
   const del = async () => {
     if (!confirm(`Delete ${kind}/${id}?`)) return;
     try {
-      await apiSend('DELETE', `/api/config/${kind}/${encodeURIComponent(id)}`);
+      await apiSend('DELETE', at(`/api/config/${kind}/${encodeURIComponent(id)}`));
       flash(`${id} deleted (undo in System → Backups)`);
       afterChange(kind);
     } catch (err) {
@@ -580,7 +584,7 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     if (data === undefined) return;
     testOut.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
     try {
-      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, data);
+      const r = await apiSend('POST', at(`/api/sources/${encodeURIComponent(id)}/test`), data);
       showErrors(errors, null);
       form?.setErrors([]);
       testOut.replaceChildren(h('div', {},
@@ -649,7 +653,8 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     show(tab);
   }
   return [
-    h('h3', { text: `${kind} / ${id}` }),
+    h('h3', { text: page.node ? `${page.node}: ${kind} / ${id}` : `${kind} / ${id}` }),
+    kind === 'sources' ? copyNote(id, obj) : null,
     askBar,
     editorBox,
     h('div', { class: 'row' },
@@ -662,6 +667,36 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
   ].filter(Boolean);
 }
 
+/**
+ * The home's copy of a satellite source (same id, `node` = that satellite), or null.
+ * A run of the home's copy runs the satellite's, with the home copy's plugin options
+ * merged over its own (nodes.run_remote).
+ */
+export function homeCopyOf(homeConfig, node, id) {
+  const src = homeConfig?.sources?.[id];
+  return node && isObj(src) && src.node === node ? src : null;
+}
+
+/**
+ * A note linking the two copies of a source that runs on a satellite: in the satellite's
+ * editor, the home's copy (if any); in the home's, the satellite's copy.
+ */
+function copyNote(id, obj) {
+  const enc = encodeURIComponent(id);
+  if (page.node) {
+    if (!homeCopyOf(store.get('config'), page.node, id)) return null;
+    return h('p', { class: 'hint copy-note' },
+      `This node's source "${id}" runs this one: the home's copy passes options to this one. `,
+      h('a', { href: nodeHash(null, `sources/${enc}`), text: "Open the home's copy" }));
+  }
+  const node = obj?.node;
+  const paired = (store.get('nodes')?.paired || []).some((n) => n.name === node);
+  if (!node || !paired) return null;
+  return h('p', { class: 'hint copy-note' },
+    `This source runs on ${node}, as ${node}'s own copy of "${id}" (this copy's plugin options are merged over it). `,
+    h('a', { href: nodeHash(node, `sources/${enc}`), text: `Edit ${node}'s copy` }));
+}
+
 /** "why?" for a saved card's `style` (merged) and `visible` rules, in that card's context. */
 function cardRules(id, card) {
   const context = () => store.cardContext(card);
@@ -672,7 +707,7 @@ function cardRules(id, card) {
 }
 
 async function secretsPanel(sec) {
-  const { names } = await apiGet('/api/secrets');
+  const { names } = await apiGet(at('/api/secrets'));
   const name = h('input', { placeholder: 'name', 'aria-label': 'Secret name' });
   const value = h('input', { type: 'password', placeholder: 'value', autocomplete: 'new-password', 'aria-label': 'Secret value' });
   const errors = h('div', { class: 'errors' });
@@ -687,16 +722,16 @@ async function secretsPanel(sec) {
   };
   sec.append(
     h('h3', { text: 'Secrets' }),
-    h('p', { class: 'hint', text: 'Write-only: values are never shown. Use them in sources as {{secret:NAME}}.' }),
+    h('p', { class: 'hint', text: `Write-only: values are never shown. Use them in sources as {{secret:NAME}}.${page.node ? ` These are ${page.node}'s own secrets, for its sources.` : ''}` }),
     names.length
       ? table(['name', ''], names.map((n) => [n, h('button', {
         class: 'danger', type: 'button', text: 'delete',
-        onclick: () => confirm(`Delete secret ${n}?`) && act(() => apiSend('DELETE', `/api/secrets/${encodeURIComponent(n)}`), () => `${n} deleted`)(),
+        onclick: () => confirm(`Delete secret ${n}?`) && act(() => apiSend('DELETE', at(`/api/secrets/${encodeURIComponent(n)}`)), () => `${n} deleted`)(),
       })]))
       : h('p', { class: 'hint', text: 'No secrets yet.' }),
     h('div', { class: 'row' }, name, value, h('button', {
       type: 'button', text: 'Set',
-      onclick: act(() => apiSend('PUT', `/api/secrets/${encodeURIComponent(name.value)}`, { value: value.value }), () => `${name.value} set`),
+      onclick: act(() => apiSend('PUT', at(`/api/secrets/${encodeURIComponent(name.value)}`), { value: value.value }), () => `${name.value} set`),
     })),
     errors);
 }
@@ -833,12 +868,12 @@ async function discoveryPanel(sec) {
 async function sourceListPanel(sec) {
   const { config } = await data();
   const sources = config.sources || {};
-  const values = store.get('values') || {};
+  const values = page.node ? {} : store.get('values') || {}; // a satellite's values live on the home's copies
   const ids = Object.keys(sources).sort();
   const test = async (id, out) => {
     out.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
     try {
-      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, {}); // the saved source, as a real run
+      const r = await apiSend('POST', at(`/api/sources/${encodeURIComponent(id)}/test`), {}); // the saved source, as a real run
       out.replaceChildren(
         h('div', { class: 'test-meta', text: `${r.error ? 'failed' : 'ok'} · ${r.ms} ms` }),
         r.error ? h('div', { class: 'errors' }, h('ul', {}, h('li', { text: r.error }))) : h('pre', { class: 'test-picked', text: pretty(r.picked) }));
@@ -856,10 +891,10 @@ async function sourceListPanel(sec) {
       const out = h('div', { class: 'source-test' });
       return h('li', { class: 'source-row', 'data-source': id },
         h('div', { class: 'source-line' },
-          dot(state === 'ok' ? 'ok' : state === 'error' ? 'bad' : 'off', state),
-          h('a', { class: 'source-id', href: `#sources/${encodeURIComponent(id)}`, text: id, title: 'Edit (Advanced)' }),
+          page.node ? null : dot(state === 'ok' ? 'ok' : state === 'error' ? 'bad' : 'off', state),
+          h('a', { class: 'source-id', href: nodeHash(page.node, `sources/${encodeURIComponent(id)}`), text: id, title: 'Edit (Advanced)' }),
           h('span', { class: 'hint source-kind', text: sources[id].kind || '' }),
-          h('span', { class: 'hint source-when', text: v.at ? `updated ${when(v.at)}` : 'not fetched yet' }),
+          page.node ? null : h('span', { class: 'hint source-when', text: v.at ? `updated ${when(v.at)}` : 'not fetched yet' }),
           h('button', { type: 'button', class: 'test', text: 'Test', 'aria-label': `Test ${id}`, onclick: () => test(id, out) })),
         out);
     })) : h('p', { class: 'hint', text: 'No sources yet: add one under Advanced.' }));
@@ -867,7 +902,7 @@ async function sourceListPanel(sec) {
 
 /** System, basic: what's running. */
 async function healthPanel(sec) {
-  const hl = await apiGet('/api/health');
+  const hl = await apiGet(at('/api/health'));
   const up = hl.uptime >= 86400 ? `${Math.floor(hl.uptime / 86400)} d` : hl.uptime >= 3600 ? `${Math.floor(hl.uptime / 3600)} h` : `${Math.floor(hl.uptime / 60)} min`;
   sec.append(
     h('h3', { text: 'Server' }),
@@ -877,7 +912,7 @@ async function healthPanel(sec) {
 
 /** System, basic: recent changes (newest first) and Undo newest. */
 async function backupsPanel(sec) {
-  const list = await apiGet('/api/config/backups');
+  const list = await apiGet(at('/api/config/backups'));
   sec.append(
     h('h3', { text: 'Recent changes' }),
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'undo-newest', text: 'Undo newest change', onclick: () => undoChange() })),
@@ -887,7 +922,7 @@ async function backupsPanel(sec) {
 }
 
 async function pluginsPanel(sec) {
-  const plugins = await apiGet('/api/plugins');
+  const plugins = await apiGet(at('/api/plugins'));
   sec.append(h('h3', { text: 'Plugins' }));
   if (!plugins.length) sec.append(h('p', { class: 'hint', text: 'No plugins loaded.' }));
   for (const p of plugins) {
@@ -926,8 +961,34 @@ export function updateSummary(st) {
   return { dot: dotState, text: `${st.version}${latest} · ${st.state}`, why: st.reason || '' };
 }
 
+/** System, basic (editing a satellite): that satellite's update status and its buttons. */
+async function satUpdatePanel(sec) {
+  const errors = h('div', { class: 'errors' });
+  const run = guarded(errors);
+  const nodes = (await apiGet('/api/update/nodes')).nodes || [];
+  const n = nodes.find((x) => x.node === page.node) || { node: page.node, error: 'not listed' };
+  const s = updateSummary(n);
+  const path = (op) => `/api/update/nodes/${encodeURIComponent(n.node)}/${op}`;
+  sec.append(
+    h('h3', { text: 'Updates' }),
+    h('p', { class: 'update-status' }, dot(s.dot, n.state || 'unknown'), ` ${n.node}: deckwall ${s.text}`),
+    s.why ? h('p', { class: 'hint update-reason', text: s.why }) : null,
+    h('div', { class: 'row' },
+      h('button', { type: 'button', class: 'update-check', text: 'Check now', onclick: () => run(async () => { await apiSend('POST', path('check'), {}); load(sec); }) }),
+      h('button', {
+        type: 'button', class: 'update-apply', text: 'Update now', disabled: !(n.available && n.can_apply),
+        onclick: () => confirm(`Install ${n.latest} on ${n.node} and restart it?`) && run(async () => {
+          await apiSend('POST', path('apply'), {});
+          flash(`${n.node}: installing ${n.latest}, then restarting`);
+          setTimeout(() => load(sec), 4000);
+        }),
+      })),
+    errors);
+}
+
 /** System, basic: version, latest release, Check now / Update now, satellites. */
 async function updatePanel(sec) {
+  if (page.node) return satUpdatePanel(sec);
   const st = await apiGet('/api/update');
   const errors = h('div', { class: 'errors' });
   const run = guarded(errors);
@@ -977,6 +1038,55 @@ export const PANELS = {
   System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'webhooks', 'logs', 'plugins'] },
 };
 const ALIASES = { auth: 'pin', nodes: 'paired' }; // v0 section names
+
+/**
+ * Panels when the page edits a satellite (#node=<name>/...): only what a satellite uses.
+ * Its settings are the registry entries whose `roles` include "satellite". Cards,
+ * dashboards, menus, themes, gestures, photos, webhooks, pairing, the PIN and tokens
+ * belong to the home node, so their groups and panels are not shown.
+ */
+export const SATELLITE_PANELS = {
+  'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
+  Nodes: { basic: [], advanced: [] },
+  Security: { basic: [], advanced: ['secrets'] },
+  System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'plugins'] },
+};
+
+/** The groups a satellite's settings page shows: those with its panels or its settings. */
+export function satelliteGroups(groups, entries) {
+  return groups.filter((g) => SATELLITE_PANELS[g]
+    && (SATELLITE_PANELS[g].basic.length + SATELLITE_PANELS[g].advanced.length > 0
+      || entries.some((e) => e.group === g)));
+}
+
+// API paths a satellite's page may use, and their home-node proxy (app/node_config.py).
+const NODE_PATHS = [/^\/api\/config(\/|$)/, /^\/api\/secrets(\/|$)/, /^\/api\/sources\/[^/]+\/test$/, /^\/api\/(plugins|schemas|registry|health)$/];
+
+/**
+ * The path for API `path` on `node`: itself for this node (null), else the home's proxy
+ * /api/nodes/<node>/... Anything else throws, so a satellite's page can never write
+ * this node's config by mistake.
+ */
+export function nodePath(node, path) {
+  if (!node) return path;
+  if (!NODE_PATHS.some((re) => re.test(path))) throw new Error(`${path} can't be edited on a satellite`);
+  return `/api/nodes/${encodeURIComponent(node)}${path.slice(4)}`;
+}
+
+/** '#node=libre/sources/x' -> {node: 'libre', rest: 'sources/x'}; '#cards' -> {node: null, rest: 'cards'}. */
+export function nodeRoute(hash) {
+  const raw = String(hash || '').replace(/^#/, '');
+  const m = /^node=([^/]*)(?:\/(.*))?$/.exec(raw);
+  if (!m) return { node: null, rest: raw };
+  let node = null;
+  try {
+    node = decodeURIComponent(m[1]) || null;
+  } catch { /* a bad escape: this node */ }
+  return { node, rest: m[2] || '' };
+}
+
+/** The hash for `rest` ('sources/x', a group slug or '') on `node` (null = this node). */
+export const nodeHash = (node, rest = '') => (node ? `#node=${encodeURIComponent(node)}${rest ? `/${rest}` : ''}` : `#${rest}`);
 
 const PANEL_FNS = {
   settings: settingsPanel,
@@ -1074,12 +1184,12 @@ export function settingWrite(entry, value, raw) {
  * with that object picked); a panel or v0 section name ('#auth', '#logs') shows its
  * panel. Anything else -> the first group.
  */
-export function route(hash, groups) {
+export function route(hash, groups, panels = PANELS) {
   const [head0, ...rest] = String(hash || '').replace(/^#/, '').split('/');
   const id = rest.length ? decodeURIComponent(rest.join('/')) : null;
   const head = ALIASES[head0] || head0;
-  const home = Object.keys(PANELS).find((g) => groups.includes(g)
-    && (PANELS[g].basic.includes(head) || PANELS[g].advanced.includes(head)));
+  const home = Object.keys(panels).find((g) => groups.includes(g)
+    && (panels[g].basic.includes(head) || panels[g].advanced.includes(head)));
   if (id !== null && home) return { group: home, panel: head, id };
   const g = groups.find((x) => slug(x) === head0);
   if (g) return { group: g, panel: null, id: null };
@@ -1099,7 +1209,16 @@ export function describeBackup(b) {
 
 // ---------------------------------------------------------------- sections
 
-const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null, schemas: {}, nodeName: null };
+const page = {
+  groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null, schemas: {}, nodeName: null,
+  // Editing a satellite (#node=<name>/...): its name, else null; `sat` is what was learnt
+  // about it ({version, known: Set of its setting names | null, note}); `config` is the
+  // config being edited (this node's or the satellite's).
+  node: null, sat: null, config: null, homeSchemas: {},
+};
+
+/** API `path` for the node being edited (see nodePath). */
+const at = (path) => nodePath(page.node, path);
 
 /**
  * Settings + client context for the current render, fetched once and shared by the
@@ -1107,8 +1226,10 @@ const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount:
  */
 function data() {
   if (!page.data) {
-    page.data = Promise.all([apiGet('/api/config/settings'), loadContext()])
-      .then(([s, config]) => ({ s, config }), (err) => { page.data = null; throw err; });
+    // A satellite's settings and config come through the home's proxy; the store keeps
+    // this node's (the pickers' paired nodes, the same-id notes, "why?").
+    page.data = Promise.all([apiGet(at('/api/config/settings')), loadContext(), page.node ? apiGet(at('/api/config')) : null])
+      .then(([s, config, satConfig]) => ({ s, config: satConfig || config }), (err) => { page.data = null; throw err; });
   }
   return page.data;
 }
@@ -1142,10 +1263,10 @@ const whyFor = (entry, specs) => specs.filter((r) => r.path === entry.name || r.
 
 /** Re-show every setting field in `sec` from fresh settings; leaves a focused field alone. */
 async function refreshFields(sec) {
-  const s = await apiGet('/api/config/settings');
+  const s = await apiGet(at('/api/config/settings'));
   page.raw = s.raw;
   page.effective = s.effective;
-  applyPageTheme(s.effective);
+  if (!page.node) applyPageTheme(s.effective); // a satellite's settings never theme this page
   if (!sec) return;
   const specs = ruleSpecs(s.effective);
   for (const field of sec.querySelectorAll('.field[data-name]')) {
@@ -1175,13 +1296,13 @@ function undoChange(mine = null) {
   return enqueue(async () => {
     try {
       if (mine) {
-        const [top] = await apiGet('/api/config/backups');
+        const [top] = await apiGet(at('/api/config/backups'));
         if (!top || top.seq !== mine.seq) {
           flash(`Not undone: ${describeBackup(top)} came after the ${mine.what}. Undo that first (System → Recent changes).`, true);
           return;
         }
       }
-      const r = await apiSend('POST', '/api/config/undo');
+      const r = await apiSend('POST', at('/api/config/undo'));
       flash(mine ? `Undid the ${mine.what}` : `Undid ${describeBackup(r)}`);
       await afterChange(r.kind);
     } catch (err) {
@@ -1196,13 +1317,13 @@ function saveSetting(entry, value, field) {
       let w = settingWrite(entry, value, page.raw);
       if (w.method === 'PUT') {
         // A whole-settings write: start from the settings as stored now, not as loaded.
-        page.raw = (await apiGet('/api/config/settings')).raw;
+        page.raw = (await apiGet(at('/api/config/settings'))).raw;
         w = settingWrite(entry, value, page.raw);
       }
-      const r = await apiSend(w.method, '/api/config/settings', w.body);
+      const r = await apiSend(w.method, at('/api/config/settings'), w.body);
       page.raw = r.obj;
       fieldProblem(field, null);
-      const [top] = await apiGet('/api/config/backups'); // this save's backup, for Undo
+      const [top] = await apiGet(at('/api/config/backups')); // this save's backup, for Undo
       const mine = { seq: top?.seq, what: `${entry.label} change` };
       const warn = r.warnings?.length ? ` (warnings: ${r.warnings.join('; ')})` : '';
       flash(`${entry.label} saved${warn}`, !!warn, { label: 'Undo', run: () => undoChange(mine) });
@@ -1227,7 +1348,7 @@ function saveSetting(entry, value, field) {
  * half-built. setValue() (refreshFields) leaves unsaved edits alone.
  */
 function schemaSetting(entry) {
-  const config = store.get('config') || {};
+  const config = (page.node ? page.config : store.get('config')) || {};
   // UI-side templates (a toast, an open URL) render with the `when` context.
   const context = { ...formContext(config, null, null), templateSample: () => store.context() };
   const value = getPath(page.effective, entry.name);
@@ -1304,6 +1425,17 @@ function applyPageTheme(settings) {
   root.dataset.theme = id ?? '';
 }
 
+/**
+ * The settings a group shows at `level`: all of them on this node; on a satellite, the
+ * ones whose registry `roles` include "satellite" and that its version knows (its own
+ * /api/registry; a key it lacks would do nothing there).
+ */
+function settingEntries(group, level) {
+  if (!page.node) return registry.entries('settings', { group, level });
+  return registry.entries('settings', { group, level, role: 'satellite' })
+    .filter((e) => !page.sat?.known || page.sat.known.has(e.name));
+}
+
 /** Content a group shows above its settings; `counts` says whether it is a task. */
 function basicExtras(group) {
   if (group === 'Appearance') return { nodes: [page.themesMount], counts: true };
@@ -1356,15 +1488,17 @@ async function renderSection(sec, r) {
   if (seq !== sec.seq) return; // a newer render started meanwhile
   page.raw = d.s.raw;
   page.effective = d.s.effective;
-  applyPageTheme(d.s.effective);
+  page.config = d.config;
+  if (!page.node) applyPageTheme(d.s.effective);
   const specs = ruleSpecs(d.s.effective);
-  const fields = (level) => registry.entries('settings', { group, level }).map((e) => settingField(e, specs));
+  const fields = (level) => settingEntries(group, level).map((e) => settingField(e, specs));
   const panel = (name) => h('div', { class: 'panel', 'data-panel': name });
-  const extras = basicExtras(group);
+  const panels = page.node ? SATELLITE_PANELS : PANELS;
+  const extras = page.node ? { nodes: [], counts: false } : basicExtras(group);
   const basicFields = fields('basic');
-  const basicPanels = (PANELS[group]?.basic || []).map(panel);
+  const basicPanels = (panels[group]?.basic || []).map(panel);
   const adv = fields('advanced');
-  const advPanels = (PANELS[group]?.advanced || []).map(panel);
+  const advPanels = (panels[group]?.advanced || []).map(panel);
   if (r.panel && r.id !== null) selected[r.panel] = r.id;
   const hasBasic = extras.counts || basicFields.length > 0 || basicPanels.length > 0;
   const routed = !!r.panel && advPanels.some((b) => b.dataset.panel === r.panel);
@@ -1434,11 +1568,25 @@ function railFades(nav) {
   wrap.classList.toggle('fade-r', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1);
 }
 
-function show() {
-  const r = route(location.hash, page.groups);
+/** The groups shown for the node being edited. */
+const shownGroups = () => (page.node
+  ? satelliteGroups(page.groups, registry.entries('settings', { role: 'satellite' }))
+  : page.groups);
+
+let showSeq = 0;
+async function show() {
+  const seq = ++showSeq;
+  const { node, rest } = nodeRoute(location.hash);
+  if (node !== page.node || (node && !page.sat)) {
+    if (!(await enterNode(node)) || seq !== showSeq) return;
+  }
+  const groups = shownGroups();
+  const r = route(`#${rest}`, groups, page.node ? SATELLITE_PANELS : PANELS);
   const nav = document.querySelector('nav.rail');
   let active = null;
   nav.querySelectorAll('a').forEach((a) => {
+    a.hidden = !groups.includes(a.dataset.group);
+    a.setAttribute('href', nodeHash(page.node, slug(a.dataset.group)));
     const on = a.dataset.group === r.group;
     a.classList.toggle('active', on);
     if (on) {
@@ -1473,7 +1621,79 @@ export async function refresh() {
     await refreshFields(sec);
     return;
   }
-  await renderSection(sec, { ...route(location.hash, page.groups), panel: null, id: null });
+  const { rest } = nodeRoute(location.hash);
+  await renderSection(sec, { ...route(`#${rest}`, shownGroups(), page.node ? SATELLITE_PANELS : PANELS), panel: null, id: null });
+}
+
+/**
+ * Switch the page to edit `node` (a paired satellite) or this node (null). Learns the
+ * satellite's version, its schemas (the forms) and the settings its registry knows;
+ * when it serves none (an older version), this node's are used and the banner says so.
+ * Every section re-renders afterwards. Resolves false when it went back to this node.
+ */
+async function enterNode(node) {
+  for (const sec of document.querySelectorAll('#sections > section')) {
+    sec.dirty = false;
+    sec.replaceChildren();
+    delete sec.dataset.state;
+  }
+  for (const k of Object.keys(selected)) delete selected[k];
+  pluginLists.clear();
+  page.data = null;
+  page.node = node;
+  page.sat = null;
+  page.schemas = page.homeSchemas;
+  if (!node) {
+    nodeBar();
+    return true;
+  }
+  const paired = (await apiGet('/api/nodes').catch(() => ({}))).paired || [];
+  const info = paired.find((n) => n.name === node);
+  if (!info) {
+    flash(`${node} is not a paired satellite`, true);
+    page.node = null;
+    location.hash = '';
+    return false;
+  }
+  const soft = (p) => apiGet(at(p)).then((v) => ({ v }), (err) => ({ err }));
+  const [sch, reg, hl] = await Promise.all([soft('/api/schemas'), soft('/api/registry'), soft('/api/health')]);
+  if (page.node !== node) return false; // switched again meanwhile
+  // Asking it just now updated its online state: the selector shows that.
+  await apiGet('/api/nodes').then((n) => store.set('nodes', n), () => {});
+  const notes = [];
+  if (sch.v && isObj(sch.v)) page.schemas = sch.v;
+  else notes.push(`its forms: ${sch.err?.status === 501 ? 'it runs an older version, so this node\'s are used; fields it doesn\'t know are kept as they are' : `unavailable (${sch.err?.message || 'no schemas'}), so this node's are used`}`);
+  const known = isObj(reg.v?.settings) ? new Set(Object.keys(reg.v.settings)) : null;
+  page.sat = { version: hl.v?.version || null, online: !!info.online && !hl.err, offline: hl.err?.status === 502, known, note: notes.join('; '), error: hl.err?.message || null };
+  nodeBar();
+  return true;
+}
+
+/** The "Editing: this node / <satellite>" selector and, for a satellite, its banner. */
+function nodeBar() {
+  const bar = document.querySelector('.node-bar');
+  if (!bar) return;
+  const paired = store.get('nodes')?.paired || [];
+  const sel = bar.querySelector('select');
+  const here = page.nodeName ? `this node (${page.nodeName})` : 'this node';
+  sel.replaceChildren(h('option', { value: '', text: here }),
+    ...paired.map((n) => h('option', { value: n.name, text: n.online ? n.name : `${n.name} (offline)` })));
+  if (page.node && !paired.some((n) => n.name === page.node)) sel.append(h('option', { value: page.node, text: page.node }));
+  sel.value = page.node || '';
+  bar.hidden = !paired.length && !page.node;
+  const banner = document.querySelector('.node-banner');
+  banner.hidden = !page.node;
+  document.body.classList.toggle('editing-satellite', !!page.node);
+  if (!page.node) return banner.replaceChildren();
+  const st = page.sat || {};
+  const state = st.offline ? `offline: ${st.error}` : st.error ? st.error : `deckwall ${st.version || '?'}`;
+  banner.replaceChildren(...[
+    h('div', { class: 'node-banner-head' },
+      h('strong', { text: `Editing satellite ${page.node}` }),
+      h('span', { class: 'node-banner-state', text: state }),
+      h('a', { class: 'node-home', href: '#', text: `Back to ${here}` })),
+    h('p', { class: 'hint', text: `Changes are saved on ${page.node} itself. Only what a satellite uses is here: its data sources, secrets, settings, updates and backups. Cards, dashboards, menus, themes, gestures, photos and pairing belong to the home node.` }),
+    st.note ? h('p', { class: 'hint node-note', text: `Version: ${st.note}.` }) : null].filter(Boolean)); // append would print a null
 }
 
 // ---------------------------------------------------------------- boot
@@ -1482,7 +1702,18 @@ async function boot() {
   await registry.load();
   // Config schemas (spec/schemas): kinds with one get a form. Without them, JSON only.
   page.schemas = await apiGet('/api/schemas').catch(() => ({}));
+  page.homeSchemas = page.schemas;
   page.nodeName = (await getJSON('/api/health').catch(() => ({}))).node || null; // "this node" for `node`
+  await loadContext().catch(() => {}); // the paired nodes, for the selector
+  const main = document.querySelector('main');
+  const pick = h('select', {
+    class: 'node-select', 'aria-label': 'Node to edit',
+    onchange: (e) => { location.hash = nodeHash(e.target.value || null, nodeRoute(location.hash).rest.split('/')[0]); },
+  });
+  main.prepend(
+    h('div', { class: 'node-bar', hidden: true }, h('label', {}, h('span', { text: 'Editing: ' }), pick)),
+    h('div', { class: 'node-banner surface-2 shape-m', role: 'status', hidden: true }));
+  nodeBar();
   page.groups = registry.groups('settings');
   // Created once and moved, never rebuilt, so U5's picker survives re-renders.
   page.themesMount = h('div', { id: 'appearance-themes', class: 'themes-mount' },

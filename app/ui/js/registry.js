@@ -156,9 +156,14 @@ export function groups(kind) {
   return [...(need().groups?.[kind] || [])];
 }
 
-export function entries(kind, { group, level } = {}) {
+/** The node roles a setting applies to (its `roles`; default home only). */
+export const roles = (e) => (Array.isArray(e?.roles) && e.roles.length ? e.roles : ['home']);
+
+/** Entries of `kind`, in file order; `role` keeps the settings that apply to that node role. */
+export function entries(kind, { group, level, role } = {}) {
   return Object.values(need()[kind] || {}).filter(
-    (e) => (group === undefined || e.group === group) && (level === undefined || e.level === level),
+    (e) => (group === undefined || e.group === group) && (level === undefined || e.level === level)
+      && (role === undefined || roles(e).includes(role)),
   );
 }
 

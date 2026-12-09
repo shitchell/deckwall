@@ -182,3 +182,79 @@ test('kindBody: a theme overlay is saved as its differences from the preset, nev
   const user = { id: 'mine', vars: { '--bg': '#000' } };
   assert.deepEqual(kindBody('themes', user, { loaded: user }), user, 'a plain user theme is saved whole');
 });
+
+// ---- editing a satellite from the home's settings page (app/node_config.py) ----
+const { nodePath, nodeRoute, nodeHash, SATELLITE_PANELS, satelliteGroups, homeCopyOf } = await import('../../app/ui/js/settings.js');
+
+test('nodePath: this node keeps its paths; a satellite goes through the home proxy', () => {
+  assert.equal(nodePath(null, '/api/config/sources/a'), '/api/config/sources/a');
+  assert.equal(nodePath('libre', '/api/config'), '/api/nodes/libre/config');
+  assert.equal(nodePath('libre', '/api/config/settings'), '/api/nodes/libre/config/settings');
+  assert.equal(nodePath('libre', '/api/config/sources/a%20b'), '/api/nodes/libre/config/sources/a%20b');
+  assert.equal(nodePath('libre', '/api/config/undo'), '/api/nodes/libre/config/undo');
+  assert.equal(nodePath('libre', '/api/secrets/tok'), '/api/nodes/libre/secrets/tok');
+  assert.equal(nodePath('libre', '/api/sources/a/test'), '/api/nodes/libre/sources/a/test');
+  for (const p of ['plugins', 'schemas', 'registry', 'health']) assert.equal(nodePath('a b', `/api/${p}`), `/api/nodes/a%20b/${p}`);
+  // Nothing else: a satellite's page can't reach this node's writes by mistake.
+  for (const p of ['/api/screen', '/api/sources/a/run', '/api/nodes/pair', '/api/albums', '/api/configx', '/api/auth/pin']) {
+    assert.throws(() => nodePath('libre', p), /satellite/, p);
+  }
+});
+
+test('nodeRoute / nodeHash: #node=<name>/<route> selects a satellite; anything else is this node', () => {
+  assert.deepEqual(nodeRoute('#node=libre/sources/abc'), { node: 'libre', rest: 'sources/abc' });
+  assert.deepEqual(nodeRoute('#node=libre'), { node: 'libre', rest: '' });
+  assert.deepEqual(nodeRoute('#node=libre/system'), { node: 'libre', rest: 'system' });
+  assert.deepEqual(nodeRoute('#node=a%20b/data-sources'), { node: 'a b', rest: 'data-sources' });
+  assert.deepEqual(nodeRoute('#node='), { node: null, rest: '' });
+  assert.deepEqual(nodeRoute('#node=%E0/x'), { node: null, rest: 'x' });
+  assert.deepEqual(nodeRoute('#cards/weather'), { node: null, rest: 'cards/weather' });
+  assert.deepEqual(nodeRoute(''), { node: null, rest: '' });
+  assert.equal(nodeHash('libre', 'sources/x'), '#node=libre/sources/x');
+  assert.equal(nodeHash('libre'), '#node=libre');
+  assert.equal(nodeHash(null, 'sources/x'), '#sources/x');
+  assert.equal(nodeHash(null), '#');
+  for (const h of ['#node=libre/sources/x', '#node=w/system']) {
+    const { node, rest } = nodeRoute(h);
+    assert.equal(nodeHash(node, rest), h);
+  }
+});
+
+test('a satellite shows only its groups and panels; routes resolve within them', () => {
+  const groups = ['Appearance', 'Dashboards', 'Cards', 'Data sources', 'Photos', 'Gestures', 'Nodes', 'Security', 'System'];
+  const entries = [{ name: 'sourceTimeout', group: 'Data sources' }, { name: 'node.name', group: 'Nodes' }, { name: 'server.port', group: 'System' }];
+  const sat = satelliteGroups(groups, entries);
+  assert.deepEqual(sat, ['Data sources', 'Nodes', 'Security', 'System']);
+  assert.deepEqual(satelliteGroups(groups, []), ['Data sources', 'Security', 'System']); // Nodes only has settings
+  const all = Object.values(SATELLITE_PANELS).flatMap((p) => [...p.basic, ...p.advanced]);
+  for (const home of ['cards', 'dashboards', 'menus', 'themes', 'webhooks', 'paired', 'discovery', 'pin', 'tokens', 'logs']) {
+    assert.ok(!all.includes(home), home);
+  }
+  assert.deepEqual(route('#sources/abc', sat, SATELLITE_PANELS), { group: 'Data sources', panel: 'sources', id: 'abc' });
+  assert.deepEqual(route('#secrets', sat, SATELLITE_PANELS), { group: 'Security', panel: 'secrets', id: null });
+  assert.deepEqual(route('#system', sat, SATELLITE_PANELS), { group: 'System', panel: null, id: null });
+  // A home-only route on a satellite lands on its first group.
+  assert.deepEqual(route('#cards/weather', sat, SATELLITE_PANELS), { group: 'Data sources', panel: null, id: null });
+  assert.deepEqual(route('#pin', sat, SATELLITE_PANELS), { group: 'Data sources', panel: null, id: null });
+});
+
+test("homeCopyOf: the home's same-id source that runs on this satellite", () => {
+  const home = { sources: { jira: { id: 'jira', kind: 'plugin', node: 'libre' }, mine: { id: 'mine', kind: 'static' }, w: { id: 'w', node: 'work' } } };
+  assert.equal(homeCopyOf(home, 'libre', 'jira'), home.sources.jira);
+  assert.equal(homeCopyOf(home, 'libre', 'mine'), null);
+  assert.equal(homeCopyOf(home, 'libre', 'w'), null);
+  assert.equal(homeCopyOf(home, 'libre', 'nope'), null);
+  assert.equal(homeCopyOf(null, 'libre', 'jira'), null);
+  assert.equal(homeCopyOf(home, null, 'jira'), null);
+});
+
+test('formContext for a satellite: no node to pick; plugins are its own', () => {
+  theStore.set('nodes', { paired: [{ name: 'libre', online: true }], discovered: [] });
+  const satPlugins = [{ kind: 'sat-only', options: {} }];
+  const ctx = formContext({ plugins: satPlugins, sources: { a: {} } }, 'b', null, 'sources', 'libre');
+  assert.deepEqual(ctx.nodes, []);
+  assert.equal(ctx.albums, null);
+  assert.equal(ctx.plugins(''), satPlugins);
+  assert.equal(ctx.plugins('libre'), satPlugins);
+  assert.match(ctx.plugins('work').error, /runs there/);
+});

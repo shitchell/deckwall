@@ -19,11 +19,12 @@ Request guards (one ``before`` hook, in order):
      is set; ``POST/DELETE /api/auth/node-token`` always need a session or API token.
      When a PIN is set, every other non-GET endpoint except login/logout and the
      kiosk's ``POST /api/client/state`` / ``/api/client/event`` (strictly validated), plus
-     ``GET /api/secrets``, ``/api/logs`` and ``/api/auth/tokens``, needs the session
-     cookie or an API token.
-   - Home, in the routes themselves: forwarding a source action to a satellite and
-     ``POST /api/open`` need a loopback client (the kiosk) or a session/API token,
-     PIN or not (-> 403).
+     ``GET /api/secrets``, ``/api/logs``, ``/api/auth/tokens`` and ``/api/nodes/{name}/…``,
+     needs the session cookie or an API token.
+   - Home, in the routes themselves: forwarding a source action to a satellite,
+     ``POST /api/open`` and every write to a satellite's config through
+     ``/api/nodes/{name}/...`` (``app/node_config.py``) need a loopback client (the
+     kiosk) or a session/API token, PIN or not (-> 403). Its GETs are protected GETs.
 
 Blocking work (config files, secrets, PBKDF2, album files) runs in the executor.
 """
@@ -56,7 +57,7 @@ from app.sources import (
 )
 from app.scheduler import is_local_node
 from app.sources.actions import invoke
-from app import update_api
+from app import node_config, update_api
 
 LIVE_TYPES = (
     "source.changed",
@@ -248,9 +249,10 @@ def same_origin(origin, host):
 
 
 _PROTECTED_GETS = ("/api/secrets", "/api/logs", "/api/auth/tokens")
-# GET /api/nodes/<name>/plugins: a satellite only lists its plugins with its node
-# token, so the home node lists them only to an authenticated caller.
-_PROTECTED_GET_RE = re.compile(r"^/api/nodes/[^/]+/plugins$")
+# GET /api/nodes/<name>/...: a satellite answers only with its node token, so the home
+# node relays its plugins, config, secrets' names, schemas... only to an authenticated
+# caller (app/node_config.py).
+_PROTECTED_GET_RE = re.compile(r"^/api/nodes/[^/]+/.")
 
 
 def _protected_get(path):
@@ -1159,6 +1161,9 @@ def build_router(app):
 
     # Self-update routes: /api/update... (app/update_api.py).
     update_api.add_routes(r, app, require_kiosk_or_login)
+    # A paired satellite's config, edited from here: /api/nodes/{name}/config...
+    # (app/node_config.py).
+    node_config.add_routes(r, app, require_kiosk_or_login)
 
     # --- UI pages -------------------------------------------------------
 

@@ -105,6 +105,19 @@ test('a rule or json entry\'s schema names a type the schema form renders (twin 
   }
 });
 
+test('roles: what a satellite uses (twin of app/registry.py lint and roles())', () => {
+  const sat = R.entries('settings', { role: 'satellite' }).map((e) => e.name);
+  assert.deepEqual(sat, ['sourceTimeout', 'node.name', 'discovery.enabled', 'discovery.port', 'discovery.every',
+    'open.command', 'server.port', 'server.maxBodyMB', 'server.allowedHosts', 'update.mode', 'update.every', 'update.prerelease']);
+  assert.deepEqual(R.roles(R.get('theme')), ['home']);
+  assert.equal(R.entries('settings', { role: 'home' }).length, R.entries('settings').length);
+  for (const e of R.entries('settings')) {
+    if (!('roles' in e)) continue;
+    assert.ok(Array.isArray(e.roles) && e.roles.length && e.roles.every((x) => ['home', 'satellite'].includes(x)), e.name);
+  }
+  for (const e of R.entries('themeVars')) assert.ok(!('roles' in e), e.name);
+});
+
 test('shared check() vectors agree with app/registry.py', () => {
   const { vectors } = JSON.parse(read('../../spec/registry-vectors.json'));
   assert.ok(vectors.length >= 40);

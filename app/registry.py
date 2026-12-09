@@ -37,6 +37,7 @@ TYPES = (
 )
 LEVELS = ("basic", "advanced")
 CHOICES = ("themes", "dashboards")  # config kinds a rule entry offers as single values
+ROLES = ("home", "satellite")  # node roles a setting may apply to (``roles``)
 BLUR_MAX_PX = 40
 
 _cache = {}  # path -> (mtime, registry)
@@ -276,6 +277,11 @@ def validate_settings(obj, reg=None):
 # --------------------------------------------------------------------------- lint
 
 
+def roles(entry):
+    """The node roles a setting applies to (``roles``; default home only)."""
+    return list(entry.get("roles") or ["home"])
+
+
 def lint(reg):
     """Structural problems in a registry (tests keep this empty)."""
     out = []
@@ -299,6 +305,19 @@ def lint(reg):
                 continue
             if "choices" in e and (t != "rule" or e["choices"] not in CHOICES):
                 bad("choices must be one of %s, on a rule entry" % ", ".join(CHOICES))
+            if "roles" in e:
+                r = e["roles"]
+                if (
+                    kind != "settings"
+                    or not isinstance(r, list)
+                    or not r
+                    or not all(x in ROLES for x in r)
+                    or len(set(r)) != len(r)
+                ):
+                    bad(
+                        "roles must be a non-empty list of %s, on a setting"
+                        % ", ".join(ROLES)
+                    )
             if "schema" in e:
                 from app import schemas  # schemas imports this module
 

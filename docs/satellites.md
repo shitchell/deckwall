@@ -553,8 +553,10 @@ the same shape, `row.state == 'needs-you' && 'state' in change.fields`, and a ch
 
 ### Secrets
 
-Set these in the satellite's secrets store (`PUT /api/secrets/{name}` with `{"value": ...}`,
-or `deckwall secret set NAME` reading stdin). Never put them in config files.
+Set these in the satellite's secrets store: once it is paired, from the home node's
+settings page ([Editing a satellite from the home node](#editing-a-satellite-from-the-home-node):
+Security → Secrets), or on the satellite with `PUT /api/secrets/{name}` and `{"value": ...}`,
+or `deckwall secret set NAME` reading stdin. Never put them in config files.
 
 | Secret | Example | Notes |
 |---|---|---|
@@ -653,7 +655,9 @@ never contains a token:
    `~/.config/systemd/user/deckwall-satellite.service`, and it sets `PY=` to pick the
    interpreter.
 3. Set the six secrets (see above). Test each source with
-   `POST /api/sources/{id}/test` on the satellite before you pair it.
+   `POST /api/sources/{id}/test` on the satellite before you pair it, or pair it first and
+   do both from the home node's settings page
+   ([Editing a satellite](#editing-a-satellite-from-the-home-node)).
 4. The node token: a satellite without one generates it on first start and `serve`
    prints it **once to stderr** (never to the log), with a ready-made
    `deckwall nodes pair ...` line. Treat that stderr as secret (see below). To replace
@@ -700,6 +704,41 @@ never contains a token:
 
 `GET /api/nodes` on the home node shows whether the satellite is `online`.
 
+## Editing a satellite from the home node
+
+A satellite has no settings page of its own. Once it is paired, the home node's
+`/settings` edits it: pick it under **Editing:** at the top of the page (or open
+`/settings#node=libre`). A banner says "Editing satellite libre", and everything you save
+goes to the satellite itself, through the home node with the node token it already holds.
+The page shows only what a satellite uses:
+
+- **Data sources**: its own sources (`config/sources/*.json` on the satellite), with the
+  same Form / JSON editor as the home's. **Test** runs the draft on the satellite, with its
+  plugins and secrets; a plugin source lists the satellite's plugins and shows their
+  options as fields. When the home has a source of the same id with `"node": "libre"`, the
+  editor says so: the home's copy passes its options to this one (links go both ways).
+- **Settings** that matter on a satellite: `sourceTimeout`, `node.name`,
+  `discovery.*`, `open.command`, `server.port`, `server.maxBodyMB`, `server.allowedHosts`
+  and `update.*` (the registry marks them `"roles": ["home", "satellite"]`), plus "Edit as
+  JSON: all settings" for the whole file. `server.port` and `server.maxBodyMB` apply when
+  the satellite restarts.
+- **Secrets**: names, set and delete (write-only, as on the home node).
+- **Updates**: its version, Check now and Update now.
+- **Recent changes** and **Undo**, of the satellite's own config.
+
+Cards, dashboards, menus, themes, gestures, photos and pairing belong to the home node and
+are not shown. From a browser other than the kiosk, saving needs a login (set a PIN on the
+home node), as other satellite writes do. If the satellite is offline the page says so;
+if it runs an older version without its own form schemas, the home's are used and the
+banner says so (fields it doesn't know are kept as they are). The routes are in
+[api.md](api.md#a-satellites-config-through-the-home-node).
+
+**Fallback, without the home node:** edit the JSON files in the satellite's data dir
+(`config/settings.json`, `config/sources/*.json`), or call its own API
+with its node token, e.g. `curl -X PATCH -H "Authorization: Bearer $TOKEN" -H
+'Content-Type: application/json' -d '{"open": {"command": [...]}}'
+http://<laptop-ip>:8090/api/config/settings`.
+
 ## Opening links on a satellite
 
 The tablet's kiosk browser can't open other sites in a new window, so a link on the
@@ -717,8 +756,10 @@ gets a 502 `could not open: …`, or it silently picks a text browser.
 
 ### On Linux: `bin/deckwall-browser`
 
-Set the satellite's `open.command` (in its `config/settings.json`, or
-`PATCH /api/config/settings` with its node token) to the bundled wrapper, using the
+Set the satellite's `open.command` (from the home node's settings page: Editing → the
+satellite → Nodes → Advanced → "Browser command", one argument per row; or, as a
+[fallback](#editing-a-satellite-from-the-home-node), in its `config/settings.json` or with
+`PATCH /api/config/settings` and its node token) to the bundled wrapper, using the
 satellite's own checkout path:
 
 ```json

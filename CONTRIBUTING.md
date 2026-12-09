@@ -65,6 +65,7 @@ app/                      server package (neutral name; never "deckwall")
   registry.py             spec/registry.json helpers (load, validate_theme_vars, validate_settings)
   expr.py rules.py template.py pick.py
   events.py scheduler.py screen.py albums.py nodes.py webhooks.py auth.py plugins.py
+  node_config.py          a paired satellite's config through the home node (/api/nodes/{name}/config...)
   schemas.py              spec/schemas/*.json loader + structural check (GET /api/schemas)
   sources/                one module per kind + actions.py; __init__.py = KINDS, run_source, redaction
   themes/*.json           built-in presets (read-only)
@@ -133,12 +134,12 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 14 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 15 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has fourteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has fifteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -154,6 +155,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `settings-forms.mjs` checks the schema-driven source form: building an `http` source with the form only, the Form / JSON tabs in step (and invalid JSON blocking the form), save and reload, Test, a plugin's OPTIONS as fields (and JSON with a note when the plugin's satellite is offline), unknown keys kept, a 422 shown on its field, and the K88's 601 px portrait width; and the shared editors: a source's `every` as rules (an invalid `when` blocking Save), `cues.enabled` as a rule with its "now" mark, saved and reloaded, and a new `gestures` rule with an action (a template keeping its leading space); and the card form: a `table` card built with the form only (a `drop` column, an `action` column, header off, a sort), a focused overlay with its own columns, Basic update cues, saved and reloaded, the `configchange` preview hook, the card rendering on a dashboard, a stack section's columns edited, and an invalid chip `when` blocking Save; and the other kinds with forms only: a dashboard (cards in order, layouts shown read-only), a menu with a dynamic `from`, a webhook (a bad `when` blocking Save), a theme's CSS, and the `server.allowedHosts` and `open.command` lists.
   - `magnify.mjs` checks card `focus`: a `magnify` card (tapped or focused over the API) is centred, keeps its shape and layout, and fits the focus box (zoom and fullscreen, and again after a rotation); `focus: false` doesn't focus; `expand` is unchanged.
 
+  - `settings-satellite.mjs` checks editing a satellite from the home's settings page, with a real satellite process: the "Editing:" selector and banner, only the satellite's groups, a satellite source built and edited with the form (its own plugin's options) and saved in the satellite's files, Test running on the satellite, `server.allowedHosts` and a secret saved on the satellite (not the home), the K88's 601 px width, and a non-kiosk write without a login refused.
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
 - **On the device:** after `scripts/deploy --adb-termux --worktree`, the Python suite runs on the tablet's Python 3.8.0 through `k88-tablet/tablet/tx`.
 

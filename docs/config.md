@@ -64,6 +64,21 @@ each problem shows on its field where the message names one (or at the top, when
 field is hidden for this kind). Fields hidden for the chosen kind that still have a value
 are listed with a Remove button. Opening another object with unsaved edits asks first.
 
+**Satellites.** With a satellite paired, **Editing:** at the top of the page picks this
+node or the satellite (the hash then starts `#node=<name>/`, e.g.
+`#node=libre/sources/weather`). A banner says "Editing satellite libre", and the page
+shows only what a satellite uses: Data sources (its own sources, with the same Form / JSON
+editor; Test runs on the satellite; the plugin list is its own), the settings marked for a
+satellite in the registry (`"roles": ["home", "satellite"]`: `sourceTimeout`,
+`node.name`, `discovery.*`, `open.command`, `server.port`, `server.maxBodyMB`,
+`server.allowedHosts`, `update.*`), its secrets, its updates, its recent changes and undo,
+and "Edit as JSON: all settings". Saves go to the satellite itself, through the home node
+([api.md](api.md#a-satellites-config-through-the-home-node)); from a browser other than
+the kiosk they need a login. When the home has a source of the same id with `node` set to
+that satellite, the editor says so: the home's copy passes its plugin options to the
+satellite's. An older satellite without its own schemas is edited with the home's forms
+(the banner says so; fields it doesn't know are kept).
+
 **Shared editors** (the schema types in [`spec/schemas/README.md`](../spec/schemas/README.md#shared-editors)):
 
 - **Rules** (a source's `every`, and the settings `theme`, `dashboard`, `cues.enabled`,

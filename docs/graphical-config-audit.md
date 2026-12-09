@@ -168,14 +168,27 @@ page (`/albums`) has no JSON.
 
 ## Satellites
 
-A satellite (`node.role: satellite`) serves no usable UI today: it answers everything
-but `/api/health` with 401 unless the request carries its node token, an API token or a
-session (`app/api.py`), so a browser can't open its `/settings`. Its own config (its
-sources and plugins, `open.command`, its settings) is edited in its data dir's JSON
-files, or over its API with a token. That is the one place config still needs JSON.
-(The `options` of a home-node source that runs on a satellite are edited on the home
-node, in the source form.) A settings editor for satellites, reached from the
-home node, is the next step of this work (separately).
+A satellite (`node.role: satellite`) serves no UI of its own: it answers everything but
+`/api/health` with 401 unless the request carries its node token, an API token or a
+session (`app/api.py`). **Covered (2026-12-09):** the home node's `/settings` edits it
+(**Editing:** at the top, `#node=<name>/...`), through a proxy that uses the home's
+stored pairing (`app/node_config.py`, [api.md](api.md#a-satellites-config-through-the-home-node)).
+With the same editors as the home's:
+
+| What on the satellite | Where in the home's settings (Editing → the satellite) |
+|---|---|
+| its sources (`config/sources/*.json`), Form / JSON, Test on the satellite, its plugins' options | Data sources (list) and Data sources → Advanced → Sources |
+| `sourceTimeout` | Data sources → Advanced |
+| `node.name`, `discovery.*`, `open.command` (a list) | Nodes → Advanced |
+| `server.port`, `server.maxBodyMB`, `server.allowedHosts` (a list), `update.*` | System (Advanced) |
+| its secrets (names, set, delete) | Security → Advanced → Secrets |
+| its update status, Check now / Update now | System → Updates |
+| its recent changes and undo; its whole settings file | System → Recent changes; System → Advanced → Edit as JSON: all settings |
+
+Which settings apply to a satellite is the registry's `roles` flag. The home-only groups
+(Appearance, Dashboards, Cards, Photos, Gestures) and panels (pairing, discovery, PIN,
+tokens, webhooks, logs) are not shown for a satellite. Hand-editing its files, or its API
+with the node token, stays as a fallback ([satellites.md](satellites.md#editing-a-satellite-from-the-home-node)).
 
 ## Advanced views kept on purpose
 

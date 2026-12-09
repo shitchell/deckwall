@@ -104,6 +104,40 @@ class StructureTest(unittest.TestCase):
         ):
             self.assertIn(needle, msgs)
 
+    def test_roles_mark_what_a_satellite_uses(self):
+        sat = [
+            n
+            for n, e in self.reg["settings"].items()
+            if "satellite" in registry.roles(e)
+        ]
+        self.assertEqual(
+            sat,
+            [
+                "sourceTimeout",
+                "node.name",
+                "discovery.enabled",
+                "discovery.port",
+                "discovery.every",
+                "open.command",
+                "server.port",
+                "server.maxBodyMB",
+                "server.allowedHosts",
+                "update.mode",
+                "update.every",
+                "update.prerelease",
+            ],
+        )
+        self.assertEqual(registry.roles(self.reg["settings"]["theme"]), ["home"])
+        bad = json.loads(json.dumps(self.reg))
+        bad["settings"]["theme"]["roles"] = ["kiosk"]
+        bad["settings"]["gestures"]["roles"] = []
+        bad["themeVars"]["--accent"]["roles"] = ["home"]
+        msgs = registry.lint(bad)
+        for name in ("settings theme", "settings gestures", "themeVars --accent"):
+            self.assertTrue(
+                any(m.startswith(name + ": roles") for m in msgs), (name, msgs)
+            )
+
     def test_rule_entries_name_their_shared_editor(self):
         schema = lambda name: self.reg["settings"][name].get("schema")
         self.assertEqual(

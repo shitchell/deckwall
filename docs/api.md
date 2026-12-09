@@ -374,6 +374,35 @@ isn't paired; **502** `{"error": "node libre unreachable: …"}` (or the node's 
 when it can't be listed. Needs a session or API token under a PIN. The source form uses
 it to show a satellite plugin's options.
 
+### A satellite's config, through the home node
+
+A satellite serves no UI, so the home's settings page edits it through these routes
+(`app/node_config.py`). Each mirrors the satellite's own route of the same name, sent
+with the stored URL and node token of paired node `{name}`:
+
+| Home node | Satellite |
+|---|---|
+| `GET /api/nodes/{name}/config` | `GET /api/config` (its plugins without `file`) |
+| `GET`, `PUT`, `PATCH /api/nodes/{name}/config/settings` | the same |
+| `POST /api/nodes/{name}/config/undo`, `GET …/config/backups` | the same |
+| `GET`, `PUT`, `DELETE /api/nodes/{name}/config/{kind}/{id}` | the same |
+| `GET /api/nodes/{name}/secrets`, `PUT`/`DELETE …/secrets/{secret}` | the same (names only; values are write-only) |
+| `POST /api/nodes/{name}/sources/{id}/test` | the same: the draft runs **on the satellite** |
+| `GET /api/nodes/{name}/schemas`, `…/registry`, `…/health` | the same (that satellite's version's) |
+
+- **404** when `{name}` isn't paired (nothing is contacted; no request picks a host).
+- GETs need a session or API token under a PIN. Writes and Test also need the kiosk on
+  this device (loopback) or a session or API token, PIN or not: else **403** `remote
+  actions need the kiosk or a login`.
+- The satellite's status and JSON body come back as they are (a **422** keeps its
+  `details`), with this node's token for it scrubbed. Its 401/403 (the token is wrong) is
+  a **502** `node libre refused this node's token (pair it again): …`; a 5xx is a **502**.
+- A route the satellite doesn't have (an older version) is a **501** `{"error": "node
+  libre has no GET /api/schemas: it runs an older version; update it", "unsupported":
+  true}`.
+- Unreachable (10 s; Test 60 s) is a **502** `{"error": "node libre unreachable: …",
+  "offline": true}`, and the node is marked offline.
+
 Sources with `"node": "<name>"` run on that satellite via its `/run`. Discovery: UDP
 broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "name",
 "role", "port"}` every `settings.discovery.every`. The discovery socket binds to

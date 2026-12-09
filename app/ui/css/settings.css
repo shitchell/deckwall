@@ -103,6 +103,61 @@ nav.rail a.active {
   margin-top: 4px;
 }
 
+/* ---- which node is edited: this one, or a paired satellite (settings.js nodeBar) ---- */
+
+.node-bar:not([hidden]),
+.node-banner:not([hidden]) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.node-bar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.node-bar select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A satellite is being edited: unmistakable, in the accent colour. */
+.node-banner {
+  padding: 10px 16px;
+  border-left: 4px solid var(--accent);
+}
+
+.node-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.node-banner-head strong {
+  color: var(--accent);
+}
+
+.node-banner-head .node-home {
+  margin-left: auto;
+}
+
+.node-banner p {
+  margin: 6px 0 0;
+}
+
+.copy-note {
+  margin: 0 0 8px;
+}
+
+/* A satellite's sources run on it: "Run on" has nothing to offer there (the value, if
+   any, is kept). */
+.editing-satellite [data-panel="sources"] .field[data-path="node"] {
+  display: none;
+}
+
 /* A group of fields (on a surface card: classes from m3.css, set by settings.js). */
 .fields {
   margin: 0 0 16px;
@@ -1139,6 +1194,10 @@ button.sf-icon-btn {
   main.settings:not([hidden]) {
     gap: 12px;
     padding-top: 0;
+  }
+
+  .node-bar:not([hidden]) {
+    padding-top: 8px;
   }
 
   .col.list {

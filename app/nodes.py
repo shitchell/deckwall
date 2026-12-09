@@ -18,6 +18,9 @@
 - ``plugins_remote(node)`` GETs the node's ``/api/plugins`` (short timeout, cached for
   ``PLUGINS_TTL``, a failure for ``PLUGINS_FAIL_TTL``), so the settings page can show a
   satellite plugin's options. File paths are dropped; option types are normalised.
+- ``forward(node, method, path, body)`` sends any request to the node with its token
+  and returns ``(status, body)`` with the token scrubbed: the home's proxy to a
+  satellite's config (``app/node_config.py``).
 
 Store and secrets reads/writes are blocking: ``pair``/``unpair``/``status`` belong in an
 executor when called from the loop. ``start``/``stop``/``run_remote``/``action_remote`` are async.
@@ -37,7 +40,7 @@ import urllib.request
 
 from app.config import check_id, node_token_secret, parse_duration
 from app.plugins import normalize_options
-from app.sources import SourceError
+from app.sources import Redactor, SourceError
 from app.sources.http import ERROR_BODY_CHARS, MAX_RESPONSE_BYTES
 
 log = logging.getLogger(__name__)
@@ -533,3 +536,57 @@ class Nodes:
     async def open_remote(self, node, url):
         """Ask paired node ``node`` to open ``url`` in its desktop browser."""
         await self._post(node, "/api/open", {"url": url})
+
+    # --- config proxy (the home's settings page editing a satellite) -----
+
+    def _forward_blocking(self, node, method, path, body, timeout):
+        """``method`` ``path`` on paired ``node`` with its token and the raw JSON
+        ``body`` (bytes or None). Returns ``(status, obj, token)``: ``status`` 0 when
+        the node can't be reached (``obj = {"error": reason}``), else its HTTP status
+        and decoded JSON body (``None`` when it isn't JSON). Blocking."""
+        info = self.paired().get(node)
+        if info is None:
+            raise KeyError(node)
+        token = self.store.secrets.get(node_token_secret(node))
+        headers = {"Accept": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(
+            info["url"].rstrip("/") + path, data=body, headers=headers, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                status, raw = resp.status, resp.read(MAX_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as e:
+            status, raw = e.code, e.read(1 << 20)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            reason = getattr(e, "reason", None) or e
+            return 0, {"error": "node %s unreachable: %s" % (node, reason)}, token
+        if len(raw) > MAX_RESPONSE_BYTES:
+            return status, {"error": "node %s: response too large" % node}, token
+        try:
+            obj = json.loads(raw.decode("utf-8")) if raw else None
+        except (ValueError, UnicodeDecodeError):
+            obj = None
+        return status, obj, token
+
+    async def forward(self, node, method, path, body=None, timeout=10.0):
+        """Send ``method`` ``path`` (``/api/...``) to paired ``node`` as the home does
+        for runs (its stored URL and token only), tracking online state. Returns
+        ``(status, obj)`` as ``_forward_blocking``, with this node's token for it
+        scrubbed from ``obj``. Raises ``KeyError`` for a node that isn't paired."""
+        loop = asyncio.get_running_loop()
+        status, obj, token = await loop.run_in_executor(
+            self._pool, self._forward_blocking, node, method, path, body, timeout
+        )
+        if status == 0:
+            self.mark_failed(node)
+        else:
+            self.mark_seen(node)
+        if token:
+            red = Redactor(lambda _name: token)
+            red("token")
+            obj = red.scrub(obj)
+        return status, obj
