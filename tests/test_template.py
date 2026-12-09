@@ -18,6 +18,7 @@ FNS = {
     "render": template.render,
     "render_value": template.render_value,
     "render_obj": template.render_obj,
+    "check": template.check,
 }
 
 

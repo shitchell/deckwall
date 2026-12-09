@@ -59,6 +59,21 @@ class SchemaFilesTest(unittest.TestCase):
         self.assertEqual(src["fields"]["timeout"]["type"], "duration")
         self.assertEqual(src["fields"]["node"]["type"], "node")
 
+    def test_sources_use_the_shared_editors(self):
+        src = schemas.load()["sources"]
+        v = src["variants"]
+        self.assertEqual(
+            v["http"]["fields"]["request"]["fields"]["url"]["type"], "template"
+        )
+        headers = v["http"]["fields"]["request"]["fields"]["headers"]
+        self.assertEqual(headers["value"]["type"], "template")
+        self.assertEqual(v["command"]["fields"]["cmd"]["type"], "template")
+        self.assertEqual(v["file"]["fields"]["path"]["type"], "template")
+        self.assertEqual(v["merge"]["fields"]["sort"]["type"], "sort")
+        self.assertEqual(src["fields"]["actions"]["value"]["type"], "sourceAction")
+        self.assertEqual(src["fields"]["every"]["of"]["type"], "duration")
+        self.assertNotIn('"todo"', json.dumps(src))
+
 
 class CheckerTest(unittest.TestCase):
     def problems(self, schema):
@@ -79,6 +94,18 @@ class CheckerTest(unittest.TestCase):
                         "d": {"type": "list", "item": {"type": "node"}},
                         "e": {"type": "map", "value": {"type": "json"}},
                         "f": {"type": "rule", "of": {"type": "duration"}},
+                        "g": {"type": "rule", "of": {"type": "theme"}},
+                        "h": {"type": "expr"},
+                        "i": {"type": "template", "placeholder": "{{x}}"},
+                        "j": {"type": "mergeRule"},
+                        "k": {"type": "action"},
+                        "l": {"type": "gesture"},
+                        "m": {"type": "icon"},
+                        "n": {"type": "sort"},
+                        "o": {"type": "sourceAction"},
+                        "p": {"type": "dashboard"},
+                        "q": {"type": "card"},
+                        "r": {"type": "menu"},
                     },
                 }
             ),

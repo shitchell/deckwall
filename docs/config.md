@@ -62,9 +62,34 @@ field shows a rejected edit (invalid JSON, a number out of range), Save and Test
 and name the field, rather than send the old value. When the server refuses a save,
 each problem shows on its field where the message names one (or at the top, when that
 field is hidden for this kind). Fields hidden for the chosen kind that still have a value
-are listed with a Remove button. Opening another object with unsaved edits asks first. Fields
-that will get their own editors later (rules, templates, actions, `sort`) are a plain
-text or JSON field for now.
+are listed with a Remove button. Opening another object with unsaved edits asks first.
+
+**Shared editors** (the schema types in [`spec/schemas/README.md`](../spec/schemas/README.md#shared-editors)):
+
+- **Rules** (a source's `every`, and the settings `theme`, `dashboard`, `cues.enabled`,
+  `sourceEvery`): a plain value is its own control with **Add rule…**. Rules are rows of a
+  **When** and a **Value**; the last matching row wins, and the row that applies right now
+  (in this browser's context) is marked **now**. Rows can be added, removed and
+  reordered; **Use a single value** goes back to one value.
+- **Style rules** (`menuIcon.style`): rows of a When and CSS properties or theme
+  `--variables` (picked from a list, or typed); every matching row is marked now.
+- **When** fields are checked as you type (a parse error shows at once and blocks Save,
+  naming the field) and show `now: true/false`; "Keys you can use" lists the context keys.
+- **Templates** (an http source's URL and header values, `cmd`, `path`, action URLs and
+  toasts) keep their spaces, flag an unknown filter or an unclosed `{{`, and preview the
+  result (secrets show as `‹secret:NAME›`).
+- **Gesture rules** (`gestures`): rows of a gesture (type, direction, starting zone,
+  fingers), a When with an **Add a condition…** list (on a card, nothing focused, from an
+  edge…) and what it **does**.
+- **Actions** (a gesture's `do`): pick one of the [actions](#gestures-and-actions) and fill
+  in its fields, or **Several actions…** for a list run in order. A source's `actions`
+  pick built-in, HTTP request or plugin action.
+- **Sort** (a merge source's `sort`): keys of By, Descending and Compare as.
+
+A rule setting with an editor saves with its own **Save** (and **Revert**), so a rule is
+never saved half-built; the other settings still save as you leave the field. The
+"why?" view stays next to rule settings: it also says when something overrides the rule
+(a held manual dashboard, a dashboard's own theme).
 
 ## Sources
 

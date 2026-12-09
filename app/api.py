@@ -39,9 +39,21 @@ import urllib.parse
 from app import VERSION, expr, registry, schemas
 from app.albums import AlbumError, is_photo
 from app.auth import COOKIE
-from app.config import KINDS, ReadOnlyError, ValidationError, validate
+from app.config import (
+    KINDS,
+    ReadOnlyError,
+    ValidationError,
+    node_token_secret,
+    validate,
+)
 from app.httpd import SSE, HTTPError, Response, Router, content_disposition
-from app.sources import SourceError, run_source as run_src, test_source, timeout_of
+from app.sources import (
+    Redactor,
+    SourceError,
+    run_source as run_src,
+    test_source,
+    timeout_of,
+)
 from app.scheduler import is_local_node
 from app.sources.actions import invoke
 from app import update_api
@@ -620,7 +632,32 @@ def build_router(app):
             src = draft
         else:
             src = await source_or_404(id)
+        node = src.get("node")
+        if not is_local_node(node, await run(app.settings)):
+            # The satellite holds the plugin and credentials: dry-run it there.
+            require_kiosk_or_login(req)
+            return Response.json(json_safe(await test_on_node(node, id, src)))
         return Response.json(json_safe(await test_source(src, app.source_ctx)))
+
+    async def test_on_node(node, id, src):
+        """``test_source`` on paired ``node``; a node that can't run it is an error in
+        the result (as a failed fetch is), never a 5xx. The node scrubs its secrets;
+        this node's token for it is scrubbed here too."""
+        t0 = time.monotonic()
+        try:
+            r = await app.nodes.test_remote(node, id, src)
+        except SourceError as e:
+            r = {"error": str(e)}
+        out = {k: r.get(k) for k in ("raw", "picked", "error")}
+        ms = r.get("ms")
+        ok_ms = isinstance(ms, (int, float)) and not isinstance(ms, bool)
+        out["ms"] = ms if ok_ms else round((time.monotonic() - t0) * 1000, 1)
+        out["truncated"] = r.get("truncated") is True
+        if out["error"] is not None and not isinstance(out["error"], str):
+            out["error"] = str(out["error"])
+        red = Redactor(app.store.secrets.get)
+        red(node_token_secret(node))
+        return red.scrub(out)
 
     async def refresh_entry(id):
         try:

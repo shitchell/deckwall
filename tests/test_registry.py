@@ -104,6 +104,24 @@ class StructureTest(unittest.TestCase):
         ):
             self.assertIn(needle, msgs)
 
+    def test_rule_entries_name_their_shared_editor(self):
+        schema = lambda name: self.reg["settings"][name].get("schema")
+        self.assertEqual(
+            schema("cues.enabled"), {"type": "rule", "of": {"type": "bool"}}
+        )
+        self.assertEqual(schema("theme")["of"]["type"], "theme")
+        self.assertEqual(schema("dashboard")["of"]["type"], "dashboard")
+        self.assertEqual(schema("sourceEvery")["of"]["type"], "duration")
+        self.assertEqual(schema("menuIcon.style"), {"type": "mergeRule"})
+        self.assertEqual(schema("gestures"), {"type": "gesture"})
+        bad = json.loads(json.dumps(self.reg))
+        bad["settings"]["gestures"]["schema"] = {"type": "gesture", "lable": "x"}
+        bad["settings"]["longPressMs"]["schema"] = {"type": "rule"}
+        msgs = " ".join(registry.lint(bad))
+        self.assertIn("gestures: schema", msgs)
+        self.assertIn("lable", msgs)
+        self.assertIn("longPressMs: schema is only for rule entries", msgs)
+
     def test_entries_carry_name_and_kind(self):
         e = self.reg["themeVars"]["--card-bg"]
         self.assertEqual((e["name"], e["kind"]), ("--card-bg", "themeVars"))

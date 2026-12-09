@@ -416,6 +416,14 @@ class Nodes:
         result = await self._post(node, path, {"args": args or {}, "item": item})
         return result.get("result")
 
+    async def test_remote(self, node, src_id, draft):
+        """Dry-run source ``draft`` on paired node ``node`` (``POST
+        /api/sources/{id}/test`` there): its ``{raw, picked, error, ms, truncated}``,
+        scrubbed of that node's secrets by the node. The draft runs as sent, with the
+        node's own secrets and plugins; its ``node`` key is dropped so it runs there."""
+        body = {k: v for k, v in draft.items() if k != "node"}
+        return await self._post(node, self._source_path(src_id, "test"), body)
+
     def _get_plugins_blocking(self, node):
         """GET ``/api/plugins`` on ``node``: ``(kind, result)`` as ``_post_blocking``."""
         info = self.paired().get(node)

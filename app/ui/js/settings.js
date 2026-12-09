@@ -6,7 +6,10 @@
 // kinds with a spec/schemas file, else JSON) with inline 422 details, the source
 // Test panel, secrets (write-only), PIN and tokens, nodes, webhooks, the stored-settings
 // JSON, backups and undo, logs and plugins. "why?" (rules.explain against the client
-// context from store.js) sits next to every rule-type setting.
+// context from store.js) sits next to every rule-type setting. A rule-type setting whose
+// registry entry names a `schema` (cues.enabled, theme, dashboard, sourceEvery,
+// menuIcon.style, gestures) is edited with the shared editors (schemaField) and saved
+// with its own Save button; the others save on commit.
 // A setting saves on commit (change/blur) via PATCH /api/config/settings with the dotted
 // key expanded; a toast offers Undo (POST /api/config/undo).
 // Each section carries data-state: loading | ready | error.
@@ -18,7 +21,7 @@
 // Also exports the small DOM/login helpers albums.js shares.
 import { getJSON, send } from './api.js';
 import * as registry from './registry.js';
-import { schemaForm } from './schemaform.js';
+import { schemaForm, schemaField } from './schemaform.js';
 import { explain, matching, resolve_value } from './rules.js';
 import { store } from './store.js';
 import { compileBasic, SOUNDS, HIGHLIGHT_STYLES, DEFAULT_HIGHLIGHT_STYLE, DEFAULT_HIGHLIGHT_FOR } from './cues/rules.js';
@@ -359,7 +362,11 @@ function kindPanel(kind) {
 // Satellites' plugin lists for the source form: node -> list | {error} | Promise.
 const pluginLists = new Map();
 
-/** The pickers' choices for a schema form (see schemaform.js "context"). */
+/**
+ * The pickers' choices for a schema form (see schemaform.js "context"), the `when`
+ * context for the "now" marks (this browser's store.context()) and a template sample
+ * ({now, source: {id}}, as a source's templates get).
+ */
 export function formContext(config, id, albums) {
   const paired = store.get('nodes')?.paired || [];
   const opts = (names) => names.map((n) => ({ value: n, label: n }));
@@ -367,6 +374,12 @@ export function formContext(config, id, albums) {
     nodes: paired.map((n) => ({ value: n.name, label: n.online ? n.name : `${n.name} (offline)` })),
     sources: opts(Object.keys(config.sources || {}).filter((s) => s !== id).sort()),
     albums: Array.isArray(albums) ? opts(albums.map((a) => a.name)) : null,
+    dashboards: choiceList(config.dashboards),
+    themes: choiceList(config.themes),
+    cards: choiceList(config.cards),
+    menus: choiceList(config.menus),
+    whenContext: () => store.context(),
+    templateSample: () => ({ now: Date.now() / 1000, source: { id } }),
     plugins(node) {
       if (!node || node === 'home' || node === page.nodeName) return config.plugins || []; // this node
       if (!paired.some((n) => n.name === node)) return { error: 'not a paired node' };
@@ -1235,7 +1248,7 @@ function choiceList(objs) {
 
 /** Show (or clear) a save problem in the field's own error line. */
 function fieldProblem(field, err) {
-  const box = field.querySelector('.field-error');
+  const box = field.errorLine || field.querySelector('.field-error');
   const msg = !err ? '' : Array.isArray(err.details) && err.details.length ? err.details.map(String).join('; ') : err.message || String(err);
   box.textContent = msg;
   box.hidden = !msg;
@@ -1310,17 +1323,72 @@ function saveSetting(entry, value, field) {
       for (const box of visibleSection()?.querySelectorAll('.panel[data-loaded]') || []) {
         if (['settings', 'backups'].includes(box.dataset.panel)) load(box);
       }
+      return true;
     } catch (err) {
       fieldProblem(field, err);
       flash(`${entry.label}: not saved`, true);
+      return false;
     }
   });
 }
 
-/** One registry setting: the shared control, plus "why?" for its rule specs. */
+/**
+ * A rule-type setting with a registry `schema`: the shared editor (schemaField) with
+ * Save and Revert. Structured edits (add a row, then fill it) save together, never
+ * half-built. setValue() (refreshFields) leaves unsaved edits alone.
+ */
+function schemaSetting(entry) {
+  const config = store.get('config') || {};
+  // UI-side templates (a toast, an open URL) render with the `when` context.
+  const context = { ...formContext(config, null, null), templateSample: () => store.context() };
+  const value = getPath(page.effective, entry.name);
+  let saved = JSON.stringify(value ?? null);
+  const field = h('div', {
+    class: `field field-rule field-schema field-schema-${entry.schema.type}`, 'data-name': entry.name, 'data-level': entry.level,
+  });
+  field.errorLine = h('div', { class: 'field-error setting-error', role: 'alert', hidden: true });
+  let sf = null;
+  const dirty = () => JSON.stringify(sf.value() ?? null) !== saved || sf.invalid().length > 0;
+  const saveBtn = h('button', { type: 'button', class: 'save setting-save', text: 'Save', disabled: true, 'aria-label': `Save ${entry.label}` });
+  const revertBtn = h('button', { type: 'button', class: 'setting-revert', text: 'Revert', disabled: true, 'aria-label': `Revert ${entry.label}` });
+  const sync = () => {
+    const d = dirty();
+    saveBtn.disabled = !d;
+    revertBtn.disabled = !d;
+    field.classList.toggle('dirty', d);
+  };
+  sf = schemaField({ ...entry.schema, label: entry.label, help: entry.help }, value, { context, onChange: sync });
+  saveBtn.addEventListener('click', async () => {
+    const bad = sf.invalid();
+    if (bad.length) {
+      fieldProblem(field, new Error(`Fix ${bad.map((b) => b.label).join(', ')} first: ${bad.map((b) => b.problem).join('; ')}`));
+      return;
+    }
+    const v = sf.value();
+    if (await saveSetting(entry, v === undefined ? null : v, field)) {
+      saved = JSON.stringify(v ?? null);
+      sync();
+    }
+  });
+  revertBtn.addEventListener('click', () => {
+    sf.setValue(JSON.parse(saved) ?? undefined);
+    fieldProblem(field, null);
+    sync();
+  });
+  field.setValue = (v) => {
+    if (dirty()) return; // unsaved edits win over a refresh
+    saved = JSON.stringify(v ?? null);
+    sf.setValue(v);
+    sync();
+  };
+  field.append(h('div', { class: 'field-input' }, sf.el, h('div', { class: 'row setting-tools' }, saveBtn, revertBtn)), field.errorLine);
+  return field;
+}
+
+/** One registry setting: the shared control (or editor), plus "why?" for its rule specs. */
 function settingField(entry, specs) {
   const opts = entry.choices ? { choices: choiceList(store.get('config')?.[entry.choices]) } : {};
-  const field = registry.control(entry, getPath(page.effective, entry.name), (v, { final }) => {
+  const field = entry.schema ? schemaSetting(entry) : registry.control(entry, getPath(page.effective, entry.name), (v, { final }) => {
     if (final) saveSetting(entry, v, field);
   }, opts);
   const mine = whyFor(entry, specs);

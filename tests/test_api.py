@@ -1017,6 +1017,89 @@ class SatelliteTest(unittest.TestCase):
         self.assertGreater(checked, 40)
 
 
+class SourceTestForwardingTest(unittest.TestCase):
+    """POST /api/sources/{id}/test of a source with a satellite `node` runs on that node."""
+
+    def setUp(self):
+        self.sat = TestServer(
+            role="satellite",
+            settings={"node": {"name": "libre"}},
+            files={"plugins/echo.py": ECHO_PLUGIN},
+        )
+        self.sat_closed = False
+        self.addCleanup(lambda: self.sat_closed or self.sat.close())
+        self.token = self.sat.app.generated_node_token
+        self.bearer = {"Authorization": "Bearer " + self.token}
+        self.home = TestServer()
+        self.addCleanup(self.home.close)
+        pair = {"name": "libre", "url": self.sat.url, "token": self.token}
+        self.assertEqual(self.home.request("POST", "/api/nodes/pair", pair)[0], 201)
+
+    def dry_run(self, id, body=None, headers=None):
+        return self.home.request(
+            "POST", "/api/sources/%s/test" % id, body or {}, headers=headers
+        )
+
+    def test_a_draft_runs_on_its_node_with_the_nodes_plugins(self):
+        draft = {"kind": "plugin", "plugin": "echo", "options": {"jql": "mine"}}
+        draft["node"] = "libre"
+        draft["pick"] = "$.jql"
+        status, _, body = self.dry_run("jira", draft)
+        self.assertEqual(status, 200, body)
+        self.assertIsNone(body["error"], body)
+        self.assertEqual(body["raw"], {"jql": "mine"})
+        self.assertEqual(body["picked"], "mine")
+        self.assertEqual(set(body), {"raw", "picked", "error", "ms", "truncated"})
+        self.assertNotIn(self.token, json.dumps(body))
+        # Locally, the home node has no such plugin.
+        del draft["node"]
+        status, _, body = self.dry_run("jira", draft)
+        self.assertEqual(status, 200, body)
+        self.assertIn("echo", body["error"])
+
+    def test_a_saved_source_with_a_node_runs_there(self):
+        src = {"id": "j", "kind": "plugin", "plugin": "echo", "node": "libre"}
+        self.assertEqual(self.home.request("PUT", "/api/config/sources/j", src)[0], 200)
+        status, _, body = self.dry_run("j")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["raw"], {})
+
+    def test_the_nodes_secrets_are_scrubbed(self):
+        self.sat.request(
+            "PUT", "/api/secrets/tok", {"value": "s3cr3t-v4lue"}, headers=self.bearer
+        )
+        draft = {"kind": "command", "cmd": "echo {{secret:tok}}", "node": "libre"}
+        status, _, body = self.dry_run("c", draft)
+        self.assertEqual(status, 200, body)
+        self.assertIsNone(body["error"], body)
+        self.assertNotIn("s3cr3t-v4lue", json.dumps(body))
+        self.assertIn("[secret]", body["raw"])  # the mask
+
+    def test_an_invalid_draft_is_refused_here_and_an_offline_node_is_an_error(self):
+        status, _, body = self.dry_run("x", {"kind": "plugin", "node": "libre"})
+        self.assertEqual(status, 422, body)
+        self.sat.close()
+        self.sat_closed = True
+        draft = {"kind": "plugin", "plugin": "echo", "node": "libre"}
+        status, _, body = self.dry_run("x", draft)
+        self.assertEqual(status, 200, body)
+        self.assertIn("unreachable", body["error"])
+        self.assertIsNone(body["raw"])
+        self.assertNotIn(self.token, json.dumps(body))
+        status, _, body = self.dry_run("x", dict(draft, node="ghost"))
+        self.assertEqual(status, 200, body)
+        self.assertIn("not paired", body["error"])
+
+    def test_forwarding_needs_the_kiosk_or_a_login(self):
+        draft = {"kind": "plugin", "plugin": "echo", "node": "libre"}
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            status, _, body = self.dry_run("x", draft)
+            self.assertEqual(status, 403, body)
+            # a local test is not a satellite run
+            status, _, body = self.dry_run("y", {"kind": "static", "value": 1})
+            self.assertEqual(status, 200, body)
+
+
 class RemoteWriteGuardTest(unittest.TestCase):
     """Satellite writes and browser launches need the kiosk (loopback) or a login."""
 

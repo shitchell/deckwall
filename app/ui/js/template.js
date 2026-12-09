@@ -528,4 +528,27 @@ export function render_obj(obj, ctx) {
   return render_value(obj, ctx);
 }
 
+/**
+ * Problems in template `tpl` ([] when fine): what render() would silently drop, i.e. a
+ * tag it can't parse, an unknown filter, a round/fixed argument that isn't a whole
+ * number, and an unclosed "{{". Twin of check() in app/template.py; vectors "fn": "check".
+ */
+export function check(tpl) {
+  if (typeof tpl !== 'string') return [];
+  const out = [];
+  for (const m of tpl.matchAll(TAG_RE)) {
+    const parsed = parseTag(m[1]);
+    if (!parsed) {
+      out.push(`invalid tag {{${m[1].trim()}}}`);
+      continue;
+    }
+    for (const [name, arg] of parsed.filters) {
+      if (!Object.prototype.hasOwnProperty.call(FILTERS, name)) out.push(`unknown filter "${name}"`);
+      else if (INT_ARG_FILTERS.includes(name) && arg !== null && !INT_ARG_RE.test(arg)) out.push(`${name} needs a whole-number argument`);
+    }
+  }
+  if (tpl.replace(TAG_RE, '').includes('{{')) out.push('unclosed "{{"');
+  return out;
+}
+
 export { render_value as renderValue, render_obj as renderObj };

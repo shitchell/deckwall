@@ -370,9 +370,9 @@ async function main() {
 
     await goSection(st, 'dashboards');
     const dashField = await st.$eval('section[data-section="dashboards"] .field[data-name="dashboard"]', (f) => ({
-      basic: !f.closest('details'), choices: !!f.querySelector('button.field-mode'),
+      basic: !f.closest('details'), choices: !!f.querySelector('button.sf-add-rule, .sf-rule-row'),
     }));
-    check(dashField.basic && dashField.choices, `the basic "dashboard" setting gets the dashboard choices (${JSON.stringify(dashField)})`);
+    check(dashField.basic && dashField.choices, `the basic "dashboard" setting gets the rule editor (${JSON.stringify(dashField)})`);
     await st.click('[data-rule="dashboard"] button.why');
     const dnote = await st.textContent('[data-rule="dashboard"] .note');
     check(/manually/.test(dnote) && /"main"/.test(dnote), 'dashboard "why?" says the held manual dashboard overrides the rule');

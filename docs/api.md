@@ -155,8 +155,14 @@ unsaved draft (`id` defaults to the path id; an invalid draft → 422):
 ```json
 {"raw": {"a": [1, 2]}, "picked": 2, "error": null, "ms": 0.4, "truncated": false}
 ```
-Secrets resolved during the test are scrubbed from the result. Tests run locally, even
-for a source whose `node` is a satellite.
+Secrets resolved during the test are scrubbed from the result. A source (saved or
+draft) whose `node` names a paired satellite is tested **on that satellite**: the home
+node forwards it, without `node`, to the satellite's own `POST /api/sources/{id}/test`
+with the node token, so it runs with the satellite's plugins and secrets (the satellite
+scrubs them; the home node also scrubs its token for that node). The draft runs as sent;
+the satellite's saved copy isn't merged in. A satellite that is unreachable, unpaired or
+refuses the draft gives a normal result with `error` set (never a 5xx). Like the other
+satellite writes, forwarding needs the kiosk (loopback) or a login/API token, else 403.
 
 `POST /api/sources/{id}/refresh` → runs it now (joining an in-flight run) and returns the
 cache entry `{"value", "at", "checked", "state": "ok"|"error", "error", "ms"}` (404 if

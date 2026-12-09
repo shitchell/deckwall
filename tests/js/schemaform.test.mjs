@@ -199,22 +199,21 @@ test('showIf hides a field while its expression is false, without re-rendering',
   assert.equal(b.hidden, false); // the same element: no re-render
 });
 
-test('rule with `of`: a plain value gets its own control; "Use rules…" swaps to JSON and back', () => {
+test('rule with `of`: a plain value gets its own control; "Add rule…" makes rule rows (editors.js), and back', () => {
   const { root, last } = make(SRC, { kind: 'http', every: '30s' });
   const every = () => byPath(root, 'every');
   const f = walk(every(), (e) => e.classList?.contains('field'))[0];
   assert.ok(f.classList.contains('field-duration'));
   assert.equal(q(f, '.field-text').value, '30s');
-  fire(button(every(), '.sf-mode'), 'click');
-  assert.deepEqual(last().every, ['30s']);
-  const ta = q(every(), 'textarea');
-  ta.value = JSON.stringify(['10s', { when: 'client.screen_on == false', value: '10m' }]);
-  fire(ta, 'change');
-  assert.deepEqual(last().every, ['10s', { when: 'client.screen_on == false', value: '10m' }]);
-  fire(button(every(), '.sf-mode'), 'click'); // "Use a single value": the first plain value
-  assert.equal(last().every, '10s');
+  fire(button(every(), '.sf-add-rule'), 'click');
+  assert.deepEqual(last().every, ['30s', { value: '30s' }]);
+  setText(byPath(root, 'every[1].when'), 'screen.on == false');
+  setText(byPath(root, 'every[1].value'), '10m');
+  assert.deepEqual(last().every, ['30s', { when: 'screen.on == false', value: '10m' }]);
+  fire(button(every(), '.sf-single'), 'click'); // "Use a single value": the first plain value
+  assert.equal(last().every, '30s');
   const g = make(SRC, { kind: 'http', every: ['5s'] });
-  assert.ok(q(byPath(g.root, 'every'), 'textarea'), 'a rule list opens as JSON');
+  assert.equal(walk(byPath(g.root, 'every'), (e) => e.classList?.contains('sf-rule-row')).length, 1, 'a rule list opens as rows');
 });
 
 test('map: add, rename and remove free keys', () => {
@@ -546,10 +545,12 @@ test('a map-key rename during a pointer press re-renders after the click, not be
 const SCHEMA_DIR = new URL('../../spec/schemas/', import.meta.url);
 const schemaFiles = readdirSync(SCHEMA_DIR).filter((f) => f.endsWith('.json'));
 
-// The same checks as app/schemas.py check(): known types, levels and todo; allowed keys
+// The same checks as app/schemas.py check(): known types and levels; allowed keys
 // per type; every structure has its keys; select defaults among the options; showIf
 // parses and names only keys of its object; pluginOptions.plugin names a sibling.
-const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'todo', 'default', '$comment'];
+const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'default', '$comment'];
+const RULE_OF = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'json', 'string',
+  'node', 'plugin', 'source', 'album', 'dashboard', 'theme', 'card', 'menu', 'template', 'icon', 'expr'];
 const TYPE_KEYS = {
   select: ['options'], font: ['options'], number: ['min', 'max', 'step', 'unit'], size: ['units', 'min', 'max', 'step'],
   rule: ['of', 'choices'], object: ['fields'], list: ['item', 'addLabel'], map: ['value', 'keyLabel'],
@@ -572,7 +573,6 @@ function problems(node, where = '$', siblings = new Set(), out = []) {
   const allowed = [...COMMON_KEYS, ...(TYPE_KEYS[t] || [])];
   for (const k of Object.keys(node)) if (!allowed.includes(k)) out.push(`${where}: unknown key '${k}'`);
   if (node.level !== undefined && !['basic', 'advanced'].includes(node.level)) out.push(`${where}: level`);
-  if (node.todo !== undefined && node.todo !== 'phase2') out.push(`${where}: todo`);
   if (node.showIf !== undefined) {
     try {
       for (const name of exprRoots(parse(node.showIf))) if (!siblings.has(name)) out.push(`${where}: showIf names unknown key '${name}'`);
@@ -608,7 +608,8 @@ function problems(node, where = '$', siblings = new Set(), out = []) {
     if (typeof node.plugin !== 'string') out.push(`${where}: plugin`);
     else if (!siblings.has(node.plugin)) out.push(`${where}: plugin names no sibling '${node.plugin}'`);
   } else if (t === 'rule' && node.of) {
-    problems(node.of, `${where}<of>`, siblings, out);
+    if (!node.of || !RULE_OF.includes(node.of.type)) out.push(`${where}: of must be a leaf schema`);
+    else problems(node.of, `${where}<of>`, siblings, out);
   }
   return out;
 }
@@ -633,6 +634,8 @@ test('the schema checks catch typos and dangling names', () => {
     [obj({ o: { type: 'pluginOptions', plugin: 'plugn' } }), "no sibling 'plugn'"],
     [obj({ a: { type: 'string', showIf: "knd == 'x'" } }), "unknown key 'knd'"],
     [obj({ a: { type: 'nope' } }), 'unknown type'],
+    [obj({ a: { type: 'string', todo: 'phase2' } }), "unknown key 'todo'"],
+    [obj({ a: { type: 'rule', of: { type: 'list', item: { type: 'string' } } } }), 'of must be a leaf schema'],
   ];
   for (const [schema, want] of cases) assert.match(problems(schema).join('; '), new RegExp(want.replace(/[()[\]{}]/g, '\\$&')), JSON.stringify(schema));
 });

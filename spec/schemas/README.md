@@ -22,13 +22,14 @@ Every node has a `type`. These keys work on any node:
 | `rerender` | `true`: re-render the form when this field changes (other fields depend on it) |
 | `placeholder` | the input's placeholder text |
 | `nullable` | `true`: `null` is a value; otherwise an emptied field removes its key (a string whose `default` is non-empty keeps `""`) |
-| `todo` | `"phase2"`: a stand-in until the Phase 2 widget exists |
 | `default` | the value shown while the key is unset (a select's must be one of its options) |
 | `$comment` | ignored |
 
 No other keys are allowed (a typo like `lable` or `showif` fails the checks), except
 each type's own: `options` (`select`, `font`), `min`/`max`/`step`/`unit` (`number`),
 `units`/`min`/`max`/`step` (`size`), `of`/`choices` (`rule`) and the structural keys below.
+A registry entry of type `rule` may carry a `schema` (one node of this format) naming the
+shared editor the settings page uses for it (`spec/registry.json`).
 
 ### Leaves
 
@@ -37,8 +38,7 @@ The registry's types, rendered by `registry.control()` with the same fields (`de
 `font`, `image`, `blur`, `number`, `select`, `bool`, `duration`, `rule`, `json`, `string`.
 
 - `duration` is a number of seconds or `"500ms"`/`"30s"`/`"10m"`/`"1h"`.
-- `rule` is a plain value or a rule list. With `of: <leaf>` the plain value gets that
-  leaf's control and a "Use rules…" button; a list shows as JSON.
+- `rule`: see [shared editors](#shared-editors).
 - `json` is the last resort, never for a required path when anything else fits. An
   unset one with no `default` is an empty box.
 - A value that doesn't fit its leaf (a list where a string is expected) is shown as JSON
@@ -46,10 +46,33 @@ The registry's types, rendered by `registry.control()` with the same fields (`de
 
 ### Pickers
 
-Leaves whose choices come from the running system (`context.choices` in the renderer):
+Leaves whose choices come from the running system (the renderer's `context`):
 `node` (paired nodes, plus "This node" = no key), `plugin` (the plugins of the node in the
-root object's `node`), `source` (source ids), `album` (album names). With no choices
-loaded they fall back to a text input.
+root object's `node`), `source` (source ids), `album` (album names), `dashboard`, `theme`,
+`card` and `menu` (those config ids). With no choices loaded they fall back to a text
+input. `icon` is under [shared editors](#shared-editors).
+
+### Shared editors
+
+Widgets for the parts a plain control can't edit (`app/ui/js/editors.js`). Each takes
+part in the form's `invalid()` (a rejected edit blocks Save, naming the field), and the
+"now" marks test against the form's `context.whenContext` (the settings page passes this
+browser's `when` context; without one they don't show).
+
+| type | value | the editor |
+|---|---|---|
+| `expr` | a `when` string (`""`/unset = always) | a text field parsed with `expr.parse` on every keystroke (the error shows at once), a "now: true/false" mark, a "keys you can use" hint |
+| `template` | a `{{…}}` string, never trimmed | a text field checked with `template.check` (an unknown filter, a bad tag, an unclosed `{{`), and a preview line rendered against `context.templateSample` (secrets show as `‹secret:NAME›`) |
+| `rule` | a value rule spec: a plain value, or a list of plain values, `{when?, value}` and `{when?, ...keys}` objects | a plain value is its `of` leaf's control plus "Add rule…"; a list is rows of a `when` (`expr`) and a value (`of`; `{when, ...keys}` rows as JSON), with add, remove, reorder, a "now" mark on the row that wins (`rules.explain`) and "Use a single value". `of` may be any leaf, picker, `template`, `icon` or `expr`; without it values are JSON |
+| `mergeRule` | a merge rule spec: an object, or a list of `{when?, prop: value, ...}` (or `{when?, value: {...}}`) | rows of a `when` and CSS properties / `--variables`: a property picker (the registry's theme variables plus common CSS properties, or any name) and a value (a theme variable gets its registry control, anything else text). Every matching row is marked "now" |
+| `action` | a `do`: a string action, an object action, or a list run in order | a kind select (every action of `actions.js`, kept in step by `tests/js/editors.test.mjs`), then that kind's fields (`open`'s URL and `in`, `action`'s name, `args` as a map of templates and `toast`, `set`'s keys and `for`, …); "Several actions…" makes a list. An unknown object shows as JSON |
+| `sourceAction` | a source's action: `{builtin}`, a request `{url, method?, headers?, body?}` or `{plugin}`, each with an optional `refresh` | a kind select, then that kind's fields |
+| `gesture` | gesture rules: a list of `{gesture, when?, do}` | rows of the gesture (type; direction for swipe and circle; starting zone; fingers for swipe; `"tap"` stays a string when nothing else is set), a `when` with an "Add a condition…" list (on a card, nothing focused, from an edge, …) and the `do` (`action`) |
+| `icon` | a string | a text field (any text works, e.g. an emoji) and a grid of the built-in icons |
+| `sort` | `{by, desc?, as?}` or a list of them (`spec/sort.md`) | one key's fields, or rows of them; "Add another key" makes a list |
+
+Every untouched value is kept exactly; an edit writes the shape the docs use (a new rule
+row is `{value}` until a `when` is typed, and `when` is then its first key).
 
 ### Structure
 
@@ -83,4 +106,6 @@ shows at the top of the form, and so does a message for a field that `showIf` hi
 `tests/test_schemas.py` and `tests/js/schemaform.test.mjs` check every file: it parses,
 uses only known types, levels and keys, every structural node (and variant) has its
 keys, every select has options holding its default, every `showIf` parses and names only
-keys of its object, every `pluginOptions.plugin` names a sibling, and `todo` is `"phase2"`.
+keys of its object, every `pluginOptions.plugin` names a sibling, and a `rule`'s `of` is
+a leaf, picker, `template`, `icon` or `expr`. `app/registry.py` `lint()` runs the same
+check on every registry entry's `schema`.

@@ -916,6 +916,214 @@ button.sf-mode {
   border-top: 1px solid var(--outline);
 }
 
+/* ---- shared editors (editors.js): rules, merge rules, actions, gestures, icons ---- */
+
+.sf-field-tools {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 0.85rem;
+}
+
+.sf-field-tools details {
+  margin: 0;
+}
+
+.sf-now-expr {
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--outline);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.sf-now-expr.sf-true {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.sf-now-expr[hidden],
+.sf-now[hidden] {
+  display: none;
+}
+
+.sf-snippets {
+  max-width: 100%;
+}
+
+.sf-keys ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.sf-preview {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.sf-preview[hidden] {
+  display: none;
+}
+
+.sf-rule-rows-mode,
+.sf-action-list {
+  padding: 8px 0;
+}
+
+.sf-rule-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sf-rule-row {
+  padding: 6px 10px 8px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-s);
+}
+
+.sf-rule-row.sf-winner {
+  border-color: var(--ok);
+  box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.sf-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sf-rule-head .sf-row-tools {
+  margin-left: auto;
+  padding-top: 0;
+}
+
+.sf-rule-tag {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.sf-now {
+  padding: 1px 8px;
+  border-radius: var(--radius-s);
+  background: var(--ok);
+  color: var(--bg, #000);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.sf-rule-body > .field,
+.sf-rule-body > .sf-props {
+  padding: 6px 0;
+}
+
+.sf-rule-verdict {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sf-rule-verdict[hidden] {
+  display: none;
+}
+
+.sf-rule-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sf-rule-tools button.sf-add {
+  margin-top: 0;
+}
+
+.sf-prop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.sf-prop > .sf-key-field {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.sf-prop > .field {
+  flex: 2 1 220px;
+  min-width: 0;
+}
+
+.sf-kind {
+  padding-bottom: 4px;
+}
+
+.sf-action-fields,
+.sf-source-action > div {
+  padding-left: 12px;
+  border-left: 2px solid var(--outline);
+}
+
+.sf-gesture-spec {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.sf-gesture-spec > .field {
+  flex: 1 1 140px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "label" "input" "help" "error";
+  padding: 6px 0;
+}
+
+.sf-gesture-spec > .field + .field {
+  border-top: 0;
+}
+
+.sf-icon-now svg,
+.sf-icon-btn svg {
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+
+.sf-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+}
+
+button.sf-icon-btn {
+  padding: 8px;
+}
+
+.field-schema > .field-input {
+  display: block;
+}
+
+.field-schema .setting-tools {
+  margin-top: 8px;
+}
+
+.field-schema.dirty .setting-tools .save {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 /* ---- narrow: portrait tablet and phone. The rail becomes a top tab bar. ---- */
 
 @media (max-width: 900px) {

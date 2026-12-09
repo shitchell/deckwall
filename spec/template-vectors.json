@@ -185,5 +185,15 @@
   {"name": "tz: unknown IANA name falls through to default", "fn": "render", "tpl": "{{ now | tz:'Mars/Olympus_Mons' | strftime:'%H' | default:'?' }}", "ctx": {"now": 1700000000}, "result": "?"},
   {"name": "tz: render_value of a lone tz tag is its ISO string", "fn": "render_value", "tpl": "{{ now | tz:'+08:00' }}", "ctx": {"now": 1700000000}, "result": "2023-11-15T06:13:20+08:00"},
   {"name": "tz: render_obj of a lone tz tag is its ISO string", "fn": "render_obj", "tpl": {"at": ["{{ now | tz:'-05:30' }}"]}, "ctx": {"now": 1700000000}, "result": {"at": ["2023-11-14T16:43:20-05:30"]}},
-  {"name": "strftime: huge number renders empty", "fn": "render", "tpl": "[{{ t | strftime:'%Y' }}]", "ctx": {"t": 1e300}, "result": "[]"}
+  {"name": "strftime: huge number renders empty", "fn": "render", "tpl": "[{{ t | strftime:'%Y' }}]", "ctx": {"t": 1e300}, "result": "[]"},
+  {"name": "check: plain text and good tags have no problems", "fn": "check", "tpl": "Bearer {{secret:tok}} at {{ now | strftime:'%H:%M' }} {{ a.b[0] | round:2 }}", "ctx": {}, "result": []},
+  {"name": "check: a non-string is fine", "fn": "check", "tpl": 5, "ctx": {}, "result": []},
+  {"name": "check: a leading space is kept and fine", "fn": "check", "tpl": " {{ x }}", "ctx": {}, "result": []},
+  {"name": "check: an unparseable tag", "fn": "check", "tpl": "x {{ a b }} y", "ctx": {}, "result": ["invalid tag {{a b}}"]},
+  {"name": "check: an unknown filter", "fn": "check", "tpl": "{{ x | shout }}", "ctx": {}, "result": ["unknown filter \"shout\""]},
+  {"name": "check: round with a non-integer argument", "fn": "check", "tpl": "{{ x | round:'a' }}{{ y | fixed:1.5 }}", "ctx": {}, "result": ["round needs a whole-number argument", "fixed needs a whole-number argument"]},
+  {"name": "check: an unclosed tag", "fn": "check", "tpl": "hello {{ name", "ctx": {}, "result": ["unclosed \"{{\""]},
+  {"name": "check: an unclosed tag after a good one", "fn": "check", "tpl": "{{ a }} and {{ b }", "ctx": {}, "result": ["unclosed \"{{\""]},
+  {"name": "check: an unterminated quote in a filter argument", "fn": "check", "tpl": "{{ x | default:'a }}", "ctx": {}, "result": ["invalid tag {{x | default:'a}}"]},
+  {"name": "check: several problems in order", "fn": "check", "tpl": "{{ 1+ }} {{ x | nope }} {{", "ctx": {}, "result": ["invalid tag {{1+}}", "unknown filter \"nope\"", "unclosed \"{{\""]}
 ]

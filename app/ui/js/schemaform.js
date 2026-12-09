@@ -16,10 +16,17 @@
 //                   a caller must not save until this is empty.
 //     onChange(obj) fires with a copy of the object after every edit (typing included), so
 //                   a later live preview can follow it.
+//   schemaField(schema, value, opts) -> the same API for one value of any schema type
+//     (a rule, a gesture list): value() returns the value itself (undefined = unset).
 //   context (all optional):
 //     nodes          [{value, label}] paired nodes (the `node` picker adds "This node")
 //     sources        [{value, label}] source ids (the `source` picker)
 //     albums         [{value, label}] album names (the `album` picker)
+//     dashboards, themes, cards, menus   [{value, label}] for those pickers
+//     whenContext    the `when` context (an object, or a function returning one) the
+//                    expr / rule / mergeRule widgets test against for their "now" marks;
+//                    without it they show none
+//     templateSample the context (or a function) a template field previews against
 //     plugins(node)  the plugins of `node` ('' = this node): [{kind, options, error}], or a
 //                    Promise of that (the form re-renders when it settles), or
 //                    {error: message} / null when they can't be listed.
@@ -39,13 +46,16 @@
 // setValue). showIf is re-checked after every edit by hiding, not re-rendering. A late
 // plugin list rebuilds only its placeholder; a map-key rename made by the blur of a
 // press inside the form re-renders after that press's click.
+// WIDGETS: the shared editors (expr, template, rule, mergeRule, action, sourceAction,
+// gesture, icon, sort) live in editors.js; build() hands them `host` (makeHost below).
 import * as registry from './registry.js';
 import { matches } from './expr.js';
+import * as editors from './editors.js';
 
 const LEAF_TYPES = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'rule', 'json', 'string'];
-const PICKER_TYPES = ['node', 'plugin', 'source', 'album'];
+const PICKER_TYPES = ['node', 'plugin', 'source', 'album', 'dashboard', 'theme', 'card', 'menu'];
 const STRUCT_TYPES = ['object', 'list', 'map', 'oneOf', 'pluginOptions'];
-export const TYPES = [...LEAF_TYPES, ...PICKER_TYPES, ...STRUCT_TYPES];
+export const TYPES = [...LEAF_TYPES, ...PICKER_TYPES, ...STRUCT_TYPES, ...editors.WIDGET_TYPES.filter((t) => !LEAF_TYPES.includes(t))];
 const OPTION_TYPES = ['bool', 'number', 'string', 'select', 'duration', 'json', 'list'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -153,6 +163,11 @@ function fits(node, v) {
     case 'select': return typeof v === 'string' || typeof v === 'number';
     case 'json': return true;
     case 'rule': return !node.of || Array.isArray(v) || fits(node.of, v);
+    case 'action': return typeof v === 'string' || isObj(v) || Array.isArray(v);
+    case 'sourceAction': return isObj(v);
+    case 'gestureSpec': return typeof v === 'string' || isObj(v);
+    case 'gesture': return Array.isArray(v);
+    case 'mergeRule': case 'sort': return isObj(v) || Array.isArray(v);
     default: return typeof v === 'string';
   }
 }
@@ -162,7 +177,9 @@ function blank(node) {
   if (node.default !== undefined) return clone(node.default);
   switch (node.type) {
     case 'object': case 'map': case 'oneOf': case 'pluginOptions': case 'json': return {};
-    case 'list': return [];
+    case 'list': case 'gesture': return [];
+    case 'action': return 'focus';
+    case 'sourceAction': return { builtin: 'checklist.toggle' };
     case 'bool': return false;
     case 'number': return node.min ?? 0;
     default: return '';
@@ -174,6 +191,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
   let fields = new Map(); // path -> {setError(msg)}
   let conds = []; // [{node: element, expr, holder(), path, label}]
   let checks = []; // [{node, path, label, problem()}]: inputs that can hold a rejected edit
+  let watchers = []; // run after every edit (the widgets' "now" marks)
   let gen = 0; // render generation (a late plugin list re-renders only its own)
   const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
   const open = new Set(); // folds open across re-renders
@@ -211,6 +229,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
 
   const emit = () => {
     checkConds();
+    for (const w of watchers) w();
     onChange(clone(state));
   };
 
@@ -240,6 +259,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     fields = new Map();
     conds = [];
     checks = [];
+    watchers = [];
     top.hidden = true;
     top.replaceChildren();
     body.replaceChildren(build(schema, [], { root: true }));
@@ -258,10 +278,37 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       case 'list': return list(node, path);
       case 'map': return map(node, path);
       case 'pluginOptions': return pluginOptions(node, path);
-      case 'rule': return node.of ? rule(node, path, opt) : leaf(node, path, opt);
+      case 'expr': return editors.exprWidget(host, node, path, opt);
+      case 'template': return editors.templateWidget(host, node, path, opt);
+      case 'icon': return editors.iconWidget(host, node, path, opt);
+      case 'rule': return editors.ruleWidget(host, node, path, opt);
+      case 'mergeRule': return editors.mergeRuleWidget(host, node, path, opt);
+      case 'action': return editors.actionWidget(host, node, path, opt);
+      case 'sourceAction': return editors.sourceActionWidget(host, node, path, opt);
+      case 'gesture': return editors.gestureWidget(host, node, path, opt);
+      case 'gestureSpec': return editors.gestureSpecWidget(host, node, path, opt);
+      case 'sort': return editors.sortWidget(host, node, path, opt);
       default: return leaf(node, path, opt);
     }
   }
+
+  // The toolkit the widgets in editors.js build with (see its header).
+  const host = {
+    context,
+    get: (path) => (path.length ? getIn(state, path) : state),
+    set: (path, v) => (path.length ? setIn(state, path, v) : (state = isObj(v) ? v : {})),
+    emit: () => emit(),
+    render: () => render(),
+    renderSoon: () => renderSoon(),
+    build: (node, path, opt) => build(node, path, opt),
+    leaf: (node, path, opt) => leaf(node, path, opt),
+    blank: (node) => blank(node),
+    errorLine: (path) => errorLine(path),
+    rowButtons: (...a) => rowButtons(...a),
+    check: (node, path, label, problem) => checks.push({ node, path, label, problem }),
+    watch: (fn) => watchers.push(fn),
+    pathStr,
+  };
 
   /** Register a container's own error line under its path. */
   function errorLine(path) {
@@ -287,10 +334,15 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
 
   // ---------------------------------------------------------------- leaves
 
-  /** registry.control() for a leaf. `opt.inContainer`: emptied values stay ('' / null). */
+  /**
+   * registry.control() for a leaf. `opt.inContainer` (or node.keep): emptied values stay
+   * ('' / null). `opt.controlOpts` go to control() (trim, validate, liveErrors);
+   * `opt.problemLabel` names the field in invalid(); `opt.onValue(v, final)` takes the
+   * value instead of the state (with `opt.initial` as the shown value).
+   */
   function leaf(node, path, opt = {}) {
     const p = pathStr(path);
-    let v = getIn(state, path);
+    let v = Object.prototype.hasOwnProperty.call(opt, 'initial') ? opt.initial : getIn(state, path);
     let type = node.type;
     let options = node.options;
     let def = node.default === undefined ? null : node.default;
@@ -300,6 +352,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (picked) {
         type = 'select';
         options = picked;
+        if (Array.isArray(node.more)) options = [...node.more, ...options.filter((o) => !node.more.some((m) => m.value === o.value))];
       } else {
         type = 'string';
       }
@@ -317,7 +370,8 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     };
     const field = registry.control(entry, v, (nv, { final }) => {
       let out = nv;
-      if (!opt.inContainer) {
+      if (opt.onValue) return opt.onValue(nv, final);
+      if (!opt.inContainer && !node.keep) {
         if (nv === null && !node.nullable) out = undefined;
         else if (nv === '' && type !== 'json' && !(typeof node.default === 'string' && node.default !== '')) out = undefined;
       } else if (nv === null && type !== 'json' && type !== 'rule' && type !== 'number' && !node.nullable) {
@@ -326,15 +380,14 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       setIn(state, path, out);
       emit();
       if (final && node.rerender) render();
-    });
+    }, opt.controlOpts);
     field.setAttribute('data-path', p);
-    checks.push({ node: field, path: p, label: entry.label, problem: () => field.problem });
+    checks.push({ node: field, path: p, label: opt.problemLabel || entry.label, problem: () => field.problem });
     if (type === 'json' && v === undefined && node.default === undefined) {
       const ta = field.querySelector('textarea'); // absent: an empty box, not "null"
       if (ta) ta.value = '';
     }
     if (node.required) field.classList.add('required');
-    if (node.todo) field.setAttribute('data-todo', node.todo);
     if (node.placeholder) {
       const input = field.querySelector('.field-text') || field.querySelector('.field-number') || field.querySelector('textarea');
       if (input) input.placeholder = node.placeholder;
@@ -390,41 +443,6 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     }
     const list = context[`${node.type}s`];
     return Array.isArray(list) ? list : null;
-  }
-
-  /** A rule with `of`: the plain value's own control, or JSON for a rule list. */
-  function rule(node, path, opt) {
-    const box = el('div', { class: 'sf-rule', 'data-path': pathStr(path) });
-    const draw = (mode, seed) => {
-      if (mode === 'rules') {
-        if (seed !== undefined) setIn(state, path, seed);
-        const f = leaf({ ...node, type: 'rule', of: undefined }, path, opt);
-        if (seed !== undefined) emit();
-        const back = el('button', { type: 'button', class: 'sf-mode', text: 'Use a single value' });
-        back.addEventListener('click', () => {
-          const cur = getIn(state, path);
-          const first = Array.isArray(cur) ? cur.find((x) => !isObj(x) && x !== null) : undefined;
-          setIn(state, path, first);
-          emit();
-          box.replaceChildren();
-          draw('single');
-        });
-        f.querySelector('.field-input').append(back);
-        box.append(f);
-        return;
-      }
-      const f = leaf({ ...node.of, label: node.label, help: node.help, todo: node.todo, required: node.required }, path, opt);
-      const toRules = el('button', { type: 'button', class: 'sf-mode', text: 'Use rules…' });
-      toRules.addEventListener('click', () => {
-        const cur = getIn(state, path);
-        box.replaceChildren();
-        draw('rules', cur === undefined ? [] : [cur]);
-      });
-      f.querySelector('.field-input').append(toRules);
-      box.append(f);
-    };
-    draw(Array.isArray(getIn(state, path)) ? 'rules' : 'single');
-    return box;
   }
 
   // ---------------------------------------------------------------- structure
@@ -708,5 +726,23 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     invalid: () => checks
       .filter((c) => c.problem() && inForm(c.node))
       .map((c) => ({ path: c.path, label: c.label, problem: c.problem() })),
+  };
+}
+
+/**
+ * One value of any schema type (a rule spec, a gesture list) with the schemaForm API:
+ * value() is the value itself (undefined = unset). Its fields' paths start at "value".
+ */
+export function schemaField(schema, value, { onChange = () => {}, context = {} } = {}) {
+  const wrap = (v) => (v === undefined ? {} : { value: v });
+  const form = schemaForm({ type: 'object', fields: { value: schema } }, wrap(value), {
+    context, onChange: (o) => onChange(o.value),
+  });
+  return {
+    el: form.el,
+    value: () => form.value().value,
+    setValue: (v) => form.setValue(wrap(v)),
+    setErrors: form.setErrors,
+    invalid: form.invalid,
   };
 }

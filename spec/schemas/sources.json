@@ -15,12 +15,11 @@
           "required": true,
           "fields": {
             "url": {
-              "type": "string",
+              "type": "template",
               "label": "URL",
               "required": true,
               "placeholder": "https://api.example.com/data",
-              "help": "Templates work, e.g. {{secret:name}}.",
-              "todo": "phase2"
+              "help": "Templates work, e.g. {{secret:name}}."
             },
             "method": {
               "type": "select",
@@ -40,10 +39,9 @@
               "label": "Headers",
               "keyLabel": "Header",
               "value": {
-                "type": "string",
+                "type": "template",
                 "label": "Value",
-                "help": "Templates work, e.g. Bearer {{secret:token}}.",
-                "todo": "phase2"
+                "help": "Templates work, e.g. Bearer {{secret:token}}."
               }
             },
             "body": {
@@ -66,12 +64,11 @@
       "label": "Command",
       "fields": {
         "cmd": {
-          "type": "string",
+          "type": "template",
           "label": "Command",
           "required": true,
           "placeholder": "cat /proc/loadavg",
-          "help": "Run by the shell in the data dir. Templates work. A list (run without a shell) shows as JSON here.",
-          "todo": "phase2"
+          "help": "Run by the shell in the data dir. Templates work. A list (run without a shell) shows as JSON here."
         },
         "parse": {
           "type": "select",
@@ -89,12 +86,11 @@
       "label": "File",
       "fields": {
         "path": {
-          "type": "string",
+          "type": "template",
           "label": "Path",
           "required": true,
           "placeholder": "notes/todo.md",
-          "help": "Relative to the data dir unless absolute; ~ expands. Templates work.",
-          "todo": "phase2"
+          "help": "Relative to the data dir unless absolute; ~ expands. Templates work."
         },
         "format": {
           "type": "select",
@@ -198,10 +194,9 @@
           "help": "A dotted key: of rows with the same key, the first wins."
         },
         "sort": {
-          "type": "json",
+          "type": "sort",
           "label": "Sort",
-          "help": "A sort key {\"by\": \"updated\", \"desc\": true}, or a list of them.",
-          "todo": "phase2"
+          "help": "Sort keys in order: each orders the rows that tie on the keys before it."
         },
         "limit": {"type": "number", "label": "Limit", "min": 1, "step": 1, "help": "At most this many rows, after sorting."}
       }
@@ -214,8 +209,7 @@
       "label": "Every",
       "of": {"type": "duration", "label": "Every", "placeholder": "60s"},
       "showIf": "kind != 'merge'",
-      "help": "How often to fetch: a duration (30s, 10m, 1h) or rules. Default 60s.",
-      "todo": "phase2"
+      "help": "How often to fetch: a duration (30s, 10m, 1h) or rules. Default 60s."
     },
     "timeout": {
       "type": "duration",
@@ -244,10 +238,9 @@
       "level": "advanced",
       "keyLabel": "Action name",
       "value": {
-        "type": "json",
+        "type": "sourceAction",
         "label": "Action",
-        "help": "{\"builtin\": \"checklist.toggle\"}, a request {\"method\", \"url\", \"headers\"}, or {\"plugin\": \"name\"}.",
-        "todo": "phase2"
+        "help": "A built-in checklist action, an HTTP request (templates work, with args and item), or the plugin's action."
       }
     }
   }

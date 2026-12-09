@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { render, render_value, render_obj, nowInterval } from '../../app/ui/js/template.js';
+import { render, render_value, render_obj, nowInterval, check } from '../../app/ui/js/template.js';
 
 // strftime vectors expect local time = UTC. Imports are hoisted, but template.js
 // touches no Date at load, so this still runs before any Date use.
@@ -10,7 +10,7 @@ process.env.TZ = 'UTC';
 const vectors = JSON.parse(
   readFileSync(new URL('../../spec/template-vectors.json', import.meta.url), 'utf8'),
 );
-const fns = { render, render_value, render_obj };
+const fns = { render, render_value, render_obj, check };
 
 test('at least 40 vectors', () => {
   assert.ok(vectors.length >= 40);

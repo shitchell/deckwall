@@ -662,6 +662,33 @@ def render_value(tpl, ctx, secrets=None):
     return render(tpl, ctx, secrets)
 
 
+def check(tpl, ctx=None, secrets=None):
+    """Problems in template ``tpl`` (a list of short strings; ``[]`` when fine).
+
+    What ``render`` would silently drop: a tag it can't parse, an unknown filter, a
+    ``round``/``fixed`` argument that isn't a whole number, and an unclosed ``{{``.
+    ``ctx`` and ``secrets`` are ignored (the vectors call every function alike).
+    Twin of ``check`` in app/ui/js/template.js; vectors with ``"fn": "check"``."""
+    if not isinstance(tpl, str):
+        return []
+    out = []
+    for m in TAG_RE.finditer(tpl):
+        parsed = _parse_tag(m.group(1))
+        if parsed is None:
+            out.append("invalid tag {{%s}}" % m.group(1).strip())
+            continue
+        for name, arg in parsed[2]:
+            if name not in FILTERS:
+                out.append('unknown filter "%s"' % name)
+            elif name in _INT_ARG_FILTERS and not (
+                arg is None or _INT_ARG_RE.fullmatch(arg)
+            ):
+                out.append("%s needs a whole-number argument" % name)
+    if "{{" in TAG_RE.sub("", tpl):
+        out.append('unclosed "{{"')
+    return out
+
+
 def render_obj(obj, ctx, secrets=None):
     """Recursively ``render_value`` every string in dicts and lists (keys untouched)."""
     if isinstance(obj, dict):

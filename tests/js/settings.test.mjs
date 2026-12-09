@@ -298,3 +298,13 @@ test('updateSummary: one line per node status', () => {
   assert.equal(updateSummary({ version: '0.3.1', latest: '0.3.2', state: 'rolled-back', reason: 'crash loop' }).dot, 'bad');
   assert.deepEqual(updateSummary({ node: 'sat', error: 'unreachable' }), { dot: 'off', text: 'unknown', why: 'unreachable' });
 });
+
+test('formContext: dashboards, themes, cards and menus for the pickers; the when context and a template sample', () => {
+  const ctx = formContext({ dashboards: { main: { title: 'Main' }, work: {} }, themes: { midnight: {} }, cards: { c: {} }, menus: {} }, 'src1', null);
+  assert.deepEqual(ctx.dashboards, [{ value: 'main', label: 'Main' }, { value: 'work', label: 'work' }]);
+  assert.deepEqual(ctx.themes, [{ value: 'midnight', label: 'midnight' }]);
+  assert.deepEqual(ctx.cards, [{ value: 'c', label: 'c' }]);
+  assert.deepEqual(ctx.menus, []);
+  assert.equal(typeof ctx.whenContext().time.hour, 'number');
+  assert.equal(ctx.templateSample().source.id, 'src1');
+});

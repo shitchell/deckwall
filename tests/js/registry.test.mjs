@@ -88,6 +88,17 @@ test('every entry has a label, a known group, type and level, and a valid defaul
   }
 });
 
+test('a rule entry\'s schema names a type the schema form renders (twin of app/registry.py lint)', async () => {
+  const { TYPES } = await import('../../app/ui/js/schemaform.js');
+  const withSchema = R.entries('settings').filter((e) => e.schema);
+  assert.ok(withSchema.length >= 6);
+  for (const e of withSchema) {
+    assert.equal(e.type, 'rule', e.name);
+    assert.ok(TYPES.includes(e.schema.type), `${e.name}: ${e.schema.type}`);
+    if (e.schema.of) assert.ok(TYPES.includes(e.schema.of.type), `${e.name}: of ${e.schema.of.type}`);
+  }
+});
+
 test('shared check() vectors agree with app/registry.py', () => {
   const { vectors } = JSON.parse(read('../../spec/registry-vectors.json'));
   assert.ok(vectors.length >= 40);
@@ -457,6 +468,32 @@ test('control: field.problem holds the current rejected input until a valid one'
   assert.match(j.field.problem, /not valid JSON/);
   j.field.setValue({});
   assert.equal(j.field.problem, null); // a re-render drops it
+});
+
+test('control opts: trim false keeps spaces; validate rejects; liveErrors shows them while typing', () => {
+  const e = { kind: 'settings', name: 't', label: 'T', type: 'string', default: null };
+  const calls = [];
+  const keep = R.control(e, null, (v) => calls.push(v), { trim: false });
+  const input = keep.querySelector('.field-text');
+  input.value = '  hi ';
+  fire(input, 'change');
+  assert.equal(calls.pop(), '  hi ');
+  const trimmed = R.control(e, null, (v) => calls.push(v));
+  trimmed.querySelector('.field-text').value = '  hi ';
+  fire(trimmed.querySelector('.field-text'), 'change');
+  assert.equal(calls.pop(), 'hi');
+  const v = R.control(e, null, (x) => calls.push(x), { validate: (x) => (x === 'bad' ? 'is bad' : null), liveErrors: true });
+  const vi = v.querySelector('.field-text');
+  vi.value = 'bad';
+  fire(vi, 'input');
+  assert.equal(calls.length, 0);
+  assert.equal(v.problem, 'is bad');
+  assert.equal(v.querySelector('.field-error').hidden, false); // shown while typing
+  vi.value = 'good';
+  fire(vi, 'input');
+  assert.equal(calls.pop(), 'good');
+  assert.equal(v.problem, null);
+  assert.equal(v.querySelector('.field-error').hidden, true);
 });
 
 test('control: setValue re-renders without emitting', () => {

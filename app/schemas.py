@@ -15,11 +15,36 @@ from app.registry import TYPES as LEAF_TYPES
 SCHEMA_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spec", "schemas"
 )
-PICKER_TYPES = ("node", "plugin", "source", "album")
+PICKER_TYPES = (
+    "node",
+    "plugin",
+    "source",
+    "album",
+    "dashboard",
+    "theme",
+    "card",
+    "menu",
+)
 STRUCT_TYPES = ("object", "list", "map", "oneOf", "pluginOptions")
-TYPES = tuple(LEAF_TYPES) + PICKER_TYPES + STRUCT_TYPES
+# The shared editors (app/ui/js/editors.js); "rule" is also a registry leaf type.
+WIDGET_TYPES = (
+    "expr",
+    "template",
+    "mergeRule",
+    "action",
+    "sourceAction",
+    "gesture",
+    "icon",
+    "sort",
+)
+TYPES = tuple(LEAF_TYPES) + PICKER_TYPES + STRUCT_TYPES + WIDGET_TYPES
 LEVELS = ("basic", "advanced")
-TODOS = ("phase2",)
+# What a rule's `of` (the type of each value) may be.
+RULE_OF_TYPES = (
+    tuple(t for t in LEAF_TYPES if t != "rule")
+    + PICKER_TYPES
+    + ("template", "icon", "expr")
+)
 
 _cache = {}  # dir -> (stamp, schemas)
 
@@ -58,7 +83,6 @@ COMMON_KEYS = (
     "rerender",
     "placeholder",
     "nullable",
-    "todo",
     "default",
     "$comment",
 )
@@ -136,8 +160,6 @@ def _check(node, where, out, siblings=frozenset()):
             out.append("%s: unknown key %r for type %s" % (where, key, t))
     if "level" in node and node["level"] not in LEVELS:
         out.append("%s: level must be one of %s" % (where, ", ".join(LEVELS)))
-    if "todo" in node and node["todo"] not in TODOS:
-        out.append("%s: todo must be one of %s" % (where, ", ".join(TODOS)))
     if "showIf" in node:
         try:
             parsed = _expr.parse(node["showIf"])
@@ -173,7 +195,7 @@ def _check(node, where, out, siblings=frozenset()):
             out.append("%s: plugin names no sibling %r" % (where, name))
     elif t == "rule" and "of" in node:
         of = node["of"]
-        if not isinstance(of, dict) or of.get("type") not in LEAF_TYPES + PICKER_TYPES:
+        if not isinstance(of, dict) or of.get("type") not in RULE_OF_TYPES:
             out.append("%s: of must be a leaf schema" % where)
         else:
             _check(of, where + "<of>", out, siblings)

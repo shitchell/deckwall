@@ -20,10 +20,17 @@
 //                       "rule" below). entry.choices ('themes' | 'dashboards') names the
 //                       config kind the caller should list; control() never fetches.
 //     opts.albumPicker  true shows the image "Pick from album" button (see "image").
+//     opts.trim         false keeps a string's leading/trailing spaces (templates); the
+//                       default trims what text inputs emit.
+//     opts.validate     (value) -> problem string | null, run after check(): a value it
+//                       rejects is never emitted (shared editors: expr, template).
+//     opts.liveErrors   true shows problems while typing too, not only on commit.
 //
 // An entry: {name, kind, label, group, type, level: 'basic'|'advanced', default, help?,
-//   min?, max?, step?, unit?, units?, options?: [{value, label}], choices?}. Types: color,
-//   size, font, image, blur, number, select, bool, duration, rule, json, string.
+//   min?, max?, step?, unit?, units?, options?: [{value, label}], choices?, schema?}. Types:
+//   color, size, font, image, blur, number, select, bool, duration, rule, json, string.
+//   `schema` (rule entries): the spec/schemas node of the shared editor the settings page
+//   uses instead of control() (schemaform.js schemaField; settings.js schemaSetting).
 //
 // DURATION has two meanings: for themeVars a CSS time ("200ms", ".3s"); for settings a
 // number of seconds or "500ms" / "30s" / "10m" / "1h" (app/config.py parse_duration).
@@ -347,12 +354,14 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
   // last input was valid, so a form can refuse to save a value the user never saw kept.
   const fail = (msg, final) => {
     field.problem = msg;
-    if (final) showError(msg);
+    if (final || opts.liveErrors) showError(msg);
     return false;
   };
   const emit = (v, final) => {
     const problem = check(entry, v);
     if (problem) return fail(`${typeof v === 'string' ? v : JSON.stringify(v)} ${problem}`, final);
+    const extra = opts.validate ? opts.validate(v) : null;
+    if (extra) return fail(extra, final);
     field.problem = null;
     showError('');
     onChange(v, { final });
@@ -379,7 +388,7 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
   function text(v) {
     const input = el('input', { type: 'text', id, class: 'field-text', value: v === null || v === undefined ? '' : String(v) });
     const read = () => {
-      const s = input.value.trim();
+      const s = opts.trim === false ? input.value : input.value.trim();
       if (!css && s === '' && entry.default === null) return null;
       // A settings duration may be a bare number of seconds (parse_duration).
       if (!css && entry.type === 'duration' && /^\d+(\.\d+)?$/.test(s)) return Number(s);

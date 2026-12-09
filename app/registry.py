@@ -299,6 +299,13 @@ def lint(reg):
                 continue
             if "choices" in e and (t != "rule" or e["choices"] not in CHOICES):
                 bad("choices must be one of %s, on a rule entry" % ", ".join(CHOICES))
+            if "schema" in e:
+                from app import schemas  # schemas imports this module
+
+                if t != "rule":
+                    bad("schema is only for rule entries")
+                for problem in schemas.check(e["schema"]):
+                    bad("schema %s" % problem)
             if kind == "themeVars" and not name.startswith("--"):
                 bad("theme variables start with --")
             opts = e.get("options")

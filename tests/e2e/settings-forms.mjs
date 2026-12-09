@@ -25,6 +25,16 @@
 //  11. after switching an http source with `node` to merge, the hidden-but-set `node` is
 //      flagged, and the server's error for it shows at the top of the form;
 //  12. a new static source's Value box starts empty, and saves.
+// Phase 2 (the shared editors):
+//  13. a source's `every` gets rules (Add rule…, a when and a value); an invalid `when`
+//      blocks Save naming the field; fixed, it saves the rule list;
+//  14. settings `cues.enabled` as a rule: add a quiet-hours row, the "now" mark sits on
+//      the row that applies at this hour, Save, reload, the value is right; screenshot
+//      -> out/settings-rule-desktop-<build>.png;
+//  15. settings `gestures`: add a rule (swipe up from the bottom edge -> a toast whose
+//      template keeps its leading space), Save, the API has it; screenshot ->
+//      out/settings-gesture-desktop-<build>.png;
+//  and at 601 px: out/settings-rule-portrait-<build>.png, out/settings-gesture-portrait-<build>.png.
 // Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -214,6 +224,7 @@ async function main() {
       for (const id of ['weather2', 'keep', 'hop', 'fresh']) await api('DELETE', `/api/config/sources/${id}`);
       await api('PUT', '/api/config/sources/keep', { id: 'keep', kind: 'static', value: 1, custom: { a: [1, 2] }, every: '5m' });
       await api('PUT', '/api/config/sources/hop', { id: 'hop', kind: 'http', request: { url: stubUrl }, node: 'sat' });
+      await api('PATCH', '/api/config/settings', { cues: { enabled: null }, gestures: null });
 
       browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
       console.log(`\n# ${name}: Chromium ${browser.version()}`);
@@ -393,8 +404,90 @@ async function main() {
       await waitFor('fresh saved', async () => (await api('GET', '/api/config/sources/fresh')) !== null);
       check(same(await api('GET', '/api/config/sources/fresh'), { id: 'fresh', kind: 'static', value: [1, 2] }), 'the new static source saves its value');
 
+      // 13. A source's `every` gets rules; an invalid `when` blocks Save, naming the field.
+      await page.goto(`${base}/settings#sources/keep`);
+      await page.reload();
+      await page.waitForSelector(F('every'));
+      await page.click(`${ED} .sf-rule[data-path="every"] .sf-add-rule`);
+      await page.waitForSelector(F('every[1].when'));
+      await page.fill(`${F('every[1].when')} input`, 'screen.on ==');
+      check(/invalid expression/.test(await page.textContent(`${F('every[1].when')} .field-error`)), 'a bad `when` shows its parse error while typing');
+      await page.click(`${ED} button.save`);
+      await waitFor('save refused for the when', async () => /Fix Every rule 2: When first/.test(await page.textContent(`${ED} > .errors`)));
+      check(true, `an invalid when blocks Save, naming the field (${await page.textContent(`${ED} > .errors`)})`);
+      await page.fill(`${F('every[1].when')} input`, 'screen.on == false');
+      await page.press(`${F('every[1].when')} input`, 'Tab');
+      await page.fill(`${F('every[1].value')} input`, '10m');
+      await page.press(`${F('every[1].value')} input`, 'Tab');
+      await page.click(`${ED} button.save`);
+      const wantEvery = [45, { when: 'screen.on == false', value: '10m' }];
+      await waitFor('every rules saved', async () => same((await api('GET', '/api/config/sources/keep'))?.every, wantEvery)).catch(() => {});
+      check(same((await api('GET', '/api/config/sources/keep')).every, wantEvery), `a source's every saves as rules (${JSON.stringify((await api('GET', '/api/config/sources/keep')).every)})`);
+
+      // 14. cues.enabled as a rule: a quiet-hours row, the "now" mark, Save, reload.
+      const CUES = 'section[data-section="dashboards"] .field[data-name="cues.enabled"]';
+      const QUIET = 'time.hour >= 22 || time.hour < 7';
+      await page.goto(`${base}/settings#dashboards`);
+      await page.reload();
+      await page.waitForSelector(`${CUES} .sf-add-rule`);
+      await page.click(`${CUES} .sf-add-rule`);
+      await page.waitForSelector(`${CUES} .field[data-path="value[1].when"] input`);
+      await page.fill(`${CUES} .field[data-path="value[1].when"] input`, QUIET);
+      await page.press(`${CUES} .field[data-path="value[1].when"] input`, 'Tab');
+      await page.uncheck(`${CUES} .field[data-path="value[1].value"] input[type=checkbox]`);
+      const quietNow = await page.evaluate(() => { const hr = new Date().getHours(); return hr >= 22 || hr < 7; });
+      const nowMarks = await page.$$eval(`${CUES} .sf-rule-row`, (rows) => rows.map((r) => !r.querySelector('.sf-now').hidden));
+      check(same(nowMarks, quietNow ? [false, true] : [true, false]), `the "now" mark sits on the row that applies at this hour (${JSON.stringify(nowMarks)}, quiet: ${quietNow})`);
+      await page.evaluate(() => { document.querySelector('.flash').hidden = true; });
+      await page.locator(CUES).screenshot({ path: path.join(OUT, `settings-rule-desktop-${name}.png`) });
+      await page.click(`${CUES} .setting-save`);
+      const wantCues = [true, { when: QUIET, value: false }];
+      await waitFor('cues.enabled saved', async () => same((await api('GET', '/api/config/settings'))?.raw?.cues?.enabled, wantCues)).catch(() => {});
+      check(same((await api('GET', '/api/config/settings')).raw.cues?.enabled, wantCues), 'cues.enabled saves as a rule list');
+      await page.reload();
+      await page.waitForSelector(`${CUES} .field[data-path="value[1].when"] input`);
+      check(await page.inputValue(`${CUES} .field[data-path="value[1].when"] input`) === QUIET
+        && !(await page.isChecked(`${CUES} .field[data-path="value[1].value"] input[type=checkbox]`))
+        && await page.isChecked(`${CUES} .field[data-path="value[0]"] input[type=checkbox]`), 'after a reload the rule rows show the saved value');
+
+      // 15. gestures: add a rule with an action; Save.
+      const GEST = 'section[data-section="gestures"] .field[data-name="gestures"]';
+      const nGest = (await api('GET', '/api/config/settings')).effective.gestures.length;
+      await page.goto(`${base}/settings#gestures`);
+      await page.reload();
+      await page.click('section[data-section="gestures"] details.advanced > summary');
+      await page.waitForSelector(`${GEST} .sf-gestures`);
+      await page.click(`${GEST} .sf-gestures > button.sf-add`);
+      const row = (p) => `${GEST} .field[data-path="value[${nGest}]${p}"]`;
+      await page.waitForSelector(`${row('.gesture.type')} select`);
+      await page.selectOption(`${row('.gesture.type')} select`, 'swipe');
+      await page.selectOption(`${row('.gesture.dir')} select`, 'up');
+      await page.selectOption(`${row('.gesture.zone')} select`, 'bottom-edge');
+      await page.selectOption(`${row('.do#kind')} select`, 'toast');
+      await page.fill(`${row('.do.toast')} input`, ' swiped {{ gesture.dir }}');
+      await page.press(`${row('.do.toast')} input`, 'Tab');
+      const wantGesture = { gesture: { type: 'swipe', dir: 'up', zone: 'bottom-edge' }, do: { toast: ' swiped {{ gesture.dir }}' } };
+      await page.evaluate(() => { document.querySelector('.flash').hidden = true; });
+      await page.locator(`${GEST} .sf-gestures > .sf-rows > .sf-row:last-child`).screenshot({ path: path.join(OUT, `settings-gesture-desktop-${name}.png`) });
+      await page.click(`${GEST} .setting-save`);
+      await waitFor('gestures saved', async () => (await api('GET', '/api/config/settings'))?.raw?.gestures?.length === nGest + 1).catch(() => {});
+      const savedG = (await api('GET', '/api/config/settings')).raw.gestures || [];
+      check(same(savedG[nGest], wantGesture), `the new gesture rule saves (${JSON.stringify(savedG[nGest])})`);
+      check(savedG[nGest]?.do?.toast?.startsWith(' '), 'a template field keeps its leading space');
+
       // 8. The K88's portrait width.
       await page.setViewportSize({ width: 601, height: 962 });
+      for (const [hash, sel, shotName, fold] of [['dashboards', CUES, 'rule', false], ['gestures', GEST, 'gesture', true]]) {
+        await page.goto(`${base}/settings#${hash}`);
+        await page.reload();
+        if (fold) await page.click(`section[data-section="${hash}"] details.advanced > summary`);
+        await page.waitForSelector(`${sel} .sf-rule-row, ${sel} .sf-gestures`);
+        const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        check(over <= 0, `no horizontal scroll at 601 px in #${hash} (${over})`);
+        await page.evaluate(() => { document.querySelector('.flash').hidden = true; });
+        const target = fold ? `${sel} .sf-gestures > .sf-rows > .sf-row:last-child` : sel;
+        await page.locator(target).screenshot({ path: path.join(OUT, `settings-${shotName}-portrait-${name}.png`) });
+      }
       await page.goto(`${base}/settings#sources/weather2`);
       await page.reload(); // a hash change alone isn't a reload
       await page.waitForSelector(`${ED} .sf-plugin-options`);
