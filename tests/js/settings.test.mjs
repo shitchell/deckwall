@@ -273,3 +273,19 @@ test('cuesForm preview plays the picked sound at once, no cooldown', () => {
   assert.deepEqual(calls.players, [{ windowMs: 0 }], 'one player, no collapse window');
   assert.deepEqual(calls.played, [{ name: 'pop', cooldownMs: 0, volume: 0.5 }, { name: 'pop', cooldownMs: 0, volume: 0.5 }]);
 });
+
+// ---- schema-form context (graphical config) ----
+const { formContext } = await import('../../app/ui/js/settings.js');
+const { store: theStore } = await import('../../app/ui/js/store.js');
+
+test('formContext: plugins for this node, a paired node (fetched), or an error for an unpaired one', () => {
+  theStore.set('nodes', { paired: [{ name: 'sat', online: false }], discovered: [] });
+  const local = [{ kind: 'echo', options: {} }];
+  const ctx = formContext({ plugins: local, sources: { a: {}, b: {} } }, 'a', [{ name: 'photos' }]);
+  assert.deepEqual(ctx.nodes, [{ value: 'sat', label: 'sat (offline)' }]);
+  assert.deepEqual(ctx.sources, [{ value: 'b', label: 'b' }]);
+  assert.deepEqual(ctx.albums, [{ value: 'photos', label: 'photos' }]);
+  assert.equal(ctx.plugins(''), local);
+  assert.equal(ctx.plugins('home'), local);
+  assert.deepEqual(ctx.plugins('ghost'), { error: 'not a paired node' });
+});

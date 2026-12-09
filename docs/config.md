@@ -57,8 +57,12 @@ kinds that have a schema in `spec/schemas/` (today: sources; cards, dashboards, 
 webhooks and themes still open as JSON). The form is generated from the schema, and the
 JSON tab shows the same object; a valid JSON edit updates the form, and invalid JSON
 keeps you in the JSON tab until it parses. Save, Delete and (for sources) Test work from
-either tab. Keys the form doesn't know are kept and listed under "Other fields". When a
-save is refused, each problem shows on its field where the message names one. Fields
+either tab. Keys the form doesn't know are kept and listed under "Other fields". While a
+field shows a rejected edit (invalid JSON, a number out of range), Save and Test refuse
+and name the field, rather than send the old value. When the server refuses a save,
+each problem shows on its field where the message names one (or at the top, when that
+field is hidden for this kind). Fields hidden for the chosen kind that still have a value
+are listed with a Remove button. Opening another object with unsaved edits asks first. Fields
 that will get their own editors later (rules, templates, actions, `sort`) are a plain
 text or JSON field for now.
 

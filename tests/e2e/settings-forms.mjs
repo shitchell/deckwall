@@ -18,7 +18,13 @@
 //   6. a source with unknown keys keeps them through a form edit and save;
 //   7. saving an invalid source shows the server's error on the field;
 //   8. the form at the K88's portrait width (601 px), screenshot ->
-//      out/settings-forms-portrait-<build>.png; no console errors.
+//      out/settings-forms-portrait-<build>.png; no console errors (run last);
+//   9. switching to another source with unsaved edits asks in the page (Keep / Discard);
+//  10. a rejected edit (bad JSON) blocks Save, naming the field, and the old value isn't
+//      saved; a bare number in a duration saves as seconds;
+//  11. after switching an http source with `node` to merge, the hidden-but-set `node` is
+//      flagged, and the server's error for it shows at the top of the form;
+//  12. a new static source's Value box starts empty, and saves.
 // Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -205,8 +211,9 @@ async function main() {
 
     for (const [name, exe] of builds()) {
       // Each build starts from the same state.
-      for (const id of ['weather2', 'keep']) await api('DELETE', `/api/config/sources/${id}`);
+      for (const id of ['weather2', 'keep', 'hop', 'fresh']) await api('DELETE', `/api/config/sources/${id}`);
       await api('PUT', '/api/config/sources/keep', { id: 'keep', kind: 'static', value: 1, custom: { a: [1, 2] }, every: '5m' });
+      await api('PUT', '/api/config/sources/hop', { id: 'hop', kind: 'http', request: { url: stubUrl }, node: 'sat' });
 
       browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
       console.log(`\n# ${name}: Chromium ${browser.version()}`);
@@ -327,6 +334,64 @@ async function main() {
       const err = await page.waitForSelector(`${F('request.url')} .field-error:not([hidden])`, { timeout: 10000 }).then((e) => e.textContent());
       check(/request\.url/.test(err), `the 422 shows on the URL field (${err})`);
       check(same((await api('GET', '/api/config/sources/keep')).kind, 'static'), 'the invalid source was not saved');
+
+      // 9. Unsaved edits: switching to another source asks in the page first.
+      await page.click('[data-panel="sources"] .ids button[data-id="weather2"]');
+      await page.waitForSelector(`${ED} .ask-bar:not([hidden])`);
+      check(/Discard your unsaved changes to keep/.test(await page.textContent(`${ED} .ask-bar`)), 'switching away from unsaved edits asks first');
+      await page.click(`${ED} .ask-bar .ask-keep`);
+      check(/keep/.test(await page.textContent(`${ED} h3`)), '"Keep editing" stays on the source');
+      await page.click('[data-panel="sources"] .ids button[data-id="weather2"]');
+      await page.click(`${ED} .ask-bar .ask-discard`);
+      await waitFor('weather2 opens', async () => /weather2/.test(await page.textContent(`${ED} h3`)));
+      check(true, '"Discard" opens the other source');
+
+      // 10. A rejected edit blocks Save (and names the field) instead of saving the old value.
+      await page.goto(`${base}/settings#sources/keep`);
+      await page.reload();
+      await page.waitForSelector(F('value'));
+      await page.fill(`${F('value')} textarea`, '{"a": 2,');
+      await page.locator(`${F('value')} textarea`).blur();
+      await page.click(`${ED} button.save`);
+      await waitFor('save refused', async () => /Fix Value first/.test(await page.textContent(`${ED} > .errors`)));
+      check(true, `Save with a rejected JSON edit is refused, naming the field (${await page.textContent(`${ED} > .errors`)})`);
+      check(same((await api('GET', '/api/config/sources/keep')).value, 2), 'the old value was not saved');
+      await page.fill(`${F('value')} textarea`, '{"a": 2}');
+      await page.locator(`${F('value')} textarea`).blur();
+      await page.fill(`${F('every')} input`, '45');
+      await page.press(`${F('every')} input`, 'Tab');
+      await page.click(`${ED} button.save`);
+      await waitFor('keep saved again', async () => (await api('GET', '/api/config/sources/keep'))?.every === 45);
+      check(same(await api('GET', '/api/config/sources/keep'), { id: 'keep', kind: 'static', value: { a: 2 }, custom: { a: [1, 2] }, every: 45 }),
+        'fixed, it saves; a bare number in a duration is seconds');
+
+      // 11. A 422 for a field hidden by showIf shows at the top; hidden-but-set keys are flagged.
+      await page.goto(`${base}/settings#sources/hop`);
+      await page.reload();
+      await page.waitForSelector(F('request.url'));
+      await page.selectOption(`${F('kind')} select`, 'merge');
+      await page.waitForSelector(`${ED} .sf-hidden-set:not([hidden])`);
+      check(/Run on/.test(await page.textContent(`${ED} .sf-hidden-set`)), `a hidden field still set is flagged (${await page.textContent(`${ED} .sf-hidden-set`)})`);
+      await page.click(`${ED} button.save`);
+      const topErr = await page.waitForSelector(`${ED} .sf-errors:not([hidden])`, { timeout: 10000 }).then((e) => e.textContent());
+      check(/merge runs on the node/.test(topErr), `the hidden field's 422 shows at the top of the form (${topErr})`);
+      await page.click(`${ED} .sf-remove-hidden`);
+      check(!/"node"/.test(await jsonTab().then(JSON.stringify)), 'Remove drops the hidden key');
+      await formTab();
+
+      // 12. A new static source: the Value box starts empty, not "null".
+      await page.fill('[data-panel="sources"] .new-id', 'fresh');
+      await page.click('[data-panel="sources"] .new-id + button');
+      if (await page.isVisible(`${ED} .ask-bar:not([hidden])`)) await page.click(`${ED} .ask-bar .ask-discard`);
+      await page.waitForSelector(`${F('kind')} select`);
+      await page.selectOption(`${F('kind')} select`, 'static');
+      await page.waitForSelector(F('value'));
+      check(await page.inputValue(`${F('value')} textarea`) === '', 'an unset JSON value is an empty box');
+      await page.fill(`${F('value')} textarea`, '[1, 2]');
+      await page.locator(`${F('value')} textarea`).blur();
+      await page.click(`${ED} button.save`);
+      await waitFor('fresh saved', async () => (await api('GET', '/api/config/sources/fresh')) !== null);
+      check(same(await api('GET', '/api/config/sources/fresh'), { id: 'fresh', kind: 'static', value: [1, 2] }), 'the new static source saves its value');
 
       // 8. The K88's portrait width.
       await page.setViewportSize({ width: 601, height: 962 });

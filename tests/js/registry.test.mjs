@@ -410,6 +410,55 @@ test('control string/duration: text; null-default strings empty to null', () => 
   assert.deepEqual(d.calls.pop(), ['2h', true]);
 });
 
+test('control duration (settings): a bare number is seconds', () => {
+  const d = make('screen.manualHold', 30);
+  assert.equal(d.q('.field-text').value, '30');
+  d.q('.field-text').value = '45';
+  fire(d.q('.field-text'), 'change');
+  assert.deepEqual(d.calls.pop(), [45, true]);
+  d.q('.field-text').value = '1.5';
+  fire(d.q('.field-text'), 'change');
+  assert.deepEqual(d.calls.pop(), [1.5, true]);
+  const t = make('--motion-fast', '200ms'); // theme vars stay CSS times
+  t.q('.field-text').value = '45';
+  fire(t.q('.field-text'), 'change');
+  assert.equal(t.calls.length, 0);
+});
+
+test('control number: a null-default number with a value empties to null', () => {
+  for (const extra of [{}, { min: 1, max: 9 }]) {
+    const e = { kind: 'settings', name: 'limit', label: 'Limit', type: 'number', default: null, ...extra };
+    const calls = [];
+    const field = R.control(e, 5, (v, info) => calls.push([v, info.final]));
+    const num = field.querySelector('.field-number');
+    assert.equal(num.value, '5');
+    num.value = '';
+    fire(num, 'change');
+    assert.deepEqual(calls.pop(), [null, true], JSON.stringify(extra));
+    assert.equal(field.problem, null);
+  }
+});
+
+test('control: field.problem holds the current rejected input until a valid one', () => {
+  const s = make('longPressMs', 600);
+  assert.equal(s.field.problem, null);
+  s.q('.field-number').value = '9000';
+  fire(s.q('.field-number'), 'input'); // mid-typing: not shown, but remembered
+  assert.match(s.field.problem, /from 200 to 2000/);
+  assert.equal(s.error().hidden, true);
+  fire(s.q('.field-number'), 'change');
+  assert.equal(s.error().hidden, false);
+  s.q('.field-number').value = '700';
+  fire(s.q('.field-number'), 'change');
+  assert.equal(s.field.problem, null);
+  const j = make('chrome', {});
+  j.q('textarea').value = '{"a": 2,';
+  fire(j.q('textarea'), 'change');
+  assert.match(j.field.problem, /not valid JSON/);
+  j.field.setValue({});
+  assert.equal(j.field.problem, null); // a re-render drops it
+});
+
 test('control: setValue re-renders without emitting', () => {
   const { field, q, calls } = make('--card-bg', '#1a2130');
   field.setValue('#ffffff');

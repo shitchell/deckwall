@@ -477,10 +477,11 @@ class ExamplePluginOptionsTest(unittest.TestCase):
                 self.assertIn(spec.get("type"), self.TYPES, where)
                 self.assertIsInstance(spec.get("label"), str, where)
                 self.assertIn(spec.get("level", "basic"), ("basic", "advanced"), where)
+                self.assertTrue("default" in spec or "placeholder" in spec, where)
                 if spec["type"] == "select":
                     values = [o["value"] for o in spec["options"]]
                     self.assertIn(spec["default"], values, where)
-                if spec["type"] == "number" and "min" in spec and "max" in spec:
+                if spec["type"] == "number" and "default" in spec and "max" in spec:
                     self.assertTrue(
                         spec["min"] <= spec["default"] <= spec["max"], where
                     )

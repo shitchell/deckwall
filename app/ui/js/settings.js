@@ -320,10 +320,23 @@ function kindPanel(kind) {
       const albums = kind === 'sources' ? await apiGet('/api/albums').catch(() => null) : null;
       ctx = (id) => formContext(config, id, albums);
     }
+    let open = null; // the open editor's {dirty(), ask()}
     const pick = (id, obj) => {
-      selected[kind] = id;
-      sec.querySelectorAll('.ids button').forEach((b) => b.classList.toggle('active', b.dataset.id === id));
-      editor.replaceChildren(...objEditor(kind, id, obj, sec, ctx && ctx(id)));
+      const go = () => {
+        selected[kind] = id;
+        sec.querySelectorAll('.ids button').forEach((b) => b.classList.toggle('active', b.dataset.id === id));
+        open = {};
+        editor.replaceChildren(...objEditor(kind, id, obj, sec, ctx && ctx(id), open));
+      };
+      // Unsaved edits: ask in the page (an Android WebView may not show confirm()).
+      if (open?.dirty?.()) {
+        open.ask(`Discard your unsaved changes to ${open.id}?`, [
+          { label: 'Discard', run: go, primary: true, cls: 'ask-discard' },
+          { label: 'Keep editing', cls: 'ask-keep' },
+        ]);
+      } else {
+        go();
+      }
     };
     const newId = h('input', { class: 'new-id', placeholder: 'new id', 'aria-label': `New ${kind.replace(/s$/, '')} id` });
     const ids = Object.keys(objs).sort();
@@ -347,7 +360,7 @@ function kindPanel(kind) {
 const pluginLists = new Map();
 
 /** The pickers' choices for a schema form (see schemaform.js "context"). */
-function formContext(config, id, albums) {
+export function formContext(config, id, albums) {
   const paired = store.get('nodes')?.paired || [];
   const opts = (names) => names.map((n) => ({ value: n, label: n }));
   return {
@@ -355,7 +368,8 @@ function formContext(config, id, albums) {
     sources: opts(Object.keys(config.sources || {}).filter((s) => s !== id).sort()),
     albums: Array.isArray(albums) ? opts(albums.map((a) => a.name)) : null,
     plugins(node) {
-      if (!node || !paired.some((n) => n.name === node)) return config.plugins || []; // this node
+      if (!node || node === 'home' || node === page.nodeName) return config.plugins || []; // this node
+      if (!paired.some((n) => n.name === node)) return { error: 'not a paired node' };
       if (!pluginLists.has(node)) {
         pluginLists.set(node, apiGet(`/api/nodes/${encodeURIComponent(node)}/plugins`).then(
           (list) => { pluginLists.set(node, list); return list; },
@@ -368,7 +382,11 @@ function formContext(config, id, albums) {
 
 const editorTab = {}; // kind -> 'form' | 'json', the tab last used (kept across reloads)
 
-function objEditor(kind, id, obj, sec, context = null) {
+/**
+ * The editor for one object: [heading, editor, buttons, errors, test output, ...].
+ * `handle` gets {id, dirty(), ask(text, choices)} for the panel's unsaved-changes guard.
+ */
+function objEditor(kind, id, obj, sec, context = null, handle = {}) {
   const schema = page.schemas[kind];
   const ta = textarea(obj);
   ta.setAttribute('aria-label', `${kind} / ${id} (JSON)`);
@@ -386,10 +404,33 @@ function objEditor(kind, id, obj, sec, context = null) {
     });
     tab = editorTab[kind] || 'form';
   }
+  // The object to send, or undefined (with the reason shown) when it can't be: bad
+  // JSON, or a form field still showing a rejected edit (its old value would be sent).
   const body = () => {
-    if (tab === 'form') return form.value();
-    return parseJSON(ta, errors);
+    if (tab !== 'form') return parseJSON(ta, errors);
+    const bad = form.invalid();
+    if (bad.length) {
+      showErrors(errors, new Error(`Fix ${bad.map((b) => b.label).join(', ')} first: ${bad.map((b) => b.problem).join('; ')}`));
+      return undefined;
+    }
+    return form.value();
   };
+  const askBar = h('div', { class: 'ask-bar', role: 'alertdialog', hidden: true });
+  const loaded = pretty(obj);
+  Object.assign(handle, {
+    id,
+    dirty: () => (form && tab === 'form' ? pretty(form.value()) !== loaded || form.invalid().length > 0 : ta.value !== loaded),
+    ask(text, choices) {
+      const btns = choices.map((c) => h('button', {
+        type: 'button', class: `${c.primary ? 'save' : ''} ${c.cls || ''}`, text: c.label,
+        onclick: () => { askBar.hidden = true; c.run?.(); },
+      }));
+      askBar.replaceChildren(h('span', { text }), ...btns);
+      askBar.hidden = false;
+      btns[btns.length - 1].focus();
+      askBar.scrollIntoView?.({ block: 'nearest' });
+    },
+  });
   // A 422's details go onto the form's fields (the rest at the form's top); the box
   // under the editor shows them all only in the JSON tab, and any other error.
   const failed = (err) => {
@@ -481,6 +522,7 @@ function objEditor(kind, id, obj, sec, context = null) {
   }
   return [
     h('h3', { text: `${kind} / ${id}` }),
+    askBar,
     editorBox,
     h('div', { class: 'row' },
       h('button', { class: 'save', type: 'button', text: 'Save', onclick: save }),
@@ -1113,7 +1155,7 @@ export function describeBackup(b) {
 
 // ---------------------------------------------------------------- sections
 
-const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null, schemas: {} };
+const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null, schemas: {}, nodeName: null };
 
 /**
  * Settings + client context for the current render, fetched once and shared by the
@@ -1435,6 +1477,7 @@ async function boot() {
   await registry.load();
   // Config schemas (spec/schemas): kinds with one get a form. Without them, JSON only.
   page.schemas = await apiGet('/api/schemas').catch(() => ({}));
+  page.nodeName = (await getJSON('/api/health').catch(() => ({}))).node || null; // "this node" for `node`
   page.groups = registry.groups('settings');
   // Created once and moved, never rebuilt, so U5's picker survives re-renders.
   page.themesMount = h('div', { id: 'appearance-themes', class: 'themes-mount' },

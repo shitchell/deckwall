@@ -119,6 +119,59 @@ class CheckerTest(unittest.TestCase):
             self.assertTrue(got, schema)
             self.assertIn(want, "; ".join(got), schema)
 
+    def test_strict_keys_and_cross_checks(self):
+        obj = lambda **f: {"type": "object", "fields": f}
+        cases = [
+            (
+                {
+                    "type": "oneOf",
+                    "by": "kind",
+                    "variants": {"x": {"feilds": {"a": {"type": "string"}}}},
+                },
+                "${x}: unknown key 'feilds'",
+            ),
+            (
+                {"type": "oneOf", "by": "kind", "variants": {"x": {"label": "X"}}},
+                "${x}: a variant needs fields",
+            ),
+            (obj(a={"type": "string", "showif": "b"}), "$.a: unknown key 'showif'"),
+            (obj(a={"type": "string", "lable": "A"}), "$.a: unknown key 'lable'"),
+            (obj(a={"type": "string", "requried": True}), "unknown key 'requried'"),
+            (obj(a={"type": "number", "options": []}), "unknown key 'options'"),
+            ({"type": "object", "fields": {}, "item": {}}, "unknown key 'item'"),
+            (
+                obj(
+                    a={
+                        "type": "select",
+                        "default": "z",
+                        "options": [{"value": "x", "label": "X"}],
+                    }
+                ),
+                "default 'z' is not one of its options",
+            ),
+            (obj(o={"type": "pluginOptions", "plugin": "plugn"}), "no sibling 'plugn'"),
+            (obj(a={"type": "string", "showIf": "knd == 'x'"}), "unknown key 'knd'"),
+        ]
+        for schema, want in cases:
+            got = "; ".join(self.problems(schema))
+            self.assertIn(want, got, schema)
+        # showIf may name any key of the object: in a oneOf, the discriminator, the
+        # common fields and every variant's fields
+        good = {
+            "type": "oneOf",
+            "by": "kind",
+            "variants": {
+                "a": {"fields": {"x": {"type": "string", "showIf": "y"}}},
+                "b": {"fields": {"y": {"type": "bool"}}},
+            },
+            "fields": {
+                "z": {"type": "string", "showIf": "kind != 'a' && x"},
+                "p": {"type": "plugin"},
+                "o": {"type": "pluginOptions", "plugin": "p"},
+            },
+        }
+        self.assertEqual(self.problems(good), [])
+
     def test_load_reads_a_dir_and_skips_non_json(self):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

@@ -9,8 +9,11 @@
 //     el            the form's root element (div.sf-form)
 //     value()       a copy of the edited object
 //     setValue(v)   replace the object and re-render (no onChange)
-//     setErrors(d)  map a 422's `details` (strings) onto fields; the rest show at the top.
-//                   Returns the strings that matched no field.
+//     setErrors(d)  map a 422's `details` (strings) onto fields; the rest (and any whose
+//                   field is hidden by showIf) show at the top. Returns those strings.
+//     invalid()     [{path, label, problem}] for inputs showing a rejected edit (bad JSON,
+//                   out of range, a clashing map key): their value is NOT in value(), so
+//                   a caller must not save until this is empty.
 //     onChange(obj) fires with a copy of the object after every edit (typing included), so
 //                   a later live preview can follow it.
 //   context (all optional):
@@ -26,11 +29,16 @@
 //
 // ROUND TRIP: keys the schema doesn't know are kept and shown under "Other fields" (JSON);
 // a value that doesn't fit its leaf (a list where a string is expected) shows as JSON in
-// place. An emptied optional field removes its key (unless `nullable`); inside lists and
-// maps an emptied value stays ('' or null) so the row doesn't vanish.
+// place. An emptied optional field removes its key (unless `nullable`, or a string with a
+// non-empty default, which keeps ''); inside lists and maps an emptied value stays ('' or
+// null) so the row doesn't vanish. An unset JSON leaf with no default is an empty box.
+// HIDDEN: a field showIf hides keeps its value; the form lists such fields that are still
+// set (div.sf-hidden-set, with a Remove button), and a 422 for one shows at the top.
 // RE-RENDERS: typing never re-renders (no lost cursor). Structural edits do (list add,
 // remove, reorder; map add, rename, remove; a oneOf switch; a `rerender` field's commit;
-// setValue). showIf is re-checked after every edit by hiding, not re-rendering.
+// setValue). showIf is re-checked after every edit by hiding, not re-rendering. A late
+// plugin list rebuilds only its placeholder; a map-key rename made by the blur of a
+// press inside the form re-renders after that press's click.
 import * as registry from './registry.js';
 import { matches } from './expr.js';
 
@@ -43,6 +51,7 @@ const OPTION_TYPES = ['bool', 'number', 'string', 'select', 'duration', 'json', 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const isPromise = (v) => !!v && typeof v.then === 'function';
+const has = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
 
 function el(tag, props = {}, ...kids) {
   const node = document.createElement(tag);
@@ -163,13 +172,42 @@ function blank(node) {
 export function schemaForm(schema, value, { onChange = () => {}, context = {} } = {}) {
   let state = isObj(value) ? clone(value) : {};
   let fields = new Map(); // path -> {setError(msg)}
-  let conds = []; // [{node: element, expr, holder()}]
+  let conds = []; // [{node: element, expr, holder(), path, label}]
+  let checks = []; // [{node, path, label, problem()}]: inputs that can hold a rejected edit
   let gen = 0; // render generation (a late plugin list re-renders only its own)
   const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
   const open = new Set(); // folds open across re-renders
   const top = el('div', { class: 'sf-errors errors', role: 'alert', hidden: true });
+  const hiddenSet = el('div', { class: 'sf-hidden-set sf-note', role: 'status', hidden: true });
   const body = el('div', { class: 'sf-body' });
-  const root = el('div', { class: 'sf-form' }, top, body);
+  const root = el('div', { class: 'sf-form' }, top, hiddenSet, body);
+  // A press inside the form: a re-render caused by its blur waits for its click.
+  let pressed = false;
+  root.addEventListener('pointerdown', () => { pressed = true; }, true);
+  root.addEventListener('pointerup', () => setTimeout(() => { pressed = false; }, 0), true);
+  function renderSoon() {
+    if (!pressed) return render();
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      pressed = false;
+      root.removeEventListener('click', go);
+      render();
+    };
+    root.addEventListener('click', go); // bubbles here after the target's own handler
+    setTimeout(go, 700); // a press that ends outside the form
+  }
+
+  /** Is `n` shown: no ancestor up to the form's root is hidden? */
+  const shown = (n) => {
+    for (let e = n; e && e !== root; e = e.parentNode) if (e.hidden) return false;
+    return true;
+  };
+  const inForm = (n) => {
+    for (let e = n; e; e = e.parentNode) if (e === root) return true;
+    return false;
+  };
 
   const emit = () => {
     checkConds();
@@ -177,13 +215,31 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
   };
 
   function checkConds() {
-    for (const c of conds) c.node.hidden = !matches(c.expr, c.holder() || {});
+    const set = [];
+    for (const c of conds) {
+      c.node.hidden = !matches(c.expr, c.holder() || {});
+      if (c.node.hidden && getIn(state, c.path) !== undefined) set.push(c);
+    }
+    // Fields hidden for this kind that still have a value (e.g. after a kind switch).
+    hiddenSet.hidden = !set.length;
+    if (!set.length) return hiddenSet.replaceChildren();
+    hiddenSet.replaceChildren(
+      el('span', { text: `Not shown here but still set: ${set.map((c) => c.label).join(', ')}. ` }),
+      el('button', {
+        type: 'button', class: 'sf-btn sf-remove-hidden', text: 'Remove',
+        onclick: () => {
+          for (const c of set) setIn(state, c.path, undefined);
+          render();
+          emit();
+        },
+      }));
   }
 
   function render() {
     gen += 1;
     fields = new Map();
     conds = [];
+    checks = [];
     top.hidden = true;
     top.replaceChildren();
     body.replaceChildren(build(schema, [], { root: true }));
@@ -240,7 +296,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     let def = node.default === undefined ? null : node.default;
     if (PICKER_TYPES.includes(type)) {
       const picked = pickerChoices(node);
-      if (isPromise(picked)) return loading(node, path, picked, 'Loading…');
+      if (isPromise(picked)) return loading(node, path, picked, 'Loading…', () => leaf(node, path, opt));
       if (picked) {
         type = 'select';
         options = picked;
@@ -263,7 +319,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       let out = nv;
       if (!opt.inContainer) {
         if (nv === null && !node.nullable) out = undefined;
-        else if (nv === '' && type !== 'json') out = undefined;
+        else if (nv === '' && type !== 'json' && !(typeof node.default === 'string' && node.default !== '')) out = undefined;
       } else if (nv === null && type !== 'json' && type !== 'rule' && type !== 'number' && !node.nullable) {
         out = ''; // an emptied text in a list/map row stays a (blank) string
       }
@@ -272,6 +328,11 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (final && node.rerender) render();
     });
     field.setAttribute('data-path', p);
+    checks.push({ node: field, path: p, label: entry.label, problem: () => field.problem });
+    if (type === 'json' && v === undefined && node.default === undefined) {
+      const ta = field.querySelector('textarea'); // absent: an empty box, not "null"
+      if (ta) ta.value = '';
+    }
     if (node.required) field.classList.add('required');
     if (node.todo) field.setAttribute('data-todo', node.todo);
     if (node.placeholder) {
@@ -298,13 +359,25 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     return f;
   }
 
-  /** A field waiting on `promise` (a plugin list); re-renders when it settles. */
-  function loading(node, path, promise, text) {
+  /**
+   * A field waiting on `promise` (a plugin list). When it settles, only this
+   * placeholder is rebuilt (`rebuild()`), so focus and typing elsewhere are untouched.
+   */
+  function loading(node, path, promise, text, rebuild) {
     const mine = gen;
-    const done = () => { if (mine === gen) render(); };
-    promise.then(done, done);
-    return el('div', { class: 'field sf-loading', 'data-path': pathStr(path) },
+    const ph = el('div', { class: 'field sf-loading', 'data-path': pathStr(path) },
       el('div', { class: 'field-label', text: node.label || '' }), el('div', { class: 'sf-note', text }));
+    const done = () => {
+      const parent = ph.parentNode;
+      if (mine !== gen || !parent) return;
+      const fresh = rebuild();
+      parent.insertBefore(fresh, ph);
+      parent.removeChild(ph);
+      for (const c of conds) if (c.node === ph) c.node = fresh;
+      checkConds();
+    };
+    promise.then(done, done);
+    return ph;
   }
 
   /** [{value, label}] for a picker, a Promise, or null (no choices: a text input). */
@@ -363,7 +436,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       known.add(key);
       if (sub.hidden) continue;
       const node = build(sub, [...path, key]);
-      if (sub.showIf) conds.push({ node, expr: sub.showIf, holder });
+      if (sub.showIf) conds.push({ node, expr: sub.showIf, holder, path: [...path, key], label: sub.label || key });
       (sub.level === 'advanced' ? parts.adv : parts.basic).push(node);
     }
   }
@@ -398,6 +471,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (final && current.some((k) => known.has(k))) render(); // a known key moved into the form
     });
     field.classList.add('sf-other-field');
+    checks.push({ node: field, path: `${pathStr(path) || '$'}#other`, label: 'Other fields', problem: () => field.problem });
     return fold(path, `Other fields (${keys.length})`, [field], 'sf-other');
   }
 
@@ -418,7 +492,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     const by = node.by;
     const obj = (path.length ? getIn(state, path) : state) || {};
     const cur = obj[by];
-    const variant = node.variants[cur];
+    const variant = has(node.variants, cur) ? node.variants[cur] : null;
     const box = el(opt.root ? 'div' : 'fieldset', { class: 'sf-object sf-oneof', 'data-path': pathStr(path) });
     if (!opt.root) box.append(el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1] ?? '')) }), errorLine(path));
     const options = Object.entries(node.variants).map(([value, vs]) => ({ value, label: vs.label || value }));
@@ -447,11 +521,13 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     if (!isObj(obj) || next === '') return;
     const key = pathStr(path);
     const saved = stash.get(key) || {};
-    const old = node.variants[obj[node.by]];
+    const old = has(node.variants, obj[node.by]) ? node.variants[obj[node.by]] : null;
+    const nextFields = (has(node.variants, next) && node.variants[next].fields) || {};
     if (old) {
       const mine = {};
       for (const k of Object.keys(old.fields || {})) {
-        if (k in obj && !(k in (node.fields || {}))) {
+        // Keys the common fields or the new variant also declare stay.
+        if (k in obj && !has(node.fields, k) && !has(nextFields, k)) {
           mine[k] = obj[k];
           delete obj[k];
         }
@@ -516,25 +592,28 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     box.append(errorLine(path));
     const keyLabel = node.keyLabel || 'Key';
     /** Replace the object with `fn(entries)` (keeps key order), then re-render. */
-    const rebuild = (fn) => {
+    const rebuild = (fn, soon = false) => {
       const next = Object.fromEntries(fn(Object.entries(getIn(state, path) || {})));
       setIn(state, path, Object.keys(next).length ? next : undefined);
-      render();
+      if (soon) renderSoon();
+      else render();
       emit();
     };
     const rows = el('div', { class: 'sf-rows' });
     for (const [k] of entries) {
       const keyInput = el('input', { type: 'text', class: 'sf-key field-text', value: k, 'aria-label': `${keyLabel} (${k})` });
       const keyErr = el('div', { class: 'field-error', role: 'alert', hidden: true });
+      let keyProblem = null; // a rename that couldn't apply (the old key is kept)
+      checks.push({ node: keyInput, path: `${pathStr([...path, k])}#key`, label: keyLabel, problem: () => keyProblem });
       keyInput.addEventListener('change', () => {
         const nk = keyInput.value.trim();
         const taken = nk !== k && Object.prototype.hasOwnProperty.call(getIn(state, path) || {}, nk);
-        if (!nk || taken) {
-          keyErr.textContent = !nk ? `${keyLabel} can't be empty` : `${nk} is already used`;
-          keyErr.hidden = false;
-          return;
-        }
-        if (nk !== k) rebuild((es) => es.map(([ek, ev]) => [ek === k ? nk : ek, ev]));
+        keyProblem = !nk ? `${keyLabel} can't be empty` : taken ? `${nk} is already used` : null;
+        keyErr.textContent = keyProblem || '';
+        keyErr.hidden = !keyProblem;
+        if (keyProblem) return;
+        // Re-rendered after the click that blurred the key (if any), so it still lands.
+        if (nk !== k) rebuild((es) => es.map(([ek, ev]) => [ek === k ? nk : ek, ev]), true);
       });
       const valueNode = build({ ...node.value, label: node.value.label || 'Value' }, [...path, k], { inContainer: true });
       rows.append(el('div', { class: 'sf-row sf-map-row', 'data-key': k },
@@ -568,7 +647,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     const name = holder[node.plugin];
     const where = state.node ? `node ${state.node}` : 'this node';
     const r = context.plugins ? context.plugins(state.node || '') : null;
-    if (isPromise(r)) return loading(node, path, r, `Loading the plugins of ${where}…`);
+    if (isPromise(r)) return loading(node, path, r, `Loading the plugins of ${where}…`, () => pluginOptions(node, path));
     const note = (text) => {
       const f = leaf({ type: 'json', label: node.label, help: node.help }, path, { label: node.label });
       f.classList.add('sf-plugin-json');
@@ -602,6 +681,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
         const segs = segments(p);
         for (let n = segs.length; n > 0 && !target; n--) target = fields.get(joinSegs(segs.slice(0, n))) || null;
       }
+      if (target && !shown(target.node)) target = null; // hidden by showIf: show it at the top
       if (target) {
         target.setError(msg);
         for (let n = target.node; n && n !== root; n = n.parentNode) if (n.tagName === 'DETAILS') n.open = true;
@@ -624,5 +704,9 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       render();
     },
     setErrors,
+    /** Inputs holding a rejected edit (their value isn't in value()): [{path, label, problem}]. */
+    invalid: () => checks
+      .filter((c) => c.problem() && inForm(c.node))
+      .map((c) => ({ path: c.path, label: c.label, problem: c.problem() })),
   };
 }

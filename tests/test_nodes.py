@@ -7,6 +7,7 @@ import shutil
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -27,11 +28,14 @@ class StubSatellite:
         self.reply = (200, {"value": 7, "at": 1.0, "state": "ok", "error": None})
         self.gets = []
         self.get_reply = (200, [])
+        self.get_delay = 0
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 stub.gets.append((self.path, self.headers.get("Authorization")))
+                if stub.get_delay:
+                    time.sleep(stub.get_delay)
                 status, body = stub.get_reply
                 data = json.dumps(body).encode()
                 self.send_response(status)
@@ -192,6 +196,35 @@ class NodesTest(unittest.TestCase):
         with self.assertRaises(SourceError) as cm:
             asyncio.run(self.nodes.plugins_remote("denied"))
         self.assertIn("401", str(cm.exception))
+
+    def test_plugins_remote_dedupes_concurrent_requests(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        stub.get_delay = 0.3
+        stub.get_reply = (200, [{"kind": "a", "options": {}}])
+        self.nodes.pair("libre", stub.url, "t")
+
+        async def both():
+            return await asyncio.gather(
+                self.nodes.plugins_remote("libre"), self.nodes.plugins_remote("libre")
+            )
+
+        a, b = asyncio.run(both())
+        self.assertEqual(a, b)
+        self.assertEqual(len(stub.gets), 1)
+
+    def test_plugins_remote_has_a_total_deadline(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "t")
+        slow = lambda node: time.sleep(1.5) or ("ok", [])  # e.g. a slow connect + read
+        self.nodes._get_plugins_blocking = slow
+        start = time.monotonic()
+        with mock.patch.object(nodes_mod, "PLUGINS_TIMEOUT", 0.3):
+            with self.assertRaises(SourceError) as cm:
+                asyncio.run(self.nodes.plugins_remote("libre"))
+        self.assertLess(time.monotonic() - start, 1.2)
+        self.assertIn("timed out", str(cm.exception))
 
     def test_plugins_remote_caches_a_failure_briefly(self):
         stub = StubSatellite()

@@ -410,37 +410,231 @@ test('value() and setValue() round-trip; setValue re-renders without onChange', 
   assert.deepEqual(JSON.parse(q(byPath(root, 'value'), 'textarea').value), [1, 2]);
 });
 
+// ------------------------------------------------------------- review fixes (Phase 1)
+
+test('invalid(): a rejected edit is reported (path, label, problem) and value() keeps no guess', () => {
+  const schema = {
+    type: 'object',
+    fields: {
+      body: { type: 'json', label: 'Body' },
+      limit: { type: 'number', label: 'Limit', min: 1 },
+      every: { type: 'duration', label: 'Every' },
+    },
+  };
+  const { root, form } = make(schema, { body: { a: 1 }, limit: 5, every: 30, x: 1 });
+  assert.deepEqual(form.invalid(), []);
+  const ta = q(byPath(root, 'body'), 'textarea');
+  ta.value = '{"a": 2,';
+  fire(ta, 'change');
+  setText(byPath(root, 'limit'), '0');
+  const bad = form.invalid();
+  assert.deepEqual(bad.map((b) => [b.path, b.label]), [['body', 'Body'], ['limit', 'Limit']]);
+  assert.match(bad[0].problem, /not valid JSON/);
+  setText(byPath(root, 'every'), '45'); // a bare number is seconds
+  assert.equal(form.value().every, 45);
+  ta.value = '{"a": 2}';
+  fire(ta, 'change');
+  setText(byPath(root, 'limit'), '');
+  assert.deepEqual(form.invalid(), []);
+  assert.deepEqual(form.value(), { body: { a: 2 }, every: 45, x: 1 }); // limit emptied: removed
+  const other = q(q(root, '.sf-other'), 'textarea');
+  other.value = '{"x": ';
+  fire(other, 'change');
+  assert.deepEqual(form.invalid().map((b) => b.label), ['Other fields']);
+});
+
+test('invalid(): a map key that could not be renamed or added counts too', () => {
+  const schema = { type: 'object', fields: { headers: { type: 'map', label: 'Headers', keyLabel: 'Header', value: { type: 'string' } } } };
+  const { root, form } = make(schema, { headers: { A: '1', B: '2' } });
+  const key = q(walk(byPath(root, 'headers'), (e) => e.getAttribute?.('data-key') === 'A')[0], '.sf-key');
+  key.value = 'B';
+  fire(key, 'change');
+  assert.deepEqual(form.invalid().map((b) => b.label), ['Header']);
+});
+
+test('setErrors: a message for a field hidden by showIf goes to the top list', () => {
+  const { root, form } = make(SRC, { kind: 'static', value: 1, every: '30s' });
+  assert.equal(visible(byPath(root, 'every')), false);
+  const rest = form.setErrors(["every: invalid duration 'x' (must be > 0)"]);
+  assert.deepEqual(rest, ["every: invalid duration 'x' (must be > 0)"]);
+  assert.equal(q(root, '.sf-errors').hidden, false);
+});
+
+test('a hidden field that still has a value is flagged, with a way to remove it', () => {
+  const { root, form, last } = make(SRC, { kind: 'http', request: { url: 'u' }, every: '30s' });
+  assert.equal(q(root, '.sf-hidden-set').hidden, true);
+  const kind = q(byPath(root, 'kind'), '.field-select');
+  kind.value = 'static';
+  fire(kind, 'change');
+  const note = q(root, '.sf-hidden-set');
+  assert.equal(note.hidden, false);
+  assert.match(note.textContent, /Every/);
+  fire(q(note, '.sf-remove-hidden'), 'click');
+  assert.equal('every' in last(), false);
+  assert.equal('every' in form.value(), false);
+  assert.equal(q(root, '.sf-hidden-set').hidden, true);
+});
+
+test('an absent json field with no default is an empty box, not "null"', () => {
+  const { root, form } = make(SRC, { kind: 'static' });
+  assert.equal(q(byPath(root, 'value'), 'textarea').value, '');
+  assert.deepEqual(form.value(), { kind: 'static' });
+});
+
+test('a late plugin list replaces only its placeholders: other fields keep their elements', async () => {
+  let resolve;
+  let list = null;
+  const pending = new Promise((r) => { resolve = r; });
+  const { root } = make(SRC, { kind: 'plugin', plugin: 'echo', node: 'sat', every: '5s' }, { plugins: () => list || pending });
+  const every = byPath(root, 'every');
+  list = PLUGINS;
+  resolve(PLUGINS);
+  await pending;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(byPath(root, 'every'), every, 'not re-rendered');
+  assert.ok(byPath(root, 'options').classList.contains('sf-plugin-options'));
+  assert.ok(q(byPath(root, 'plugin'), '.field-select'));
+});
+
+test('oneOf: a discriminator naming an Object.prototype key is just unknown', () => {
+  const { root, form } = make(SRC, { kind: 'constructor', x: 1 });
+  assert.match(q(byPath(root, 'kind'), '.field-select').textContent, /Custom: constructor/);
+  assert.deepEqual(form.value(), { kind: 'constructor', x: 1 });
+});
+
+test('switchVariant keeps keys the new variant also declares', () => {
+  const schema = {
+    type: 'oneOf', by: 'view',
+    variants: {
+      table: { fields: { options: { type: 'json' }, cols: { type: 'json' } } },
+      list: { fields: { options: { type: 'json' } } },
+    },
+  };
+  const { root, form } = make(schema, { view: 'table', options: { a: 1 }, cols: [1] });
+  const sel = q(byPath(root, 'view'), '.field-select');
+  sel.value = 'list';
+  fire(sel, 'change');
+  assert.deepEqual(form.value(), { view: 'list', options: { a: 1 } });
+});
+
+test('a string with a non-empty default can be set to ""', () => {
+  const schema = { type: 'object', fields: { q: { type: 'string', label: 'Q', default: 'all' }, r: { type: 'string', label: 'R', default: '' } } };
+  const { root, last } = make(schema, {});
+  setText(byPath(root, 'q'), '');
+  assert.equal(last().q, '');
+  setText(byPath(root, 'r'), 'x');
+  setText(byPath(root, 'r'), '');
+  assert.equal('r' in last(), false); // the default is "" anyway: unset
+});
+
+test('a map-key rename during a pointer press re-renders after the click, not before', () => {
+  const schema = { type: 'object', fields: { headers: { type: 'map', label: 'Headers', value: { type: 'string' } } } };
+  const { root, last } = make(schema, { headers: { A: '1', B: '2' } });
+  const rowB = walk(byPath(root, 'headers'), (e) => e.getAttribute?.('data-key') === 'B')[0];
+  const removeB = q(rowB, '.sf-remove');
+  const key = q(walk(byPath(root, 'headers'), (e) => e.getAttribute?.('data-key') === 'A')[0], '.sf-key');
+  fire(root, 'pointerdown');
+  key.value = 'C';
+  fire(key, 'change'); // the blur of the press
+  assert.equal(walk(byPath(root, 'headers'), (e) => e === rowB).length, 1, 'B row still there');
+  fire(removeB, 'click');
+  assert.deepEqual(last().headers, { C: '1' });
+});
+
 // ------------------------------------------------------------- the schema files
 
 const SCHEMA_DIR = new URL('../../spec/schemas/', import.meta.url);
 const schemaFiles = readdirSync(SCHEMA_DIR).filter((f) => f.endsWith('.json'));
 
-function* nodes(node, where = '$') {
-  yield [where, node];
-  for (const [k, sub] of Object.entries(node.fields || {})) yield* nodes(sub, `${where}.${k}`);
-  for (const k of ['item', 'value', 'of']) if (node[k] && typeof node[k] === 'object') yield* nodes(node[k], `${where}<${k}>`);
-  for (const [v, vs] of Object.entries(node.variants || {})) {
-    for (const [k, sub] of Object.entries(vs.fields || {})) yield* nodes(sub, `${where}{${v}}.${k}`);
-  }
+// The same checks as app/schemas.py check(): known types, levels and todo; allowed keys
+// per type; every structure has its keys; select defaults among the options; showIf
+// parses and names only keys of its object; pluginOptions.plugin names a sibling.
+const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'todo', 'default', '$comment'];
+const TYPE_KEYS = {
+  select: ['options'], font: ['options'], number: ['min', 'max', 'step', 'unit'], size: ['units', 'min', 'max', 'step'],
+  rule: ['of', 'choices'], object: ['fields'], list: ['item', 'addLabel'], map: ['value', 'keyLabel'],
+  oneOf: ['by', 'byLabel', 'byHelp', 'variants', 'fields'], pluginOptions: ['plugin'],
+};
+const VARIANT_KEYS = ['label', 'help', 'fields', '$comment'];
+
+function exprRoots(n, out = new Set()) {
+  if (Array.isArray(n)) { n.forEach((x) => exprRoots(x, out)); return out; }
+  if (!n || typeof n !== 'object' || !('kind' in n)) return out;
+  if (n.kind === 'path') { out.add(n.a[0]); return out; }
+  for (const k of ['a', 'b', 'c']) exprRoots(n[k], out);
+  return out;
 }
 
-test('every schema file parses and uses only known types, levels, showIf and todo', () => {
+function problems(node, where = '$', siblings = new Set(), out = []) {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) { out.push(`${where}: not an object`); return out; }
+  const t = node.type;
+  if (!TYPES.includes(t)) { out.push(`${where}: unknown type ${t}`); return out; }
+  const allowed = [...COMMON_KEYS, ...(TYPE_KEYS[t] || [])];
+  for (const k of Object.keys(node)) if (!allowed.includes(k)) out.push(`${where}: unknown key '${k}'`);
+  if (node.level !== undefined && !['basic', 'advanced'].includes(node.level)) out.push(`${where}: level`);
+  if (node.todo !== undefined && node.todo !== 'phase2') out.push(`${where}: todo`);
+  if (node.showIf !== undefined) {
+    try {
+      for (const name of exprRoots(parse(node.showIf))) if (!siblings.has(name)) out.push(`${where}: showIf names unknown key '${name}'`);
+    } catch (e) { out.push(`${where}: showIf: ${e.message}`); }
+  }
+  const fieldsOf = (fields, w, keys) => {
+    if (!fields || typeof fields !== 'object') return out.push(`${w}: fields`);
+    const sib = keys || new Set(Object.keys(fields));
+    for (const [k, sub] of Object.entries(fields)) problems(sub, `${w}.${k}`, sib, out);
+  };
+  if (t === 'select') {
+    const ok = Array.isArray(node.options) && node.options.length && node.options.every((o) => o && 'value' in o && typeof o.label === 'string');
+    if (!ok) out.push(`${where}: options`);
+    else if ('default' in node && !node.options.some((o) => o.value === node.default)) out.push(`${where}: default '${node.default}' is not one of its options`);
+  } else if (t === 'object') {
+    if (!node.fields) out.push(`${where}: object needs fields`); else fieldsOf(node.fields, where);
+  } else if (t === 'list') {
+    if (!node.item) out.push(`${where}: list needs item`); else problems(node.item, `${where}<item>`, new Set(), out);
+  } else if (t === 'map') {
+    if (!node.value) out.push(`${where}: map needs value`); else problems(node.value, `${where}<value>`, new Set(), out);
+  } else if (t === 'oneOf') {
+    if (typeof node.by !== 'string') out.push(`${where}: by`);
+    const variants = node.variants && typeof node.variants === 'object' ? node.variants : {};
+    if (!Object.keys(variants).length) out.push(`${where}: variants`);
+    const keys = new Set([node.by, ...Object.keys(node.fields || {})]);
+    for (const v of Object.values(variants)) if (v && v.fields) Object.keys(v.fields).forEach((k) => keys.add(k));
+    for (const [name, v] of Object.entries(variants)) {
+      for (const k of Object.keys(v || {})) if (!VARIANT_KEYS.includes(k)) out.push(`${where}{${name}}: unknown key '${k}'`);
+      if (!v || !v.fields) out.push(`${where}{${name}}: a variant needs fields`); else fieldsOf(v.fields, `${where}{${name}}`, keys);
+    }
+    fieldsOf(node.fields || {}, where, keys);
+  } else if (t === 'pluginOptions') {
+    if (typeof node.plugin !== 'string') out.push(`${where}: plugin`);
+    else if (!siblings.has(node.plugin)) out.push(`${where}: plugin names no sibling '${node.plugin}'`);
+  } else if (t === 'rule' && node.of) {
+    problems(node.of, `${where}<of>`, siblings, out);
+  }
+  return out;
+}
+
+test('every schema file parses and passes the checks (the twin of app/schemas.py check())', () => {
   assert.ok(schemaFiles.includes('sources.json'));
   for (const f of schemaFiles) {
     const schema = JSON.parse(readFileSync(new URL(f, SCHEMA_DIR), 'utf8'));
-    for (const [where, n] of nodes(schema)) {
-      const at = `${f} ${where}`;
-      assert.ok(TYPES.includes(n.type), `${at}: unknown type ${n.type}`);
-      if (n.level !== undefined) assert.ok(['basic', 'advanced'].includes(n.level), at);
-      if (n.todo !== undefined) assert.equal(n.todo, 'phase2', at);
-      if (n.showIf !== undefined) assert.doesNotThrow(() => parse(n.showIf), at);
-      if (n.type === 'select') assert.ok(Array.isArray(n.options) && n.options.length && n.options.every((o) => 'value' in o && typeof o.label === 'string'), at);
-      if (n.type === 'object') assert.ok(n.fields && typeof n.fields === 'object', at);
-      if (n.type === 'list') assert.ok(n.item, at);
-      if (n.type === 'map') assert.ok(n.value, at);
-      if (n.type === 'oneOf') assert.ok(typeof n.by === 'string' && Object.keys(n.variants || {}).length, at);
-    }
+    assert.deepEqual(problems(schema), [], f);
   }
+});
+
+test('the schema checks catch typos and dangling names', () => {
+  const obj = (fields) => ({ type: 'object', fields });
+  const cases = [
+    [{ type: 'oneOf', by: 'kind', variants: { x: { feilds: { a: { type: 'string' } } } } }, "unknown key 'feilds'"],
+    [{ type: 'oneOf', by: 'kind', variants: { x: { label: 'X' } } }, 'a variant needs fields'],
+    [obj({ a: { type: 'string', showif: 'b' } }), "unknown key 'showif'"],
+    [obj({ a: { type: 'string', lable: 'A' } }), "unknown key 'lable'"],
+    [obj({ a: { type: 'string', requried: true } }), "unknown key 'requried'"],
+    [obj({ a: { type: 'select', default: 'z', options: [{ value: 'x', label: 'X' }] } }), "default 'z' is not one of its options"],
+    [obj({ o: { type: 'pluginOptions', plugin: 'plugn' } }), "no sibling 'plugn'"],
+    [obj({ a: { type: 'string', showIf: "knd == 'x'" } }), "unknown key 'knd'"],
+    [obj({ a: { type: 'nope' } }), 'unknown type'],
+  ];
+  for (const [schema, want] of cases) assert.match(problems(schema).join('; '), new RegExp(want.replace(/[()[\]{}]/g, '\\$&')), JSON.stringify(schema));
 });
 
 test('the sources schema renders every kind, and an existing source round-trips untouched', () => {

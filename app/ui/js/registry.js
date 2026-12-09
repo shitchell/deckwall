@@ -72,6 +72,10 @@
 //                (else the default), and emits that value (final).
 //     div.field-help (when help) and div.field-error[role=alert] (hidden unless invalid)
 //   field.setValue(v) re-renders the inputs from v without calling onChange (Revert/Undo).
+//   field.problem is the current input's rejection (set while typing too; null once an
+//   input is valid or after setValue), so a form can refuse to save a kept old value.
+//   A settings duration typed as a bare number ("45") emits the number (seconds); a
+//   null-default settings number emptied by the user emits null.
 //   The image "Pick from album" button dispatches a bubbling, cancelable CustomEvent
 //   'pick-image' on the field, detail {entry, set(value)}. The listener calls
 //   ev.preventDefault() (to say it handled it), opens its album browser, then calls
@@ -339,23 +343,30 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
   };
   // Every input funnels through here: check, then pass a valid value on. A problem is
   // shown only on commit (final); a valid value clears any shown problem.
+  // field.problem: the input's current rejection (typing included), null when the
+  // last input was valid, so a form can refuse to save a value the user never saw kept.
   const fail = (msg, final) => {
+    field.problem = msg;
     if (final) showError(msg);
     return false;
   };
   const emit = (v, final) => {
     const problem = check(entry, v);
     if (problem) return fail(`${typeof v === 'string' ? v : JSON.stringify(v)} ${problem}`, final);
+    field.problem = null;
     showError('');
     onChange(v, { final });
     return true;
   };
+  // A null-default settings number emptied by the user: no value (null).
+  const emptiedNumber = (input) => !css && input.value === '' && entry.default === null;
   const current = (v) => (v === undefined || (v === null && entry.default !== null) ? entry.default : v);
   const aria = (what) => `${entry.label || entry.name} ${what}`;
 
   const builders = { color, size, blur: size, number, select, font, bool, image, rule, json };
   const render = (v) => {
     box.replaceChildren();
+    field.problem = null;
     showError('');
     (builders[entry.type] || text)(current(v));
   };
@@ -367,7 +378,13 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
 
   function text(v) {
     const input = el('input', { type: 'text', id, class: 'field-text', value: v === null || v === undefined ? '' : String(v) });
-    const read = () => (!css && input.value.trim() === '' && entry.default === null ? null : input.value.trim());
+    const read = () => {
+      const s = input.value.trim();
+      if (!css && s === '' && entry.default === null) return null;
+      // A settings duration may be a bare number of seconds (parse_duration).
+      if (!css && entry.type === 'duration' && /^\d+(\.\d+)?$/.test(s)) return Number(s);
+      return s;
+    };
     on(input, 'input', () => emit(read(), false));
     on(input, 'change', () => emit(read(), true));
     box.append(input);
@@ -410,6 +427,7 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
     const range = el('input', { type: 'range', class: 'field-range', min: String(min), max: String(max), step: String(step), value: String(n), 'aria-label': aria('slider') });
     const num = el('input', { type: 'number', id, class: 'field-number', min: String(min), max: String(max), step: String(step), value: String(n) });
     const from = (src, other, final) => {
+      if (emptiedNumber(src)) return emit(null, final);
       if (src.value === '' || !Number.isFinite(Number(src.value))) return fail('is not a number', final);
       other.value = src.value;
       emit(out(Number(src.value)), final);
@@ -469,8 +487,12 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
     const out = (x) => (css ? String(x) : x);
     if (has) return slider(n, [entry.min, entry.max, entry.step || 1], out, unitNode);
     const num = el('input', { type: 'number', id, class: 'field-number', value: String(n), step: String(entry.step || 'any') });
-    on(num, 'input', () => num.value !== '' && emit(out(Number(num.value)), false));
-    on(num, 'change', () => num.value !== '' && emit(out(Number(num.value)), true));
+    const read = (final) => {
+      if (emptiedNumber(num)) return emit(null, final);
+      if (num.value !== '') emit(out(Number(num.value)), final);
+    };
+    on(num, 'input', () => read(false));
+    on(num, 'change', () => read(true));
     box.append(num);
     if (unitNode) box.append(unitNode);
   }

@@ -349,7 +349,8 @@ resized and cached with ImageMagick when available; otherwise the original).
 `GET /api/nodes/{name}/plugins` → the paired node's plugins, as its own
 `GET /api/plugins` lists them but without `file` and with option types normalised:
 `[{"kind", "options", "actions", "error"}]`. The home node asks with the node token
-(3 s timeout) and reuses the answer for 30 s (a failure for 10 s). **404** if the node
+(3 s in all; concurrent requests share one) and reuses the answer for 30 s (a failure
+for 10 s). **404** if the node
 isn't paired; **502** `{"error": "node libre unreachable: …"}` (or the node's HTTP error)
 when it can't be listed. Needs a session or API token under a PIN. The source form uses
 it to show a satellite plugin's options.

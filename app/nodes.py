@@ -110,6 +110,7 @@ class Nodes:
         self._task = None
         self._send_warned = False
         self._plugins = {}  # paired name -> (expires, plugins list or SourceError)
+        self._plugins_inflight = {}  # paired name -> the Task listing its plugins now
 
     # --- identity / settings -------------------------------------------
 
@@ -444,22 +445,42 @@ class Nodes:
 
     async def plugins_remote(self, node):
         """The plugins of paired node ``node``, as ``GET /api/plugins`` lists them
-        there (without ``file``). Cached; raises ``SourceError`` when it can't list them.
+        there (without ``file``). Cached; concurrent calls share one request, which has
+        a total deadline of ``PLUGINS_TIMEOUT``. Raises ``SourceError`` when it can't
+        list them.
         """
-        now = self.clock()
         with self._lock:
             hit = self._plugins.get(node)
-        if hit is not None and hit[0] > now:
+        if hit is not None and hit[0] > self.clock():
             if isinstance(hit[1], SourceError):
                 raise hit[1]
             return copy.deepcopy(hit[1])
         loop = asyncio.get_running_loop()
+        task = self._plugins_inflight.get(node)
+        if task is None or task.done() or task.get_loop() is not loop:
+            task = loop.create_task(self._fetch_plugins(node))
+            self._plugins_inflight[node] = task
+
+            def forget(t, node=node):
+                if self._plugins_inflight.get(node) is t:
+                    del self._plugins_inflight[node]
+
+            task.add_done_callback(forget)
+        return copy.deepcopy(await asyncio.shield(task))
+
+    async def _fetch_plugins(self, node):
+        loop = asyncio.get_running_loop()
         try:
-            kind, result = await loop.run_in_executor(
-                self._pool, self._get_plugins_blocking, node
+            kind, result = await asyncio.wait_for(
+                loop.run_in_executor(self._pool, self._get_plugins_blocking, node),
+                PLUGINS_TIMEOUT,
             )
-        except SourceError:
-            raise  # not paired: nothing to cache
+        except asyncio.TimeoutError:
+            kind, result = "down", "node %s unreachable: timed out after %gs" % (
+                node,
+                PLUGINS_TIMEOUT,
+            )
+        # (a SourceError here means not paired: nothing to cache)
         out = None
         if kind == "down":
             self.mark_failed(node)
@@ -484,6 +505,7 @@ class Nodes:
                     for p in result
                     if isinstance(p, dict)
                 ]
+        now = self.clock()
         with self._lock:
             if err is not None:
                 self._plugins[node] = (now + PLUGINS_FAIL_TTL, err)
@@ -491,7 +513,7 @@ class Nodes:
                 self._plugins[node] = (now + PLUGINS_TTL, out)
         if err is not None:
             raise err
-        return copy.deepcopy(out)
+        return out
 
     async def open_remote(self, node, url):
         """Ask paired node ``node`` to open ``url`` in its desktop browser."""

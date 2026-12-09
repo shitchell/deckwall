@@ -1615,6 +1615,15 @@ drafting the design are in its decision record.
   - Architecture (decided by the orchestrator, Claude): a schema per object kind, source kind and view in `spec/schemas/*.json`, served at `GET /api/schemas`; one generic renderer (`app/ui/js/schemaform.js`: object, list, oneOf, map, showIf, levels) whose leaves are `registry.control()`; the schema format extends the registry entry; unknown keys are kept and shown as "Other fields"; Form / JSON tabs in step; the server's 422 details mapped onto fields; plugin `OPTIONS` normalised to the registry vocabulary, and a paired satellite's plugins listed through the home node (`GET /api/nodes/{name}/plugins`). Phase order: foundation and sources, shared editors (rules, templates, actions, pickers), cards, the rest, audit.
 * **Decided by**: Shaun (the goal, save-to-see and the open door for a preview); the orchestrator (Claude) for the architecture and phases, in `docs/plans/2026-12-08-graphical-config-design.md`.
 * **Rationale**: Shaun's, for the goal: the quotes above. Claude's, for the architecture: there are dozens of structures, and one renderer keeps them consistent; a new view or plugin gets a form by adding a schema (or `OPTIONS`), not UI code. Extending the registry entry reuses the one form-control factory and its checks, so a leaf behaves the same in a schema form as on the settings page. Keeping unknown keys and the JSON tab means a form can never lose data the schema doesn't describe yet. Validation stays in `app/config.py`, so the schemas describe forms only and can't drift into a second rule set.
+* **Phase 1 review decisions** (decided by the orchestrator, Claude, from the review of 6232a25; the rationale is Claude's):
+  - A leaf only takes values its control accepts, so while an input shows a rejected edit the form reports it (`invalid()`) and Save and Test refuse, naming the field. *Rationale:* otherwise Save sent the old value and said "saved".
+  - A settings duration typed as a bare number is seconds, as `parse_duration` reads it; an optional number can be emptied (its key removed).
+  - A 422 for a field hidden by `showIf` shows at the top, and hidden fields that still have a value are listed with a Remove button. *Rationale:* a kind switch can leave e.g. `node` on a merge, which the server rejects, on a field the user can't see.
+  - The schema checker allows only known keys per type and checks cross-references (select defaults, `showIf` names, `pluginOptions.plugin`). *Rationale:* a typo like `showif` silently did nothing.
+  - A `node` that isn't paired lists no plugins (an error), rather than this node's.
+  - Switching to another object with unsaved edits asks in the page (not `confirm()`, which an Android WebView may not show).
+  - A satellite's plugin list has a total deadline (3 s) and concurrent requests share one.
+  - m365 `max` has no single default (5 for mail/Teams, 200 for the calendar), so the form shows a placeholder instead of a value it wouldn't use.
 * **Source**: `docs/plans/2026-12-08-graphical-config-design.md`; Phase 1 on branch `feat/graphical-config`.
 
 ## Decisions confirmed by the user (2026-12-04)

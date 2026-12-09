@@ -110,14 +110,16 @@ OPTIONS = {
             {"value": "calendar", "label": "Calendar"},
         ],
     },
+    # No single default: unset means 5 for mail/teams and 200 for the calendar (see
+    # _max and _cal_max), so the form shows that as a placeholder, not a value.
     "max": {
         "type": "number",
-        "default": 5,
         "min": 0,
         "max": 500,
         "step": 1,
         "label": "Items to include",
-        "help": "0-25; calendar: 0-500, default 200",
+        "placeholder": "5 (calendar: 200)",
+        "help": "Mail and Teams: 0-25, default 5. Calendar: 0-500, default 200.",
     },
     "range": {
         "type": "select",
@@ -179,6 +181,9 @@ OPTIONS = {
     },
 }
 
+MAIL_DEFAULT_MAX = (
+    5  # items when `max` is unset (mail and teams; calendar: CAL_DEFAULT_MAX)
+)
 SIGN_IN = "run `o365 auth login` on the satellite"
 EARLY = 300  # refresh this many seconds before expiry
 PREVIEW_CHARS = 200
@@ -205,8 +210,9 @@ def _path(p):
 
 
 def _max_int(options):
+    v = options.get("max")
     try:
-        return int(_opt(options, "max"))
+        return int(MAIL_DEFAULT_MAX if v in (None, "") else v)
     except (TypeError, ValueError):
         raise SourceError("option 'max' must be a whole number")
 
