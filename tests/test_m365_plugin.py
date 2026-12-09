@@ -841,7 +841,7 @@ class M365Test(unittest.TestCase):
         self.assertFalse(by["e-now"]["past"])
         self.assertFalse(by["e-later"]["past"])
         # a meeting across midnight names the day it ends on
-        self.assertEqual(by["e-midnight"]["time"], "23:30–Tue 00:30")
+        self.assertEqual(by["e-midnight"]["time"], "23:30–00:30")
         self.assertEqual(out["days"][0]["count"], 5)
 
     def test_calendar_declined_option_but_never_cancelled(self):

@@ -137,7 +137,7 @@ Each meeting:
 | `id`, `subject` | Graph's event id (each occurrence of a series has its own); the subject, or `(no subject)` |
 | `start`, `end` | ISO-8601 with the local offset; an all-day meeting runs from local midnight to midnight |
 | `all_day` | `true` for an all-day meeting |
-| `time` | for display, 24-hour: `09:30–10:00`; `23:30–Tue 00:30` when it ends on another day; `22:00–24:00` when it ends at midnight; `all day` |
+| `time` | for display, 24-hour: `09:30–10:00`; `23:30–00:30` across midnight (no weekday: the next day is implied); `22:00–24:00` when it ends at midnight; `all day` |
 | `location` | the location's display name, or `""` |
 | `online`, `join_url` | `true` for a Teams (online) meeting; its join link, or `null` |
 | `url`, `url_label` | the join link, else the meeting in Outlook on the web (`webLink`); `Join` or `Open in Outlook`, for a link in a row detail (`[{{item.url_label}}]({{item.url}})`) |

@@ -55,7 +55,7 @@ It returns ``{value, label, range, today, start, end, count, items, days}``:
 ``items`` the meetings in start order, each once:
 ``{id, subject, start, end, all_day, time, location, online, join_url, url, url_label,
 where, organizer, attendees, attendees_text, notes, show_as, now, state, past}``
-(``time`` ``09:30–10:00``, ``23:30–Tue 00:30`` across midnight, ``all day``; ``now`` true
+(``time`` ``09:30–10:00``, ``23:30–00:30`` across midnight (no weekday), ``all day``; ``now`` true
 while it runs; ``state`` ``now``/``upcoming``/``past``; ``past`` only with ``past: show``;
 ``url`` the Teams join link, else the Outlook link, and ``url_label`` ``Join`` or ``Open in
 Outlook``; ``where`` the location and/or ``online``, joined by `` ∙ ``; ``organizer``
@@ -683,7 +683,9 @@ def _time_text(start, end, all_day):
         return "%s–%s" % (_hm(start), _hm(end))
     if end == _midnight(start.date() + dt.timedelta(days=1)):
         return "%s–24:00" % _hm(start)
-    return "%s–%s %s" % (_hm(start), WEEKDAYS[end.weekday()], _hm(end))
+    # Across midnight the end shows no weekday: 22:30–01:00 can only mean the next day,
+    # and the card is short of space (Shaun, 2026-12-08).
+    return "%s–%s" % (_hm(start), _hm(end))
 
 
 def _day_label(day):
