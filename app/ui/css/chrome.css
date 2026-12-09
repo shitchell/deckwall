@@ -763,12 +763,39 @@ body.chrome-focused .chrome-edge {
   gap: 8px;
 }
 
+/* pan-y: a long tray scrolls with a vertical swipe; editmode.js takes the touch
+   (preventDefault) once a drag starts. */
 .edit-bar .edit-chip {
   padding: 0 16px;
   border: 2px dashed var(--accent);
   background: transparent;
   font-size: 15px;
-  touch-action: none;
+  touch-action: pan-y;
+}
+
+.edit-missing {
+  margin-top: 8px;
+}
+
+.edit-missing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 2px;
+}
+
+.edit-missing-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.edit-bar .edit-missing-remove {
+  flex: 0 0 auto;
+  padding: 0 16px;
 }
 
 .edit-stepper {

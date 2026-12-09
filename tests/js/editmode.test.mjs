@@ -36,6 +36,46 @@ const { createEditMode } = await import('../../app/ui/js/editmode.js');
 
 const tick = () => new Promise((r) => setImmediate(r));
 
+/**
+ * The server's dashboard layout check (app/config.py _validate_layout), ported: every PUT
+ * the editor sends goes through it, and an invalid one is recorded in INVALID (checked by
+ * the last test) and rejected, as the server would (422).
+ */
+const INVALID = [];
+function layoutErrors(dash) {
+  const errs = [];
+  const isInt = (n) => Number.isInteger(n);
+  if (!Array.isArray(dash.cards) || !dash.cards.every((c) => typeof c === 'string')) errs.push('cards must be a list of card ids');
+  if (dash.layouts === undefined) return errs;
+  if (!dash.layouts || typeof dash.layouts !== 'object' || Array.isArray(dash.layouts)) return [...errs, 'layouts must be an object'];
+  for (const [name, lay] of Object.entries(dash.layouts)) {
+    if (!lay || typeof lay !== 'object') {
+      errs.push(`layouts.${name} must be an object`);
+      continue;
+    }
+    const g = lay.grid;
+    if (!(Array.isArray(g) && g.length === 2 && g.every((n) => isInt(n) && n > 0))) {
+      errs.push(`layouts.${name}.grid must be [cols, rows] (positive ints)`);
+      continue;
+    }
+    const place = lay.place === undefined ? {} : lay.place;
+    if (!place || typeof place !== 'object' || Array.isArray(place)) {
+      errs.push(`layouts.${name}.place must be an object`);
+      continue;
+    }
+    for (const [card, q] of Object.entries(place)) {
+      const where = `layouts.${name}.place.${card}`;
+      if (!(Array.isArray(q) && q.length === 4 && q.every(isInt))) {
+        errs.push(`${where} must be [col, row, colspan, rowspan]`);
+        continue;
+      }
+      const [c, r, cs, rs] = q;
+      if (c < 0 || r < 0 || cs < 1 || rs < 1 || c + cs > g[0] || r + rs > g[1]) errs.push(`${where} is outside the ${g[0]}x${g[1]} grid`);
+    }
+  }
+  return errs;
+}
+
 // A 410 x 410 grid at (0, 0) with 5 px padding (--gap 10): a 4 x 4 grid has a 100 px pitch,
 // and a card at [c, r, 1, 1] is the 90 px square at 10 + 100c, 10 + 100r.
 const PAD = 5;
@@ -51,7 +91,7 @@ const rectAt = ([c, r, cs, rs]) => {
  * layouts). `send` replies with `replies` in turn (an Error rejects). `cardMargin`: what
  * getComputedStyle says a card's marginLeft is.
  */
-function setup({ layout = true, replies = [], cardMargin = `${M}px`, extra = [] } = {}) {
+function setup({ layout = true, replies = [], cardMargin = `${M}px`, extra = [], rootStyle = {} } = {}) {
   const place = { a: [0, 0, 1, 1], b: [2, 2, 1, 1] };
   const ids = ['a', 'b', ...extra]; // `extra`: cards on the dashboard with no place
   const dash = layout ? { id: 'd', cards: ids, layouts: { portrait: { grid: [4, 4], place } } } : { id: 'd', cards: ids };
@@ -89,12 +129,18 @@ function setup({ layout = true, replies = [], cardMargin = `${M}px`, extra = [] 
       counts.gridStyle += 1;
       return { paddingLeft: `${PAD}px`, gridTemplateColumns: '100px 100px 100px 100px', getPropertyValue: () => '' };
     }
+    if (el === doc.documentElement) return { getPropertyValue: (k) => rootStyle[k] || '' };
     return { marginLeft: cardMargin, getPropertyValue: () => '' };
   };
   const sent = [];
   const toasts = [];
   const send = async (method, path, body) => {
     sent.push({ method, path, body: JSON.parse(JSON.stringify(body)) });
+    const errs = layoutErrors(body);
+    if (errs.length) {
+      INVALID.push(errs.join('; '));
+      throw new Error(`HTTP 422: ${errs.join('; ')}`);
+    }
     const r = replies.shift();
     if (r instanceof Error) throw r;
     return r || { ok: true };
@@ -351,7 +397,7 @@ test('Auto…: an in-page prompt, then the layout is deleted and edit mode ends'
 
 test('Auto… keeps the other orientation, and a failed PUT puts the layout back', async () => {
   const s = setup({ replies: [new Error('offline')] });
-  s.data.config.dashboards.d.layouts.landscape = { grid: [1, 1], place: { a: [0, 0] } };
+  s.data.config.dashboards.d.layouts.landscape = { grid: [1, 1], place: { a: [0, 0, 1, 1] } };
   s.em.enter(null);
   s.click('edit-auto-btn');
   s.click('edit-auto-yes');
@@ -406,4 +452,283 @@ test('a re-render after a dashboard switch ends edit mode', () => {
   dash = 'e';
   em.reapply();
   assert.equal(em.editing(), false);
+});
+
+// ---- review findings (regressions) ------------------------------------------------
+
+const stepBtnOf = (s) => (k) => s.bar.children[0].children.map((w) => w.children || []).flat().find((b) => b.dataset && b.dataset.step === k);
+const deferred = () => {
+  let resolve;
+  let reject;
+  const p = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  p.catch(() => {});
+  return { p, resolve, reject };
+};
+const settle = async () => {
+  for (let i = 0; i < 6; i++) await tick();
+};
+
+test('the other orientation: another screen changed it mid-edit; a save here keeps that change', async () => {
+  const s = setup();
+  s.data.config.dashboards.d.layouts.landscape = { grid: [2, 2], place: { a: [0, 0, 1, 1] } };
+  s.em.enter(null);
+  const cur = s.data.config.dashboards.d;
+  s.data.config.dashboards.d = { ...cur, layouts: { ...cur.layouts, landscape: { grid: [6, 6], place: { a: [1, 1, 2, 2] } } } };
+  s.em.reapply(); // the SSE update re-renders
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1+'), 'click');
+  await settle();
+  assert.deepEqual(s.sent[0].body.layouts.landscape, { grid: [6, 6], place: { a: [1, 1, 2, 2] } });
+  assert.deepEqual(s.sent[0].body.layouts.portrait.grid, [4, 5]);
+});
+
+test('Auto… deletes only this orientation, keeping another screen\'s newer landscape layout', async () => {
+  const s = setup();
+  s.em.enter(null);
+  const cur = s.data.config.dashboards.d;
+  s.data.config.dashboards.d = { ...cur, layouts: { ...cur.layouts, landscape: { grid: [3, 3], place: {} } } };
+  s.em.reapply();
+  s.click('edit-auto-btn');
+  s.click('edit-auto-yes');
+  await settle();
+  assert.deepEqual(s.sent[0].body.layouts, { landscape: { grid: [3, 3], place: {} } });
+});
+
+test('two quick saves that both fail: back to the last confirmed layout, and the second is not sent on top of the first', async () => {
+  const A = deferred();
+  const B = deferred();
+  const s = setup({ replies: [A.p, B.p] });
+  s.em.enter(null);
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1+'), 'click'); // A: 4 x 5
+  fire(stepBtnOf(s)('1+'), 'click'); // B: 4 x 6 (built on A)
+  await settle();
+  assert.equal(s.sent.length, 1, 'saves are sent one at a time');
+  A.reject(new Error('restart'));
+  await settle();
+  B.reject(new Error('restart'));
+  await settle();
+  assert.deepEqual(s.data.config.dashboards.d.layouts.portrait.grid, [4, 4], 'the store is the confirmed layout');
+  assert.equal(s.byClass('edit-grid-btn').textContent, 'Grid 4×4');
+  assert.equal(s.sent.length, 1, 'B was built on the failed A: not sent');
+  fire(stepBtnOf(s)('0+'), 'click'); // the next save starts from the confirmed 4 x 4
+  await settle();
+  assert.deepEqual(s.sent[1].body.layouts.portrait.grid, [5, 4]);
+});
+
+test('a save that succeeds after one that failed: rolls back to the last success, not to the start', async () => {
+  const B = deferred();
+  const s = setup({ replies: [{ ok: true }, B.p] });
+  s.em.enter(null);
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1+'), 'click'); // A: 4 x 5, succeeds
+  await settle();
+  fire(stepBtnOf(s)('1+'), 'click'); // B: 4 x 6, fails
+  await settle();
+  B.reject(new Error('offline'));
+  await settle();
+  assert.deepEqual(s.data.config.dashboards.d.layouts.portrait.grid, [4, 5]);
+  assert.equal(s.byClass('edit-grid-btn').textContent, 'Grid 4×5');
+});
+
+test('Auto… goes through the same queue: a failure restores the layout', async () => {
+  const A = deferred();
+  const s = setup({ replies: [A.p, new Error('offline')] });
+  s.em.enter(null);
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1+'), 'click'); // A in flight
+  s.click('edit-auto-btn');
+  s.click('edit-auto-yes');
+  await settle();
+  assert.equal(s.sent.length, 1, 'Auto waits for A');
+  A.resolve({ ok: true });
+  await settle();
+  assert.equal(s.sent.length, 2);
+  assert.ok(!('layouts' in s.sent[1].body));
+  assert.deepEqual(s.data.config.dashboards.d.layouts.portrait.grid, [4, 5], 'restored to the confirmed A');
+});
+
+test('an external change to the dashboard during a save is kept by the next save', async () => {
+  const A = deferred();
+  const s = setup({ replies: [A.p] });
+  s.em.enter(null);
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1+'), 'click'); // PUT in flight
+  const cur = s.data.config.dashboards.d;
+  s.data.config.dashboards.d = { ...cur, cards: [...cur.cards, 'z'] }; // another screen adds z
+  s.em.reapply();
+  A.resolve({ ok: true });
+  await settle();
+  fire(stepBtnOf(s)('1+'), 'click');
+  await settle();
+  assert.deepEqual(s.sent[1].body.cards, ['a', 'b', 'z']);
+});
+
+test('a place for an id not in cards is listed under Missing and blocks a cutting shrink (no invalid PUT); Remove clears it', async () => {
+  const s = setup();
+  s.data.config.dashboards.d.layouts.portrait.place.gone = [3, 3, 1, 1];
+  s.em.enter(null);
+  assert.ok(s.chip('gone') === null, 'not a placeable chip');
+  const missing = s.byClass('edit-missing');
+  assert.ok(missing, 'the tray has a Missing section');
+  assert.match(missing.textContent, /gone/);
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1-'), 'click');
+  await settle();
+  assert.equal(s.sent.length, 0, 'refused here, not by the server');
+  assert.match(s.toasts.join(' '), /gone.*Missing/);
+  s.click('edit-tray-btn');
+  const rm = s.bar.querySelectorAll('.edit-missing-remove').find((b) => b.dataset.card === 'gone');
+  fire(rm, 'click');
+  await settle();
+  assert.ok(!('gone' in s.sent[0].body.layouts.portrait.place));
+  s.click('edit-grid-btn');
+  fire(stepBtnOf(s)('1-'), 'click');
+  await settle();
+  assert.deepEqual(s.sent[1].body.layouts.portrait.grid, [4, 3]);
+});
+
+test('a ghost card (in cards, its card deleted) is under Missing and can be removed; firstFree still avoids it until then', async () => {
+  const s = setup();
+  s.data.config.dashboards.d.cards.push('ghost');
+  s.data.config.dashboards.d.layouts.portrait.place.ghost = [3, 3, 1, 1];
+  s.em.enter(null);
+  assert.match(s.byClass('edit-missing').textContent, /ghost/);
+  const rm = s.bar.querySelectorAll('.edit-missing-remove').find((b) => b.dataset.card === 'ghost');
+  fire(rm, 'click');
+  await settle();
+  assert.ok(!('ghost' in s.sent[0].body.layouts.portrait.place));
+  assert.deepEqual(s.sent[0].body.cards, ['a', 'b', 'ghost'], 'cards is left alone');
+});
+
+test('a rule-hidden card is not selected by a scrim tap', () => {
+  const s = setup();
+  s.cards.b.hidden = true;
+  s.em.enter('a');
+  fire(s.scrim, 'pointerdown', s.pe(255, 255));
+  fire(s.scrim, 'pointerup', s.pe(255, 255));
+  assert.notEqual(s.em.active(), 'b');
+});
+
+test('a tap on the selected card does not leave edit mode', () => {
+  const s = setup();
+  s.em.enter('a');
+  fire(s.scrim, 'pointerdown', s.pe(55, 55));
+  fire(s.scrim, 'pointerup', s.pe(55, 55));
+  assert.equal(s.em.editing(), true);
+  assert.equal(s.em.active(), 'a');
+});
+
+test('a card removed from cards and re-added mid-edit gets its place back (not a tray card drawn twice)', () => {
+  const s = setup();
+  s.em.enter(null);
+  s.data.config.dashboards.d = { ...s.data.config.dashboards.d, cards: ['a'] };
+  s.em.reapply();
+  s.data.config.dashboards.d = { ...s.data.config.dashboards.d, cards: ['a', 'b'] };
+  s.em.reapply();
+  assert.equal(s.chip('b'), null);
+  assert.match(s.byClass('edit-tray-btn').textContent, /Cards 0/);
+});
+
+test('a re-added card whose old place now overlaps another goes to the tray', async () => {
+  const s = setup();
+  s.em.enter(null);
+  s.data.config.dashboards.d = { ...s.data.config.dashboards.d, cards: ['a'] };
+  s.em.reapply();
+  // a grows over b's old place while b is gone
+  s.em.enter('a');
+  await s.resize('right', [100, 55], [355, 255]);
+  await s.resize('bottom', [55, 100], [55, 355]);
+  s.data.config.dashboards.d = { ...s.data.config.dashboards.d, cards: ['a', 'b'] };
+  s.em.reapply();
+  assert.ok(s.chip('b'), 'b is in the tray');
+});
+
+test('tray: on a scrollable tray a vertical swipe scrolls (no placement); a horizontal drag places', async () => {
+  const s = setup({ extra: ['c'] });
+  s.em.enter(null);
+  const panel = s.bar.children[0];
+  panel.clientHeight = 50;
+  panel.scrollHeight = 200;
+  const c = s.chip('c');
+  fire(c, 'pointerdown', s.pe(300, 380));
+  fire(c, 'pointermove', s.pe(300, 340)); // vertical, quick: a scroll
+  const tm = fire(c, 'touchmove', { cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  assert.ok(!tm.defaultPrevented, 'the scroll is not blocked');
+  fire(c, 'pointercancel', s.pe(300, 340)); // the browser took it
+  await settle();
+  assert.equal(s.sent.length, 0);
+  assert.ok(!s.bar.classList.contains('dragging'));
+  // horizontal first: a drag
+  fire(c, 'pointerdown', s.pe(300, 380));
+  fire(c, 'pointermove', s.pe(260, 378));
+  const tm2 = fire(c, 'touchmove', { cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
+  assert.ok(tm2.defaultPrevented, 'a drag holds the touch');
+  fire(c, 'pointermove', s.pe(255, 355));
+  fire(c, 'pointerup', s.pe(255, 355));
+  await settle();
+  assert.deepEqual(s.sent[0].body.layouts.portrait.place.c, [2, 3, 2, 1]);
+});
+
+test('tray: a release over the toolbar cancels the drag; lostpointercapture ends it', async () => {
+  const s = setup({ extra: ['c'] });
+  s.em.enter(null);
+  s.bar.__rect = { left: 0, top: 350, width: 410, height: 60, right: 410, bottom: 410 };
+  const c = s.chip('c');
+  fire(c, 'pointerdown', s.pe(300, 380));
+  fire(c, 'pointermove', s.pe(255, 255));
+  fire(c, 'pointermove', s.pe(300, 390));
+  fire(c, 'pointerup', s.pe(300, 390));
+  await settle();
+  assert.equal(s.sent.length, 0, 'not placed');
+  assert.ok(!/no room/.test(s.toasts.join(' ')));
+  fire(c, 'pointerdown', s.pe(300, 380));
+  fire(c, 'pointermove', s.pe(255, 255));
+  fire(c, 'lostpointercapture', s.pe(255, 255));
+  assert.ok(!s.bar.classList.contains('dragging'));
+  fire(c, 'pointerup', s.pe(255, 255));
+  await settle();
+  assert.equal(s.sent.length, 0);
+});
+
+test('natural size from the theme: --auto-cols and --auto-row (px and vh) are read', async () => {
+  for (const [row, want] of [['190px', [2, 2]], ['45vh', [2, 2]], ['40px', [2, 1]]]) {
+    const s = setup({ extra: ['c'], rootStyle: { '--auto-cols': '2', '--auto-row': row } });
+    s.data.config.dashboards.d.layouts.portrait.place = { a: [0, 0, 1, 1] };
+    s.em.enter(null);
+    const c = s.chip('c');
+    fire(c, 'pointerdown', s.pe(300, 380));
+    fire(c, 'pointerup', s.pe(300, 380));
+    await settle();
+    assert.deepEqual(s.sent[0].body.layouts.portrait.place.c.slice(2), want, row);
+  }
+});
+
+test('Create layout: the toast comes after the PUT succeeded', async () => {
+  const A = deferred();
+  const s = setup({ layout: false, replies: [A.p] });
+  s.em.enter(null);
+  s.click('edit-auto-btn');
+  await settle();
+  assert.ok(!s.toasts.some((t) => /created/.test(t)), 'not yet');
+  A.resolve({ ok: true });
+  await settle();
+  assert.ok(s.toasts.some((t) => /created/.test(t)));
+});
+
+test('the toolbar: a tap on its empty strip flips it between bottom and top', () => {
+  const s = setup();
+  s.em.enter(null);
+  const top0 = s.bar.classList.contains('top');
+  fire(s.bar, 'pointerup', { ...s.pe(5, 400), target: s.bar });
+  assert.equal(s.bar.classList.contains('top'), !top0);
+  fire(s.bar, 'pointerup', { ...s.pe(5, 400), target: s.bar });
+  assert.equal(s.bar.classList.contains('top'), top0);
+});
+
+test('no test sent a layout the server would reject', () => {
+  assert.deepEqual(INVALID, []);
 });

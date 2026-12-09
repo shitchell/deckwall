@@ -232,3 +232,16 @@ test("cleanPlace: the listed cards' valid places, padded to 4 numbers; others le
   const lay = { a: [0, 0], b: [1, 1, 1, 1], c: [3, 3, 2, 2], d: 'x', e: [0, 1, 1, 1] };
   assert.deepEqual(cleanPlace(lay, [4, 4], ['a', 'b', 'c', 'd', 'z']), { a: [0, 0, 1, 1], b: [1, 1, 1, 1] });
 });
+
+test('firstFree: when the full size has no room, the largest size that fits anywhere (not just 3/4, 1/2, 1/4, 1 x 1)', () => {
+  // Only column 3 is free: a 2 x 2 card can't fit at any proportional scale but 1 x 1;
+  // 1 x 4 fits (largest area, then height).
+  assert.deepEqual(firstFree({ a: [0, 0, 3, 4] }, [4, 4], [2, 4]), [3, 0, 1, 4]);
+  assert.deepEqual(firstFree({ a: [0, 0, 3, 4] }, [4, 4], [2, 2]), [3, 0, 1, 2]);
+  // On a fine grid it stays quick: 32 x 128, a 16 x 30 card, almost full.
+  const t0 = Date.now();
+  const full = { a: [0, 0, 32, 100], b: [0, 100, 20, 28] };
+  assert.deepEqual(firstFree(full, [32, 128], [16, 30]), [20, 100, 12, 28]);
+  assert.equal(firstFree({ a: [0, 0, 32, 128] }, [32, 128], [16, 30]), null);
+  assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
+});

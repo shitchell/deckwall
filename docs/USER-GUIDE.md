@@ -165,9 +165,15 @@ layout**. Every change saves at once.
   columns and rows are added at the right and bottom. Removing one that a card uses is
   refused, so nothing is cut off.
 - **Back to automatic:** tap **Auto…** and confirm. The hand-made layout for this
-  orientation is deleted (Settings → System → Undo brings it back). On an automatic
+  orientation is deleted. To bring it back: Settings → System → Recent changes → **Undo
+  newest change**, while it is still the newest change. On an automatic
   dashboard the same button is **Create layout**, which turns what you see into a
   layout you can edit.
+- **Missing** (in the **Cards** list): places for cards that were taken off the
+  dashboard or deleted. Nothing shows them but they still take room; tap **Remove** to
+  free it.
+- **A card under the toolbar:** tap the toolbar's empty strip to move it to the other
+  edge of the screen.
 - **Finish:** tap **Done**, or tap empty space.
 
 Card states:

@@ -848,27 +848,32 @@ as `item` (the element of `data`; a string element becomes `{text, index}`).
   `[32, 128]` works: a card's size depends on its span, not on how many tracks there are.
 - **Autoflow**: with no layout for the current orientation, cards flow in order with
   spans from their `size`.
-
-**Editing layouts on screen** (no JSON needed). Long-press a card, or open the drawer →
-**Edit layout**. Edit mode frames the selected card (drag its edges to resize, hold ✥ to
-move) and shows a toolbar for the dashboard, at the bottom of the screen (at the top when
-the selected card reaches under it):
-
-| button | what it does |
-|---|---|
-| **Cards *n*** | the tray: the dashboard's `cards` with no place in this orientation (it opens by itself when there are any). Tap one to put it at the first free spot, row by row, at its natural size (its `size` in autoflow cells, converted to this grid's tracks, and shrunk if nothing that big is free), or drag it onto the grid (it is centred on the finger; a dashed outline shows where it lands; a drop on a card is refused). The placed card is then selected. |
-| **Grid *c*×*r*** | column and row steppers. Every card keeps its cells: new columns and rows are added at the right and bottom (so the existing ones get narrower or shorter), and a shrink that would cut a card is refused with a toast naming it. |
-| **Remove** | takes the selected card off this layout: its `place` is deleted, it stays in `cards`, and it is back in the tray. |
-| **Auto…** | asks first (in the page), then deletes `layouts.<orientation>`: the cards flow automatically and edit mode ends. Undo it with Settings → System → Undo (or `deckwall config undo`). |
-| **Create layout** | (on an autoflow dashboard, instead of Auto…) saves the layout edit mode made from the cards on screen. Without it, the first move or resize saves it. |
-| **Done** | leaves edit mode. A tap on empty space does too; a tap on another card selects it. |
-
-Every change is saved at once (`PUT /api/config/dashboards/<id>`); a failed save is undone
-on screen and toasted. Places stored for ids not in `cards` are kept as they are; a place
-that can't be drawn (outside the grid) counts as no place, so the card is in the tray.
 - `bare: true`: no card frames (titles, chips), e.g. a full-screen photo dashboard.
 - `theme`: a theme id that overrides `settings.theme` for this dashboard.
 - `title`: the name shown in the menu and in the switch toast (default: the id).
+
+**Editing layouts on screen** (no JSON needed). Long-press a card, or open the drawer →
+**Edit layout**. Edit mode frames the selected card (drag its edges to resize, hold ✥ to
+move) and shows a toolbar for the dashboard, at the bottom of the screen. It goes to the
+top when the selected card reaches under it, or, with no card selected, when fewer cards
+are under the top; a tap on its empty strip flips it.
+
+| button | what it does |
+|---|---|
+| **Cards *n*** | the tray: the dashboard's `cards` with no place in this orientation (it opens by itself when there are any). Tap one to put it at the first free spot, row by row, at its natural size (its `size` in autoflow cells, converted to this grid's tracks; when nothing that big is free, the largest size that fits), or drag it onto the grid (it is centred on the finger; a dashed outline shows where it lands; a drop on a card is refused, a drop back on the toolbar cancels). When the tray is longer than the screen allows, a quick vertical swipe scrolls it; drag sideways, or hold the card a moment first. The placed card is then selected. Under **Missing** the tray lists places nothing draws: an id that is not in `cards`, or a card that was deleted. They still take room, so each has a **Remove**. |
+| **Grid *c*×*r*** | column and row steppers. Every card keeps its cells: new columns and rows are added at the right and bottom (so the existing ones get narrower or shorter), and a shrink that would cut a card (a Missing place too) is refused with a toast naming it. |
+| **Remove** | takes the selected card off this layout: its `place` is deleted, it stays in `cards`, and it is back in the tray. |
+| **Auto…** | asks first (in the page), then deletes `layouts.<orientation>`: the cards flow automatically and edit mode ends. Undo it with Settings → System → Recent changes → **Undo newest change** (or `deckwall config undo`), which works while it is still the newest change. |
+| **Create layout** | (on an autoflow dashboard, instead of Auto…) saves the layout edit mode made from the cards on screen. Without it, the first move or resize saves it. |
+| **Done** | leaves edit mode. A tap on empty space does too; a tap on another card selects it (a tap on the selected one does nothing). |
+
+Every change is saved at once (`PUT /api/config/dashboards/<id>`), one save at a time. Each
+save replaces only this orientation's layout in the dashboard as the screen last received
+it, so a change made meanwhile elsewhere (its cards, the other orientation's layout) is
+kept. A failed save goes back to the last layout the server took, drops the changes made
+on top of it, and is toasted. A card's place that can't be drawn (outside the grid) counts
+as no place, so the card is in the tray. A card removed from `cards` while editing keeps
+its place (under Missing); added back, it gets that place again if it is still free.
 
 Which dashboard shows: `settings.dashboard` (a rule spec, resolved on the server), unless
 a manual choice (menu, swipe, `deckwall screen --dashboard`) is being held

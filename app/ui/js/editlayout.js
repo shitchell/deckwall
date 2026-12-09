@@ -187,25 +187,33 @@ const fits = (place, grid, p) => inside(p, grid) && Object.values(place).every((
 
 /**
  * The first free spot, row by row then column by column, for a card of `size`
- * [colspan, rowspan] (clamped to the grid). When nothing that big fits, the size is
- * scaled down (3/4, 1/2, 1/4, then 1 x 1) and the scan repeated. -> [col, row, cs, rs]
- * or null when not even one cell is free.
+ * [colspan, rowspan] (clamped to the grid). When nothing that big fits, the largest size
+ * that fits anywhere (by area, then height) is used instead. -> [col, row, cs, rs], or
+ * null when not even one cell is free. Free cells are counted with a summed-area table,
+ * so each candidate is O(1) (a 32 x 128 grid stays quick).
  */
 export function firstFree(place, grid, size) {
   const [cols, rows] = grid;
   const cs0 = clamp(size[0], 1, cols);
   const rs0 = clamp(size[1], 1, rows);
-  const tried = new Set();
-  for (const f of [1, 0.75, 0.5, 0.25, 0]) {
-    const cs = Math.max(1, Math.round(cs0 * f));
-    const rs = Math.max(1, Math.round(rs0 * f));
-    if (tried.has(`${cs}x${rs}`)) continue;
-    tried.add(`${cs}x${rs}`);
-    for (let r = 0; r + rs <= rows; r++) {
-      for (let c = 0; c + cs <= cols; c++) {
-        const p = [c, r, cs, rs];
-        if (fits(place, grid, p)) return p;
-      }
+  // used[r][c] = 1 when a card covers the cell; S = its summed-area table.
+  const S = Array.from({ length: rows + 1 }, () => new Int32Array(cols + 1));
+  const used = Array.from({ length: rows }, () => new Uint8Array(cols));
+  for (const p of Object.values(place)) {
+    for (let r = Math.max(0, p[1]); r < Math.min(rows, p[1] + p[3]); r++) {
+      for (let c = Math.max(0, p[0]); c < Math.min(cols, p[0] + p[2]); c++) used[r][c] = 1;
+    }
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) S[r + 1][c + 1] = used[r][c] + S[r][c + 1] + S[r + 1][c] - S[r][c];
+  }
+  const busy = (c, r, w, h) => S[r + h][c + w] - S[r][c + w] - S[r + h][c] + S[r][c];
+  const sizes = [];
+  for (let w = cs0; w >= 1; w--) for (let h = rs0; h >= 1; h--) sizes.push([w, h]);
+  sizes.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[1] - a[1]);
+  for (const [w, h] of sizes) {
+    for (let r = 0; r + h <= rows; r++) {
+      for (let c = 0; c + w <= cols; c++) if (!busy(c, r, w, h)) return [c, r, w, h];
     }
   }
   return null;

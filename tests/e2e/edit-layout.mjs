@@ -47,6 +47,10 @@
 //         and the dashboard autoflows;
 //      g. on autoflow, the drawer's Edit layout offers Create layout, which saves the
 //         layout with every card;
+//      h. a place for an id not in `cards` is listed under Missing, blocks a row shrink
+//         (refused with a toast naming it), and its Remove frees the room;
+//      (d and f also check that another screen's landscape layout, PUT mid-edit, survives
+//      the portrait saves and Auto…)
 //   at 1280×800 and 961×601:
 //   4. the landscape [20, 12] cards' rects equal (±0.5 px) what the old grid-gap layout
 //      gave (left = g + c(W - g)/n, width = k(W - g)/n - g, g = --gap), so spacing
@@ -747,6 +751,14 @@ async function main() {
         }
 
         // 5d. the grid: + a row keeps every card; shrinking is refused once it would cut p3.
+        // Meanwhile another screen gives the dashboard a landscape layout: the portrait
+        // saves here must keep it.
+        const LAND = { grid: [3, 2], place: { p1: [0, 0, 1, 1] } };
+        {
+          const now = await trayDash();
+          await api('PUT', '/api/config/dashboards/tray', { ...now, layouts: { ...now.layouts, landscape: LAND } });
+          await sleep(500); // the screen receives it
+        }
         await tapOn('.edit-grid-btn');
         await sleep(200);
         await shot(page, 'toolbar-grid');
@@ -757,6 +769,8 @@ async function main() {
         }, 3000).catch(() => null);
         check(!!lay && JSON.stringify(lay.place) === JSON.stringify({ p1: [0, 0, 2, 2], p2: [2, 0, 2, 2], p3: [0, 4, 4, 1] }),
           `grid +1 row: [4, 7] with every place kept (${JSON.stringify(lay)})`);
+        check(JSON.stringify((await trayDash()).layouts.landscape) === JSON.stringify(LAND),
+          `another screen's landscape layout survives the portrait save (${JSON.stringify((await trayDash()).layouts.landscape)})`);
         await sleep(300);
         g = await geometry(page);
         check(g.rows.length === 7 && Object.keys(g.cards).sort().join() === 'p1,p2,p3', `grid +1 row: 7 row tracks and all three cards drawn (${g.rows.length}; ${Object.keys(g.cards).join()})`);
@@ -797,6 +811,8 @@ async function main() {
         const flows = await page.evaluate(() => document.getElementById('grid').classList.contains('autoflow'));
         check(gone && flows && !(await editing()) && (await drawn()).join() === 'p1,p2,p3',
           `automatic layout: layouts.portrait deleted (${gone}), the dashboard autoflows (${flows}) with every card, edit mode ended`);
+        check(JSON.stringify(((await trayDash()).layouts || {}).landscape) === JSON.stringify(LAND),
+          'automatic layout: only portrait is deleted; the landscape layout stays');
 
         // 5g. on autoflow: Edit layout from the drawer, then Create layout.
         await editFromDrawer();
@@ -809,6 +825,42 @@ async function main() {
           `Create layout: saved with every card (${JSON.stringify(made)})`);
         await sleep(300);
         check(await editing() && (await page.evaluate(() => document.querySelector('.edit-auto-btn').textContent)) === 'Auto…', 'Create layout: still editing; the button now offers Auto…');
+        await leave();
+        await waitFor('edit mode to end', async () => !(await editing()));
+
+        // 5h. Missing places: one for an id not in `cards` (gone, in the last row) is listed
+        // under Missing; a row shrink is refused naming it (no invalid PUT); Remove clears
+        // it, and then the shrink works.
+        await api('PUT', '/api/config/dashboards/tray', {
+          ...TRAY,
+          layouts: { portrait: { grid: [4, 6], place: { p1: [0, 0, 2, 2], p2: [2, 0, 2, 2], p3: [0, 2, 4, 1], gone: [3, 5, 1, 1] } } },
+        });
+        await waitFor('the tray layout', async () => (await drawn()).join() === 'p1,p2,p3', 3000).catch(() => null);
+        await sleep(300);
+        await editFromDrawer();
+        const missText = await page.evaluate(() => document.querySelector('.edit-panel:not([hidden]) .edit-missing')?.textContent || '');
+        check(/gone/.test(missText), `Missing: the tray opens and lists gone ("${missText.slice(0, 80)}")`);
+        await shot(page, 'toolbar-missing');
+        await tapOn('.edit-grid-btn');
+        await tapOn('[data-step="1-"]');
+        await sleep(400);
+        const toastM = await page.evaluate(() => document.querySelector('.chrome-toasts')?.textContent || '');
+        check(JSON.stringify((await portrait()).grid) === '[4,6]' && /gone \(Cards → Missing\)/.test(toastM),
+          `Missing: a shrink that would cut gone is refused, naming it ("${toastM.slice(-90)}")`);
+        await tapOn('.edit-tray-btn');
+        await tapOn('.edit-missing-remove[data-card="gone"]');
+        const freed = await waitFor('gone removed', async () => {
+          const l = await portrait();
+          return l && !('gone' in l.place) ? l : null;
+        }, 3000).catch(() => null);
+        check(!!freed && Object.keys(freed.place).sort().join() === 'p1,p2,p3', `Missing: Remove deletes gone's place only (${JSON.stringify(freed && freed.place)})`);
+        await tapOn('.edit-grid-btn');
+        await tapOn('[data-step="1-"]');
+        const shrunk = await waitFor('the shrink', async () => {
+          const l = await portrait();
+          return l && l.grid[1] === 5 ? l : null;
+        }, 3000).catch(() => null);
+        check(!!shrunk, `Missing: after Remove the row shrink saves [4, 5] (${JSON.stringify(shrunk && shrunk.grid)})`);
         await leave();
         await waitFor('edit mode to end', async () => !(await editing()));
         await show('work', IDS.length);
