@@ -129,7 +129,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - A dashboard-only opt-in remains unwired in `api.js`. It would also need CORS on the server.
 * **Decided by**: orchestrator (Claude) during the final v0 review.
 * **Rationale**: Orchestrator: the setting was dead code that wasn't wired end to end. Supporting it needs CORS, which conflicts with the Origin checks. User rationale: TBD. **This reverses part of an answer he gave, so it needs his confirmation.**
-* **Source**: commits 6a8f8cf, 0dfb58b; STATUS log 04:15; README limitations
+* **Source**: commits 97ed665, 2e56865; STATUS log 04:15; README limitations
 
 ### All data fetching happens server-side
 * **Status**: Accepted
@@ -222,7 +222,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - `/api/live` sends values from the scheduler snapshot.
 * **Decided by**: orchestrator (Claude) during the T10 review.
 * **Rationale**: Orchestrator: correctness of `when`-driven intervals without restarts. User rationale: TBD.
-* **Source**: v0 plan Task 10; commits 870de48, 2806cb5
+* **Source**: v0 plan Task 10; commits a4d9f24, 0ef759a
 
 ### The live-stream contract (T13 review)
 * **Status**: Accepted
@@ -232,7 +232,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - A reconnect always starts with a fresh snapshot.
 * **Decided by**: orchestrator (Claude) during the T13 review.
 * **Rationale**: Orchestrator, technical: stated in the plan. User rationale: TBD.
-* **Source**: v0 plan §1.9; commit cfe835e
+* **Source**: v0 plan §1.9; commit f05137d
 
 ### Upload body limit: `server.maxBodyMB`
 * **Status**: 200 was superseded by **64**.
@@ -240,7 +240,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: The default is 64 MB.
 * **Decided by**: orchestrator (Claude) during the G2 (T5) review.
 * **Rationale**: Orchestrator: "uploads are held in memory at ~2x; the tablet has 2 GB". User rationale: TBD.
-* **Source**: commit 35ae944; v0 plan §1.6
+* **Source**: commit dae2898; v0 plan §1.6
 
 ### Tablet memory and IO caps (final v0 review)
 * **Status**: Accepted
@@ -251,7 +251,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - At most 64 concurrent connections (503 with `Retry-After` beyond that).
 * **Decided by**: orchestrator (Claude) during the final v0 review.
 * **Rationale**: Orchestrator: a 2000-event buffer of large values and unbounded connections would pressure a 2 GB tablet. User rationale: TBD.
-* **Source**: commit dd9e4ea
+* **Source**: commit 7883901
 
 ---
 
@@ -275,7 +275,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - The PIN hash, API tokens and node tokens live under reserved `_` secrets (`_auth.pin`, `_auth.tokens`, `_node.token`, `_nodes.<n>.token`). They never appear in settings, backups or API responses, and writing them into settings gets a 422.
 * **Decided by**: orchestrator (Claude) during the T6 review.
 * **Rationale**: Orchestrator: secrets must not leak through settings reads or backups. User rationale: TBD.
-* **Source**: v0 plan §1.6; commit e09b39f
+* **Source**: v0 plan §1.6; commit fa9b9be
 
 ### `when` rules everywhere; the last match wins
 * **Status**: Accepted
@@ -301,7 +301,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - The right-hand side of `=~` / `!~` must be a string literal compiled at parse time, so data can never supply a regex. Patterns use a portable regex subset.
 * **Decided by**: orchestrator (Claude) during the T2 review.
 * **Rationale**: Orchestrator: deterministic cross-language behaviour; no regex injection from data. User rationale: TBD.
-* **Source**: v0 plan §1.2; commit 2d17fdf
+* **Source**: v0 plan §1.2; commit d77587a
 
 ### `b64:` marker for Basic auth without code
 * **Status**: Accepted
@@ -345,7 +345,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: The dashboard swipe rules don't fire from a side edge or while a card is focused.
 * **Decided by**: orchestrator (Claude) during the v0 build.
 * **Rationale**: Orchestrator: Android owns the edges (design §3), and a focused card owns its swipes. User rationale: TBD.
-* **Source**: commit e9e7af4
+* **Source**: commit c2e678f
 
 ### Back out of a focused card: edge swipe + tap outside
 * **Status**: Accepted (rejected: a visible back button, pulling down on the title)
@@ -371,7 +371,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - It is the only quick way out of a bare photo-frame dashboard, where the menu icon is hidden.
 * **Decided by**: orchestrator (Claude) during the U3 review.
 * **Rationale**: TBD (it follows the drawer's "slide in from the side" behaviour)
-* **Source**: v0.1 design §5; commit f047da6
+* **Source**: v0.1 design §5; commit a1c33e8
 
 ### The theme quick-pick never silently replaces theme rules
 * **Status**: Accepted
@@ -394,13 +394,13 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - A group with nothing basic opens its fold automatically.
 * **Decided by**: orchestrator (Claude) during the U4 review.
 * **Rationale**: "we should separate simple/basic/common settings from everything else that would go under an advanced section"
-* **Source**: v0.1 design §5; commit d730738
+* **Source**: v0.1 design §5; commit 4ebd0fd
 
 ### Settings save on change, with Undo
 * **Status**: Accepted
 * **Decision**: Each control saves on change or blur through `PATCH /api/config/settings`, followed by a toast with Undo (`POST /api/config/undo`). Saves go through a queue.
 * **Rationale**: TBD (v0.1 design, approved)
-* **Source**: v0.1 design §3; commit bbcd715
+* **Source**: v0.1 design §3; commit b1f2a22
 
 ### Drag-to-arrange layout editing
 * **Status**: Deferred (since v0). Layouts are edited as JSON.
@@ -655,7 +655,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: Glass cards showing `slideshow`, `image` or `html` render solid, with no backdrop blur.
 * **Decided by**: orchestrator (Claude) during the U2 review.
 * **Rationale**: Orchestrator: opaque full-bleed views hide the glass, so a blur there would re-run on every crossfade frame for nothing (comment in `app/ui/css/base.css`). User rationale: TBD.
-* **Source**: commit ba9de69; `app/ui/css/base.css`
+* **Source**: commit 01e5ac9; `app/ui/css/base.css`
 
 ### Gradients use 2 or 4+ colour stops, never exactly 3
 * **Status**: Accepted (2026-12-04)
@@ -669,7 +669,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - Users are told to use 2 or 4+ stops. A theme-editor warning is a follow-up.
 * **Decided by**: orchestrator (Claude) after on-device diagnosis.
 * **Rationale**: Orchestrator: a GPU/driver quirk that can't be fixed from CSS, so it is avoided. User rationale: n/a (a platform limitation).
-* **Source**: commit d9844af
+* **Source**: commit f3a8b88
 
 ### The background image sits in its own fixed layer
 * **Status**: Accepted
@@ -695,7 +695,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - Deleting the overlay brings the preset back.
 * **Decided by**: orchestrator (Claude) during the U2 review.
 * **Rationale**: Orchestrator: v0 data dirs keep working and pick up the preset's newer variables. User rationale: TBD.
-* **Source**: commit ba9de69; `app/config.py` `overlay_theme`
+* **Source**: commit 01e5ac9; `app/config.py` `overlay_theme`
 
 ### `--card-style` is read from `:root` only
 * **Status**: Accepted (a known limitation)
@@ -711,7 +711,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: `?fps=1` on the dashboard, or the advanced setting `debug.fpsOverlay` (off by default), shows a `requestAnimationFrame` rate readout.
 * **Decided by**: orchestrator (Claude) in the v0.1 plan (U6).
 * **Rationale**: Orchestrator: measure glass and blur cost on the real device rather than guess. User rationale: TBD.
-* **Source**: v0.1 plan U6; commit 9972129
+* **Source**: v0.1 plan U6; commit 1b7b22d
 
 ---
 
@@ -763,7 +763,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - Symlinks are contained to the albums root, and traversal is rejected.
 * **Decided by**: orchestrator (Claude) during the T7 review.
 * **Rationale**: Orchestrator: uploads are untrusted input on a LAN-open server. User rationale: TBD.
-* **Source**: commit 30af94e
+* **Source**: commit 8878b9b
 
 ### A rename fallback when Python has no `os.link`
 * **Status**: Accepted
@@ -771,7 +771,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: Uploads use `os.link` (atomic, and fails if the target exists) where it is available, and fall back to an existence check plus `os.rename`.
 * **Decided by**: orchestrator (Claude) during the K88 deploy.
 * **Rationale**: a platform limitation. User rationale: n/a.
-* **Source**: commit 8864e86
+* **Source**: commit 859f5a5
 
 ---
 
@@ -799,14 +799,14 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - The node token is generated on first start.
 * **Decided by**: orchestrator (Claude) during the T11 review.
 * **Rationale**: Orchestrator: satellites hold work credentials and run plugins with them. "Can trust the lan" was said about the home node. User rationale: TBD.
-* **Source**: v0 plan §1.9; commits ec66266, c2058bb
+* **Source**: v0 plan §1.9; commits 97fd94c, b0ecedd
 
 ### A Host allowlist (421) against DNS rebinding
 * **Status**: Accepted
 * **Decision**: `Host` must be an IP literal, `localhost`, the node name, `<name>.local`, or a name in `settings.server.allowedHosts`. Anything else gets 421.
 * **Decided by**: orchestrator (Claude) during the T11 review.
 * **Rationale**: Orchestrator: without it, any website could rebind a hostname to the tablet's IP and drive the API from the owner's browser. User rationale: TBD.
-* **Source**: v0 plan §1.9; commit ec66266
+* **Source**: v0 plan §1.9; commit 97fd94c
 
 ### Origin and Content-Type checks (403/415) against CSRF
 * **Status**: Accepted
@@ -815,7 +815,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - A non-JSON body gets 415. The only exception is multipart on the photo upload route.
 * **Decided by**: orchestrator (Claude) during the T11 review.
 * **Rationale**: Orchestrator: blocks cross-site writes and keeps sandboxed html cards off the API. User rationale: TBD.
-* **Source**: v0 plan §1.9; commit ec66266
+* **Source**: v0 plan §1.9; commit 97fd94c
 
 ### Escalating, per-IP login throttling
 * **Status**: Accepted
@@ -824,7 +824,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - After every 5 wrong PINs, the IP is locked out for 30 s, then 60 s and so on, capped at 15 min, with 429 and `Retry-After`.
 * **Decided by**: orchestrator (Claude) during the T11 review.
 * **Rationale**: Orchestrator: a 4-digit PIN is brute-forceable without it. User rationale: TBD.
-* **Source**: `docs/api.md`; commit c2058bb
+* **Source**: `docs/api.md`; commit b0ecedd
 
 ### Secrets are write-only, scrubbed, and never resolved from reserved names
 * **Status**: Accepted
@@ -834,7 +834,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - Reserved `_` secrets never resolve in templates.
   - `secret set` reads the value from stdin, never from argv.
 * **Rationale**: Design constraint ("No secrets in logs or API responses"). User rationale: TBD.
-* **Source**: v0 plan §0, §1.9; commit 39f07bf
+* **Source**: v0 plan §0, §1.9; commit 8e74bc7
 
 ### HTML from Claude/API renders sandboxed
 * **Status**: Accepted
@@ -857,14 +857,14 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: `scripts/serve-demo` binds `127.0.0.1` unless `--host` is given. `deckwall serve` itself defaults to `0.0.0.0`.
 * **Decided by**: orchestrator (Claude) during the final v0 review.
 * **Rationale**: Orchestrator: the demo has command sources and no PIN. User rationale: TBD.
-* **Source**: commit 0dfb58b
+* **Source**: commit 2e56865
 
 ### CLI tokens are bound to their server
 * **Status**: Accepted
 * **Decision**: Tokens in `~/.config/deckwall/cli.json` are stored per server URL and never sent to a server found by LAN discovery.
 * **Decided by**: orchestrator (Claude) during the T12 review.
 * **Rationale**: Orchestrator: a spoofed discovery packet must not harvest tokens. User rationale: TBD.
-* **Source**: commit 02f119b
+* **Source**: commit ddc2013
 
 ### A generated node token goes to a file, not stderr
 * **Status**: Deferred (a follow-up)
@@ -904,7 +904,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Context**: Found in the first live run: the default WIQL is org-wide, so links built from the default project were wrong.
 * **Decision**: Each item's link is `{org}/{System.TeamProject}/_workitems/edit/{id}`.
 * **Rationale**: a bug fix.
-* **Source**: commit b2b0588
+* **Source**: commit d8e11cc
 
 ### Satellites listen on 0.0.0.0 with token auth so the tablet can reach them
 * **Status**: Accepted (live since 2026-12-04)
@@ -983,7 +983,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - He then said it needn't use parens and should match the existing filter syntax.
 * **Decision**: Every template context has `now` (epoch seconds). The new filters are `strftime:FMT`, `strftime_utc:FMT` and `tz:ZONE`, in the existing `name:arg` style.
 * **Rationale**: the request: "as a small ask, could we also get some data or something expression that can go into a text string in a card which includes the current date?  possibly formattable using strftime formatting? i'm imagining something like `{{datetime|strftim(%Y-%m-%d %H:%M)}}`". On the syntax: "it doesn't need parens, it can be whatever matches what we already use :p"
-* **Source**: commit e7c8e16; `docs/config.md` templates
+* **Source**: commit 7dff400; `docs/config.md` templates
 
 ### A world clock card (`clock` view) with one shared ticker
 * **Status**: Accepted
@@ -994,21 +994,21 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - One shared timer drives them all, and it stops when nothing is visible.
 * **Decided by**: orchestrator (Claude) designed it, and he approved adding it.
 * **Rationale**: the ask: "whatwould your recco be for having a world clock sort of thing? where we can display the time in another timezone?"; approval of the recommended `tz` filter + `clock` view: "please add that :)". Rationale for the specific design: TBD.
-* **Source**: commit e7c8e16
+* **Source**: commit 7dff400
 
 ### Local `%Z` renders as `GMT±h`, the same on both sides
 * **Status**: Accepted
 * **Decision**: For local time, `%Z` is `UTC` at +0, otherwise `GMT+8`, `GMT-5` or `GMT+5:30`. This holds in both Python and JS.
 * **Decided by**: orchestrator (Claude) during the world-clock review.
 * **Rationale**: Orchestrator: platform zone names differ between Python and browsers (and on Android), and shared vectors need one answer. User rationale: TBD.
-* **Source**: commit e7c8e16; `app/template.py`
+* **Source**: commit 7dff400; `app/template.py`
 
 ### No silent UTC for unresolvable zones
 * **Status**: Accepted
 * **Decision**: An invalid zone, or an IANA name on the server (Python 3.8 has no `zoneinfo`), renders `""` and logs one warning per name. It is never guessed as UTC. Fixed offsets work on both sides. Times that fall in a DST gap are handled.
 * **Decided by**: orchestrator (Claude) during the v0.1 cross-module review.
 * **Rationale**: Orchestrator: a wrong time that looks right is worse than a blank. User rationale: TBD.
-* **Source**: commit c80940e
+* **Source**: commit b2854d0
 
 ### IANA zones work in the browser only
 * **Status**: Accepted (a known limitation)
@@ -1050,7 +1050,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
   - Every e2e script runs on both the newest Playwright Chromium and a real Chromium 106 (`~/.cache/deckwall/c106`).
 * **Decided by**: orchestrator (Claude) in the v0 plan.
 * **Rationale**: Orchestrator: 106 is the K88 WebView's engine and the newest an Android 6 device can get. User rationale: TBD.
-* **Source**: v0 plan §0, Task 16; commit 50dcc6b
+* **Source**: v0 plan §0, Task 16; commit 20b9a01
 
 ### Start at boot: Termux:Boot only if its certificate matches Termux's
 * **Status**: Accepted (done: the certificates matched, and Termux:Boot is installed)
@@ -1114,7 +1114,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Decision**: Before the v0.1 merge, intermediate commits that didn't pass on their own were folded together, so the history bisects.
 * **Decided by**: orchestrator (Claude).
 * **Rationale**: Orchestrator: `git bisect` needs green commits. User rationale: TBD.
-* **Source**: commits f21e2ec, 6093c66
+* **Source**: commits 396eee8, 9feda8d
 
 ### Decision records quote rationale verbatim
 * **Status**: Accepted
@@ -1166,7 +1166,7 @@ drafting the design are in its decision record.
 * **Decision**: The tolerance is 60 s.
 * **Decided by**: orchestrator (Claude) during the A2 review.
 * **Rationale** (Claude's): `/proc/stat`'s `btime` is recomputed from the wall clock, so an NTP step after a session started made a live session look like it started after its marker, and it vanished at 1 s. `started=` is also truncated to the second. A pid reused within 60 s of a crash is implausible.
-* **Source**: commit e8d4095
+* **Source**: commit c8bed24
 
 ### The plugin's host label defaults to the hostname
 * **Status**: Accepted
@@ -1174,7 +1174,7 @@ drafting the design are in its decision record.
 * **Decision**: It defaults to `socket.gethostname()`.
 * **Decided by**: orchestrator (Claude) during A2.
 * **Rationale** (Claude's): the plugin `ctx` has no node name.
-* **Source**: commit e8d4095
+* **Source**: commit c8bed24
 
 ### Cue rules use `'f' in change.fields`, not a `changed('f')` function
 * **Status**: Accepted (supersedes the design's `changed()`)
@@ -1190,7 +1190,7 @@ drafting the design are in its decision record.
 * **Decision**: Validation rejects bad shapes and a merge listing itself. An unknown input or a cycle is found when the merge runs: the merges on a cycle get `state: error` (`merge cycle: a -> b -> a`); a merge that merely reaches a cycle shows that input as failed.
 * **Decided by**: orchestrator (Claude) during planning and the B2/B3 reviews.
 * **Rationale** (Claude's): `validate()` sees one object at a time, so it can't see other sources. Failing only the merges on the cycle is consistent with "a failed input doesn't fail the merge".
-* **Source**: commit f2f60f1
+* **Source**: commit 3846ecf
 
 ### Merge output rules
 * **Status**: Accepted
@@ -1204,7 +1204,7 @@ drafting the design are in its decision record.
   - The source-level `pick` applies to the merged output.
 * **Decided by**: orchestrator (Claude) during the B1 review.
 * **Rationale** (Claude's): there is no meaningful string merge, and titles come from templates. Summing bare numbers into `value` makes "Outlook + Teams" work with sources that return a number. Keeping the innermost tags means a merge of merges still knows each row's origin. Omitting rows from `groups[i].data` avoids three copies of every row. A source-level `pick` on the output is consistent with every other kind.
-* **Source**: commit 0ebd409
+* **Source**: commit ad38525
 
 ### The source fingerprint includes the error text; a merge's ignores `groups[].at`
 * **Status**: Accepted
@@ -1212,7 +1212,7 @@ drafting the design are in its decision record.
 * **Decision**: For every source kind, the fingerprint covers the value, the state and the error message, so a source whose error message changes emits `source.changed` even when its value and state don't. A merge's fingerprint also leaves out each group's `at`.
 * **Decided by**: orchestrator (Claude) during the B3 review; reworded in the final review.
 * **Rationale** (Claude's): a changed error message should reach the UI. A source whose error text changes on every run (a timestamp or request id in it) therefore announces on every run; that is accepted. Re-polling unchanged merge inputs must not emit a change, which would cause spurious cues and wake parent merges.
-* **Source**: commit f2f60f1
+* **Source**: commit 3846ecf
 
 ### A merge publishes only once every input has a cache entry
 * **Status**: Accepted
@@ -1228,7 +1228,7 @@ drafting the design are in its decision record.
 * **Decision**: While any client is connected, the source of every card with `cues`, and recursively the inputs of every in-use merge, are in use.
 * **Decided by**: orchestrator (Claude) during planning and B3.
 * **Rationale** (Claude's): otherwise an off-screen card could never change, and so could never cue.
-* **Source**: commit f2f60f1
+* **Source**: commit 3846ecf
 
 ### The diff of an `{items, total}` value compares rows only
 * **Status**: Accepted
@@ -1236,7 +1236,7 @@ drafting the design are in its decision record.
 * **Decision**: Only the rows are diffed; other top-level keys never cue.
 * **Decided by**: orchestrator (Claude) during C1.
 * **Rationale** (Claude's): cues are about rows. A card that cares about a scalar should use a scalar source.
-* **Source**: commit 194c64a
+* **Source**: commit 8828f12
 
 ### The cue baseline is the store's previous value
 * **Status**: Accepted
@@ -1244,7 +1244,7 @@ drafting the design are in its decision record.
 * **Decision**: Each update diffs against the value the store held before it. Only a source's genuine first value, the `/api/live` snapshot (load or reconnect) and the first value after the card's config changes are silent.
 * **Decided by**: orchestrator (Claude) during C6.
 * **Rationale** (Claude's): "no cue on the first value the card sees" would swallow the first real change after every page load.
-* **Source**: commit 0ff0236
+* **Source**: commit 0709ae6
 
 ### Screen off counts as not looking; held highlights merge
 * **Status**: Accepted
@@ -1252,7 +1252,7 @@ drafting the design are in its decision record.
 * **Decision**: With the screen off (page hidden), every card counts as off-screen, and its highlights are held until it shows. Held changes merge per card (the newest wins per row) rather than keeping only the newest update.
 * **Decided by**: orchestrator (Claude) during the C6 review.
 * **Rationale** (Claude's): a wall kiosk sleeps overnight, which is the main off-screen case. Showing only the newest held change would hide earlier ones.
-* **Source**: commit 0ff0236
+* **Source**: commit 0709ae6
 
 ### Audio unlocks on pointerup; badges clear on a tap, not on swipes
 * **Status**: Accepted
@@ -1260,7 +1260,7 @@ drafting the design are in its decision record.
 * **Decision**: The unlock runs on `pointerup`, retried until the context runs. Badges clear only on a tap: down and up on the same card, under 10 px apart.
 * **Decided by**: orchestrator (Claude) during the C6 review.
 * **Rationale** (Claude's): Chromium doesn't treat `touchstart` as user activation. Clearing on any touch would clear badges on pager swipes.
-* **Source**: commit 0ff0236
+* **Source**: commit 0709ae6
 
 ### Card highlights are a `::before` overlay
 * **Status**: Accepted
@@ -1268,7 +1268,7 @@ drafting the design are in its decision record.
 * **Decision**: The card's wash is a `::before` overlay that fades by opacity, not a `background-color` on the card.
 * **Decided by**: orchestrator (Claude) during C5.
 * **Rationale** (Claude's): cards have themed `background` shorthands, which a `background-color` fade would replace. `::after` is already the tap ripple.
-* **Source**: commit b4e17b1
+* **Source**: commit f65bf7e
 
 ### View-level `sort` on table and list cards; the Claude table newest first
 * **Status**: Accepted

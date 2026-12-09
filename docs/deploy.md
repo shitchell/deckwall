@@ -160,7 +160,7 @@ Fully runs in the system WebView, so its engine is the sideloaded **WebView 106*
 
 - **No hard links.** Termux's Python on Android has no `os.link` (Android forbids
   hard links), so album uploads fall back to `os.rename` after an existence check
-  (commit 8864e86). Code must not assume `os.link`, git, or ImageMagick ≥ 7.1 on the
+  (commit 859f5a5). Code must not assume `os.link`, git, or ImageMagick ≥ 7.1 on the
   device.
 - **The test suite runs on the device.** Ship the tests (`--worktree` includes them),
   then `tablet/tx 'cd ~/deckwall-app && python -m unittest discover -s tests -t .'`

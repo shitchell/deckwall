@@ -21,8 +21,11 @@ First device: a ZTE K88 (Android 6, WebView 106), whose device notes live in `~/
 ## Branches
 - Everything (v0, v0.1 and later work; version 0.3.0) is on `main`; the `v0`/`v0.1` branches were
   fast-forwarded in and deleted on 2026-12-04. Start new work on a fresh branch off `main`.
-- There is no remote yet. If one is added, fetch and check which branch is newest before
-  building on one.
+- The remote is `origin` = `github.com/shitchell/deckwall` (public, since 2026-12-08; history was
+  rewritten with `git filter-repo` before publishing to drop work-specific names, and the
+  unrewritten original is in `~/projects/deckwall-history-backup.git`, a local bare mirror). Fetch
+  and check which branch is newest before building on one. Never commit work-specific names,
+  hosts or tokens: the repo is public.
 
 ## Tests
 - Unit tests: `scripts/test` runs Python unittest on `~/.pyenv/versions/3.8.20`, then `node --test 'tests/js/**/*.test.mjs'`.

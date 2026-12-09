@@ -742,7 +742,7 @@ on 2026-12-04 and shows live Jira and ADO data on its `work` dashboard.
 | Host allowlist | The tablet pairs by IP (`http://10.0.0.20:8090`), which always passes. Pairing by a hostname that isn't the node name needs `settings.server.allowedHosts` on the satellite, else 421. |
 | Pairing | Done with `POST /api/nodes/pair` on the tablet's API (over the LAN). `GET /api/nodes` on the tablet then shows `online: true`; the drawer shows node status too. |
 | Node name collision | The default node name is the hostname, so a home node and a satellite on the same machine are both `libre`. The example sets `node.name = "libre"` explicitly; give a same-machine home node a different `node.name`. (Follow-up: default to `<hostname>-<role>`.) |
-| ado-workitems links | The default WIQL is org-wide, so items from other projects linked to the wrong project. Fixed: links use each item's `System.TeamProject` (commit b2b0588). |
+| ado-workitems links | The default WIQL is org-wide, so items from other projects linked to the wrong project. Fixed: links use each item's `System.TeamProject` (commit d8e11cc). |
 | Empty ADO items | The default WIQL finds items *assigned to you*; if your work lives in Jira the card is empty. Set the source's `options.wiql`. |
 | Offline laptop | When the laptop sleeps or leaves the LAN, the tablet's satellite-backed cards go grey with their last value and a timestamp; they recover on their own. |
 | Testing | `POST /api/sources/{id}/test` on the **satellite** tests a source against the real service. On the home node, `test` runs locally even for a `"node"` source, so it can't exercise the satellite's plugins; after pairing, check the home node's `GET /api/values` (`state: ok`) instead. |
