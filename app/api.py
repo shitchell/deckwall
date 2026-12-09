@@ -36,7 +36,7 @@ import re
 import time
 import urllib.parse
 
-from app import VERSION, expr, registry
+from app import VERSION, expr, registry, schemas
 from app.albums import AlbumError, is_photo
 from app.auth import COOKIE
 from app.config import KINDS, ReadOnlyError, ValidationError, validate
@@ -235,6 +235,13 @@ def same_origin(origin, host):
 
 
 _PROTECTED_GETS = ("/api/secrets", "/api/logs", "/api/auth/tokens")
+# GET /api/nodes/<name>/plugins: a satellite only lists its plugins with its node
+# token, so the home node lists them only to an authenticated caller.
+_PROTECTED_GET_RE = re.compile(r"^/api/nodes/[^/]+/plugins$")
+
+
+def _protected_get(path):
+    return path in _PROTECTED_GETS or bool(_PROTECTED_GET_RE.match(path))
 
 
 UNSAFE_URL = "URL has characters that can't be passed safely"
@@ -314,7 +321,7 @@ def build_router(app):
             req.path,
         ) in _CLIENT_REPORTS:
             return None
-        needs = not safe or req.path in _PROTECTED_GETS
+        needs = not safe or _protected_get(req.path)
         if needs and not auth.authenticated(req):
             return deny(401, "authentication required")
         return None
@@ -457,6 +464,12 @@ def build_router(app):
         # Public: labels and defaults only. Changes only with a deploy.
         reg = await run(registry.load)
         return Response.json(reg, headers={"Cache-Control": "public, max-age=300"})
+
+    @route("GET", "/api/schemas")
+    async def get_schemas(req):
+        # Public, like the registry: how each config kind is edited (spec/schemas).
+        out = await run(schemas.load)
+        return Response.json(out, headers={"Cache-Control": "public, max-age=300"})
 
     @route("GET", "/api/config")
     async def get_config(req):
@@ -1062,6 +1075,17 @@ def build_router(app):
     @route("GET", "/api/plugins")
     async def plugins(req):
         return Response.json(app.plugins.list())
+
+    @route("GET", "/api/nodes/{name}/plugins")
+    async def node_plugins(req):
+        # A paired satellite's plugins (cached, short timeout), for the source form.
+        name = req.params["name"]
+        if name not in await run(app.nodes.paired):
+            raise HTTPError(404, "no such node")
+        try:
+            return Response.json(await app.nodes.plugins_remote(name))
+        except SourceError as e:
+            raise HTTPError(502, str(e))
 
     @route("GET", "/api/logs")
     async def logs(req):

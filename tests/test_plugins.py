@@ -279,6 +279,41 @@ class ReviewFixTest(PluginTestBase):
             self.pm.list()[0]["options"], {"n": {"type": "number", "default": 1}}
         )
 
+    def test_list_normalises_option_type_aliases(self):
+        extra = (
+            "OPTIONS = {'a': {'type': 'boolean', 'default': True},\n"
+            "           'b': {'type': 'integer'}, 'c': {'type': 'str'},\n"
+            "           'd': {'type': 'select', 'options': ['x', 'y']},\n"
+            "           'e': 'not a dict', 'f': {'label': 'no type'}}\n"
+        )
+        self.write("alpha.py", plugin_src("alpha", "one") + extra)
+        self.pm.load_all()
+        self.assertEqual(
+            self.pm.list()[0]["options"],
+            {
+                "a": {"type": "bool", "default": True},
+                "b": {"type": "number"},
+                "c": {"type": "string"},
+                "d": {
+                    "type": "select",
+                    "options": [
+                        {"value": "x", "label": "x"},
+                        {"value": "y", "label": "y"},
+                    ],
+                },
+                "e": "not a dict",
+                "f": {"label": "no type"},
+            },
+        )
+
+    def test_normalize_options_is_a_pure_copy(self):
+        from app.plugins import normalize_options
+
+        opts = {"a": {"type": "boolean"}}
+        self.assertEqual(normalize_options(opts), {"a": {"type": "bool"}})
+        self.assertEqual(opts, {"a": {"type": "boolean"}})
+        self.assertEqual(normalize_options(None), {})
+
     def test_get_and_list_safe_while_poll_runs_in_thread(self):
         self.write("alpha.py", plugin_src("alpha", "one"))
         self.pm.load_all()
@@ -417,6 +452,38 @@ class HackerNewsExampleTest(unittest.TestCase):
             with self.assertRaises(SourceError) as cm:
                 run(run_source(src, ctx))
             self.assertIn(msg, str(cm.exception))
+
+
+class ExamplePluginOptionsTest(unittest.TestCase):
+    """The example plugins' OPTIONS use the registry vocabulary the source form knows
+    (docs/config.md "Plugins")."""
+
+    TYPES = ("bool", "number", "string", "select", "list", "json", "duration")
+
+    def test_example_options_use_the_registry_vocabulary(self):
+        import glob
+
+        from app.plugins import _import
+
+        files = sorted(
+            glob.glob(os.path.join(REPO, "examples", "*", "plugins", "*.py"))
+        )
+        self.assertGreater(len(files), 3)
+        for path in files:
+            module = _import(path)
+            for name, spec in module.OPTIONS.items():
+                where = "%s %s" % (os.path.basename(path), name)
+                self.assertIsInstance(spec, dict, where)
+                self.assertIn(spec.get("type"), self.TYPES, where)
+                self.assertIsInstance(spec.get("label"), str, where)
+                self.assertIn(spec.get("level", "basic"), ("basic", "advanced"), where)
+                if spec["type"] == "select":
+                    values = [o["value"] for o in spec["options"]]
+                    self.assertIn(spec["default"], values, where)
+                if spec["type"] == "number" and "min" in spec and "max" in spec:
+                    self.assertTrue(
+                        spec["min"] <= spec["default"] <= spec["max"], where
+                    )
 
 
 if __name__ == "__main__":

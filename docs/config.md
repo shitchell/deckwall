@@ -50,6 +50,18 @@ dir. A file that isn't valid JSON is ignored and reported (`/settings`, `GET /ap
 - The id `claude` is reserved: the server creates a `claude` source, card and
   dashboard that `deckwall card` / `deckwall show --canvas` write to.
 
+## Editing in settings
+
+`/settings` edits each object kind in an editor with **Form** and **JSON** tabs, for the
+kinds that have a schema in `spec/schemas/` (today: sources; cards, dashboards, menus,
+webhooks and themes still open as JSON). The form is generated from the schema, and the
+JSON tab shows the same object; a valid JSON edit updates the form, and invalid JSON
+keeps you in the JSON tab until it parses. Save, Delete and (for sources) Test work from
+either tab. Keys the form doesn't know are kept and listed under "Other fields". When a
+save is refused, each problem shows on its field where the message names one. Fields
+that will get their own editors later (rules, templates, actions, `sort`) are a plain
+text or JSON field for now.
+
 ## Sources
 
 A source fetches a value on a schedule; cards display it. Common fields:
@@ -1102,9 +1114,32 @@ async def snooze(options, args, ctx):     # optional actions
 ACTIONS = {"snooze": snooze}
 ```
 
-- `OPTIONS` is `{name: {type, default, label}}`; it documents the options (the settings
-  page lists it) and is not enforced. The source's `options` (rendered as templates,
-  secrets allowed) are passed to `fetch` as is, so apply defaults yourself.
+- `OPTIONS` is `{name: {type, default, label, ...}}`. The settings page turns it into the
+  plugin source's form (for a source with `node`, the form asks that satellite for its
+  plugins; when it can't, the options are a JSON field with a note). It is not enforced:
+  the source's `options` (rendered as templates, secrets allowed) are passed to `fetch`
+  as is, so apply defaults yourself. Each option uses the registry's vocabulary:
+
+  | key | meaning |
+  |---|---|
+  | `type` | `string`, `number`, `bool`, `select`, `list` (of strings), `duration` or `json`. `boolean` is still accepted (read as `bool`); an unknown type becomes a text field when the default is a string, else JSON |
+  | `label` | the field's label: say what it is, and put choices and ranges in `options` and `min`/`max`, not in the label |
+  | `default` | shown while the option is unset |
+  | `options` | for `select`: `[{"value": "day", "label": "Day"}, ...]` (plain strings also work) |
+  | `min`, `max`, `step`, `unit` | for `number`: a range (both `min` and `max` give a slider) and a unit label |
+  | `help` | one sentence under the field |
+  | `level` | `advanced` puts the option in the form's Advanced fold |
+
+  ```python
+  OPTIONS = {
+      "range": {"type": "select", "default": "day", "label": "Calendar range",
+                "options": [{"value": "day", "label": "Day"}, {"value": "week", "label": "Week"}]},
+      "max": {"type": "number", "default": 20, "min": 1, "max": 100, "step": 1, "label": "Max issues"},
+      "total": {"type": "bool", "default": False, "label": "Return the full match count"},
+      "token_file": {"type": "string", "default": "~/.config/x/tokens.json", "label": "Token file",
+                     "level": "advanced"},
+  }
+  ```
 - `ctx`: `ctx.http_json(url, headers=None, timeout=10)` (async GET returning parsed
   JSON), `ctx.secrets(name)`, `ctx.log`, `ctx.emit(type, **data)`, `ctx.resolve_path(p)`,
   `ctx.data_dir`, `ctx.albums`, `ctx.store`. Blocking work belongs in

@@ -95,25 +95,34 @@ import time
 
 KIND = "claude-sessions"
 OPTIONS = {
-    "dir": {"type": "string", "default": "~/.claude/live", "label": "Live markers dir"},
+    "dir": {
+        "type": "string",
+        "default": "~/.claude/live",
+        "label": "Live markers dir",
+        "level": "advanced",
+    },
     "host": {
         "type": "string",
         "default": "",
         "label": "Host label (default: hostname)",
     },
     "last_message": {
-        "type": "boolean",
+        "type": "bool",
         "default": True,
         "label": "Read each session's last message from its transcript",
     },
     "last_chars": {
         "type": "number",
         "default": 1500,
+        "min": 0,
+        "step": 1,
         "label": "Max characters of the last message",
     },
     "shell_stuck_after": {
         "type": "number",
         "default": 300,
+        "min": 0,
+        "unit": "s",
         "label": "Seconds before a loop-prone shell command counts as stuck",
     },
     "shell_stuck_pattern": {
@@ -124,9 +133,10 @@ OPTIONS = {
         "default": r"(?<![\w./-])(grep|while|for|until|tail\s+-[a-zA-Z]*[fF]|watch"
         r"|sleep|read|find|yes)(?![\w./-])",
         "label": "Regex for loop-prone shell commands (Python re, searched)",
+        "level": "advanced",
     },
     "commands": {
-        "type": "boolean",
+        "type": "bool",
         "default": True,
         "label": "Include the stuck shell command's text (stuck_command)",
     },

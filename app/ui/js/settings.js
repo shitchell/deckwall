@@ -2,7 +2,8 @@
 // A rail of the registry's settings groups (Appearance … System; a top tab bar when
 // narrow). Each section shows its basic settings, generated from the registry with
 // registry.control(), then an Advanced fold per section with the advanced settings and
-// that section's v0 panels: per-kind JSON editors with inline 422 details, the source
+// that section's v0 panels: per-kind editors (a schema form with Form / JSON tabs for
+// kinds with a spec/schemas file, else JSON) with inline 422 details, the source
 // Test panel, secrets (write-only), PIN and tokens, nodes, webhooks, the stored-settings
 // JSON, backups and undo, logs and plugins. "why?" (rules.explain against the client
 // context from store.js) sits next to every rule-type setting.
@@ -17,6 +18,7 @@
 // Also exports the small DOM/login helpers albums.js shares.
 import { getJSON, send } from './api.js';
 import * as registry from './registry.js';
+import { schemaForm } from './schemaform.js';
 import { explain, matching, resolve_value } from './rules.js';
 import { store } from './store.js';
 import { compileBasic, SOUNDS, HIGHLIGHT_STYLES, DEFAULT_HIGHLIGHT_STYLE, DEFAULT_HIGHLIGHT_FOR } from './cues/rules.js';
@@ -254,7 +256,7 @@ export function ruleView({ path, spec, context = () => store.context() }) {
 // ---------------------------------------------------------------- panels (Advanced folds)
 
 const KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks', 'menus'];
-const KIND_TITLES = { sources: 'Sources (JSON)', cards: 'Cards (JSON)', dashboards: 'Dashboards (JSON)', themes: 'Themes (JSON)', webhooks: 'Webhooks (JSON)', menus: 'Menus (JSON)' };
+const KIND_TITLES = { sources: 'Sources', cards: 'Cards (JSON)', dashboards: 'Dashboards (JSON)', themes: 'Themes (JSON)', webhooks: 'Webhooks (JSON)', menus: 'Menus (JSON)' };
 
 async function settingsPanel(sec) {
   const { s } = await data();
@@ -312,10 +314,16 @@ function kindPanel(kind) {
     const { config } = await data(); // card "why?" needs config, values and screen
     const objs = config[kind] || {};
     const editor = h('div', { class: 'col editor' });
+    let ctx = null;
+    if (page.schemas[kind]) {
+      pluginLists.clear(); // re-list satellites' plugins on each panel load
+      const albums = kind === 'sources' ? await apiGet('/api/albums').catch(() => null) : null;
+      ctx = (id) => formContext(config, id, albums);
+    }
     const pick = (id, obj) => {
       selected[kind] = id;
       sec.querySelectorAll('.ids button').forEach((b) => b.classList.toggle('active', b.dataset.id === id));
-      editor.replaceChildren(...objEditor(kind, id, obj, sec));
+      editor.replaceChildren(...objEditor(kind, id, obj, sec, ctx && ctx(id)));
     };
     const newId = h('input', { class: 'new-id', placeholder: 'new id', 'aria-label': `New ${kind.replace(/s$/, '')} id` });
     const ids = Object.keys(objs).sort();
@@ -335,21 +343,71 @@ function kindPanel(kind) {
   };
 }
 
-function objEditor(kind, id, obj, sec) {
+// Satellites' plugin lists for the source form: node -> list | {error} | Promise.
+const pluginLists = new Map();
+
+/** The pickers' choices for a schema form (see schemaform.js "context"). */
+function formContext(config, id, albums) {
+  const paired = store.get('nodes')?.paired || [];
+  const opts = (names) => names.map((n) => ({ value: n, label: n }));
+  return {
+    nodes: paired.map((n) => ({ value: n.name, label: n.online ? n.name : `${n.name} (offline)` })),
+    sources: opts(Object.keys(config.sources || {}).filter((s) => s !== id).sort()),
+    albums: Array.isArray(albums) ? opts(albums.map((a) => a.name)) : null,
+    plugins(node) {
+      if (!node || !paired.some((n) => n.name === node)) return config.plugins || []; // this node
+      if (!pluginLists.has(node)) {
+        pluginLists.set(node, apiGet(`/api/nodes/${encodeURIComponent(node)}/plugins`).then(
+          (list) => { pluginLists.set(node, list); return list; },
+          (err) => { pluginLists.set(node, { error: err.message || String(err) }); }));
+      }
+      return pluginLists.get(node);
+    },
+  };
+}
+
+const editorTab = {}; // kind -> 'form' | 'json', the tab last used (kept across reloads)
+
+function objEditor(kind, id, obj, sec, context = null) {
+  const schema = page.schemas[kind];
   const ta = textarea(obj);
   ta.setAttribute('aria-label', `${kind} / ${id} (JSON)`);
   const errors = h('div', { class: 'errors' });
   const testOut = h('div', { class: 'test-out' });
+  // With a schema: a form (the object's source of truth while it shows) and the JSON
+  // tab, kept in step both ways. A JSON tab that doesn't parse blocks the Form tab.
+  let form = null;
+  let tab = 'json';
+  const jsonError = h('div', { class: 'errors json-error', role: 'alert' });
+  if (schema) {
+    form = schemaForm(schema, obj, {
+      context: context || {},
+      onChange: (o) => { ta.value = pretty(o); },
+    });
+    tab = editorTab[kind] || 'form';
+  }
+  const body = () => {
+    if (tab === 'form') return form.value();
+    return parseJSON(ta, errors);
+  };
+  // A 422's details go onto the form's fields (the rest at the form's top); the box
+  // under the editor shows them all only in the JSON tab, and any other error.
+  const failed = (err) => {
+    const details = Array.isArray(err?.details) && err.details.length > 0;
+    if (form && details) form.setErrors(err.details);
+    showErrors(errors, form && details && tab === 'form' ? null : err);
+  };
   const save = async () => {
-    const body = parseJSON(ta, errors);
-    if (body === undefined) return;
+    const data = body();
+    if (data === undefined) return;
     try {
-      const r = await apiSend('PUT', `/api/config/${kind}/${encodeURIComponent(id)}`, body);
+      const r = await apiSend('PUT', `/api/config/${kind}/${encodeURIComponent(id)}`, data);
       showErrors(errors, null);
+      form?.setErrors([]);
       flash(r.warnings?.length ? `saved with warnings: ${r.warnings.join('; ')}` : `${id} saved`, !!r.warnings?.length);
       afterChange(kind);
     } catch (err) {
-      showErrors(errors, err);
+      failed(err);
     }
   };
   const del = async () => {
@@ -363,12 +421,13 @@ function objEditor(kind, id, obj, sec) {
     }
   };
   const test = async () => {
-    const body = parseJSON(ta, errors);
-    if (body === undefined) return;
+    const data = body();
+    if (data === undefined) return;
     testOut.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
     try {
-      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, body);
+      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, data);
       showErrors(errors, null);
+      form?.setErrors([]);
       testOut.replaceChildren(h('div', {},
         h('div', { class: 'test-meta', text: `${r.ms} ms${r.truncated ? ' · raw truncated' : ''}` }),
         r.error ? h('div', { class: 'errors' }, h('ul', {}, h('li', { text: r.error }))) : null,
@@ -377,12 +436,52 @@ function objEditor(kind, id, obj, sec) {
           h('div', {}, h('h4', { text: 'picked' }), h('pre', { class: 'test-picked', text: pretty(r.picked) })))));
     } catch (err) {
       testOut.replaceChildren();
-      showErrors(errors, err);
+      failed(err);
     }
   };
+  let editorBox = ta;
+  if (form) {
+    const formPane = h('div', { class: 'tab-pane form-pane', role: 'tabpanel' }, form.el);
+    const jsonPane = h('div', { class: 'tab-pane json-pane', role: 'tabpanel' }, ta, jsonError);
+    const tabBtn = (name, text) => h('button', {
+      type: 'button', class: `tab tab-${name}`, role: 'tab', text, onclick: () => show(name),
+    });
+    const btns = { form: tabBtn('form', 'Form'), json: tabBtn('json', 'JSON') };
+    // A valid JSON edit re-renders the (hidden) form at once; an invalid one is shown
+    // and keeps the Form tab shut until fixed.
+    let jsonBad = null;
+    ta.addEventListener('input', () => {
+      try {
+        const parsed = JSON.parse(ta.value);
+        if (!isObj(parsed)) throw new Error('the JSON must be an object');
+        jsonBad = null;
+        form.setValue(parsed);
+      } catch (e) {
+        jsonBad = e.message;
+      }
+      jsonError.replaceChildren(...(jsonBad ? [h('p', { text: `invalid JSON: ${jsonBad}` })] : []));
+    });
+    const show = (name) => {
+      if (name === 'form' && jsonBad) {
+        jsonError.replaceChildren(h('p', { text: `Fix the JSON before going back to the form: ${jsonBad}` }));
+        return;
+      }
+      if (name === 'json' && tab !== 'json') ta.value = pretty(form.value());
+      tab = name;
+      editorTab[kind] = name;
+      formPane.hidden = name !== 'form';
+      jsonPane.hidden = name !== 'json';
+      for (const [n, b] of Object.entries(btns)) {
+        b.classList.toggle('active', n === name);
+        b.setAttribute('aria-selected', String(n === name));
+      }
+    };
+    editorBox = h('div', { class: 'obj-tabs' }, h('div', { class: 'tabs', role: 'tablist' }, btns.form, btns.json), formPane, jsonPane);
+    show(tab);
+  }
   return [
     h('h3', { text: `${kind} / ${id}` }),
-    ta,
+    editorBox,
     h('div', { class: 'row' },
       h('button', { class: 'save', type: 'button', text: 'Save', onclick: save }),
       kind === 'sources' ? h('button', { class: 'test', type: 'button', text: 'Test', onclick: test }) : null,
@@ -1014,7 +1113,7 @@ export function describeBackup(b) {
 
 // ---------------------------------------------------------------- sections
 
-const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null };
+const page = { groups: [], raw: {}, effective: {}, open: new Set(), themesMount: null, data: null, schemas: {} };
 
 /**
  * Settings + client context for the current render, fetched once and shared by the
@@ -1334,6 +1433,8 @@ export async function refresh() {
 
 async function boot() {
   await registry.load();
+  // Config schemas (spec/schemas): kinds with one get a form. Without them, JSON only.
+  page.schemas = await apiGet('/api/schemas').catch(() => ({}));
   page.groups = registry.groups('settings');
   // Created once and moved, never rebuilt, so U5's picker survives re-renders.
   page.themesMount = h('div', { id: 'appearance-themes', class: 'themes-mount' },

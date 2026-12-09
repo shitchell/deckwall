@@ -1,0 +1,254 @@
+{
+  "$comment": "Schema for the `sources` config kind: the settings form is generated from it (app/ui/js/schemaform.js). Format: spec/schemas/README.md. The rules a source must pass live in app/config.py (_validate_source); this only describes how to edit one.",
+  "type": "oneOf",
+  "label": "Source",
+  "by": "kind",
+  "byLabel": "Kind",
+  "byHelp": "What fetches the value. Changing it keeps the common fields; the old kind's own fields come back if you switch back before saving.",
+  "variants": {
+    "http": {
+      "label": "HTTP request",
+      "fields": {
+        "request": {
+          "type": "object",
+          "label": "Request",
+          "required": true,
+          "fields": {
+            "url": {
+              "type": "string",
+              "label": "URL",
+              "required": true,
+              "placeholder": "https://api.example.com/data",
+              "help": "Templates work, e.g. {{secret:name}}.",
+              "todo": "phase2"
+            },
+            "method": {
+              "type": "select",
+              "label": "Method",
+              "default": "GET",
+              "options": [
+                {"value": "GET", "label": "GET"},
+                {"value": "POST", "label": "POST"},
+                {"value": "PUT", "label": "PUT"},
+                {"value": "PATCH", "label": "PATCH"},
+                {"value": "DELETE", "label": "DELETE"},
+                {"value": "HEAD", "label": "HEAD"}
+              ]
+            },
+            "headers": {
+              "type": "map",
+              "label": "Headers",
+              "keyLabel": "Header",
+              "value": {
+                "type": "string",
+                "label": "Value",
+                "help": "Templates work, e.g. Bearer {{secret:token}}.",
+                "todo": "phase2"
+              }
+            },
+            "body": {
+              "type": "json",
+              "label": "Body",
+              "level": "advanced",
+              "help": "An object or list is sent as JSON; a string as is."
+            },
+            "timeout": {
+              "type": "duration",
+              "label": "Request timeout",
+              "level": "advanced",
+              "placeholder": "10s"
+            }
+          }
+        }
+      }
+    },
+    "command": {
+      "label": "Command",
+      "fields": {
+        "cmd": {
+          "type": "string",
+          "label": "Command",
+          "required": true,
+          "placeholder": "cat /proc/loadavg",
+          "help": "Run by the shell in the data dir. Templates work. A list (run without a shell) shows as JSON here.",
+          "todo": "phase2"
+        },
+        "parse": {
+          "type": "select",
+          "label": "Parse output as",
+          "default": "text",
+          "options": [
+            {"value": "text", "label": "Text"},
+            {"value": "json", "label": "JSON"},
+            {"value": "lines", "label": "Lines"}
+          ]
+        }
+      }
+    },
+    "file": {
+      "label": "File",
+      "fields": {
+        "path": {
+          "type": "string",
+          "label": "Path",
+          "required": true,
+          "placeholder": "notes/todo.md",
+          "help": "Relative to the data dir unless absolute; ~ expands. Templates work.",
+          "todo": "phase2"
+        },
+        "format": {
+          "type": "select",
+          "label": "Format",
+          "default": "text",
+          "options": [
+            {"value": "text", "label": "Text"},
+            {"value": "json", "label": "JSON"},
+            {"value": "lines", "label": "Lines"},
+            {"value": "md-checklist", "label": "Markdown checklist"}
+          ]
+        }
+      }
+    },
+    "static": {
+      "label": "Static value",
+      "fields": {
+        "value": {
+          "type": "json",
+          "label": "Value",
+          "required": true,
+          "nullable": true,
+          "help": "Any JSON value, returned as is."
+        }
+      }
+    },
+    "album": {
+      "label": "Album photos",
+      "fields": {
+        "albums": {
+          "type": "list",
+          "label": "Albums",
+          "required": true,
+          "addLabel": "Add album",
+          "item": {"type": "album", "label": "Album"}
+        },
+        "filter": {
+          "type": "string",
+          "label": "Filter",
+          "placeholder": "*.jpg",
+          "help": "A glob on the file name, or on the path within the album when it contains /."
+        },
+        "recursive": {"type": "bool", "label": "Include sub-folders", "default": false},
+        "order": {
+          "type": "select",
+          "label": "Order",
+          "default": "name",
+          "options": [
+            {"value": "name", "label": "Name"},
+            {"value": "mtime", "label": "Modified time"},
+            {"value": "random", "label": "Random"}
+          ]
+        }
+      }
+    },
+    "plugin": {
+      "label": "Plugin",
+      "fields": {
+        "plugin": {
+          "type": "plugin",
+          "label": "Plugin",
+          "required": true,
+          "rerender": true,
+          "help": "The plugins of the node the source runs on."
+        },
+        "options": {
+          "type": "pluginOptions",
+          "label": "Options",
+          "plugin": "plugin",
+          "help": "Templates work in text options."
+        }
+      }
+    },
+    "merge": {
+      "label": "Merge of sources",
+      "fields": {
+        "inputs": {
+          "type": "list",
+          "label": "Inputs",
+          "required": true,
+          "addLabel": "Add input",
+          "item": {
+            "type": "object",
+            "label": "Input",
+            "fields": {
+              "source": {"type": "source", "label": "Source", "required": true},
+              "label": {"type": "string", "label": "Label", "placeholder": "the source id"},
+              "pick": {
+                "type": "string",
+                "label": "Pick",
+                "placeholder": "$.items[*].{id: id, title: name}",
+                "help": "Reshape this input's value before merging (a pick expression)."
+              }
+            }
+          }
+        },
+        "dedupe": {
+          "type": "string",
+          "label": "Dedupe by",
+          "placeholder": "id",
+          "help": "A dotted key: of rows with the same key, the first wins."
+        },
+        "sort": {
+          "type": "json",
+          "label": "Sort",
+          "help": "A sort key {\"by\": \"updated\", \"desc\": true}, or a list of them.",
+          "todo": "phase2"
+        },
+        "limit": {"type": "number", "label": "Limit", "min": 1, "step": 1, "help": "At most this many rows, after sorting."}
+      }
+    }
+  },
+  "fields": {
+    "id": {"type": "string", "label": "Id", "hidden": true},
+    "every": {
+      "type": "rule",
+      "label": "Every",
+      "of": {"type": "duration", "label": "Every", "placeholder": "60s"},
+      "showIf": "kind != 'merge'",
+      "help": "How often to fetch: a duration (30s, 10m, 1h) or rules. Default 60s.",
+      "todo": "phase2"
+    },
+    "timeout": {
+      "type": "duration",
+      "label": "Timeout",
+      "level": "advanced",
+      "placeholder": "20s",
+      "showIf": "kind != 'merge'",
+      "help": "Default: settings.sourceTimeout."
+    },
+    "pick": {
+      "type": "string",
+      "label": "Pick",
+      "placeholder": "$.data.{value: amount}",
+      "help": "Reshape the raw value (a pick expression). Empty means the raw value."
+    },
+    "node": {
+      "type": "node",
+      "label": "Run on",
+      "rerender": true,
+      "showIf": "kind != 'merge'",
+      "help": "A paired satellite runs it with its own credentials and plugins."
+    },
+    "actions": {
+      "type": "map",
+      "label": "Actions",
+      "level": "advanced",
+      "keyLabel": "Action name",
+      "value": {
+        "type": "json",
+        "label": "Action",
+        "help": "{\"builtin\": \"checklist.toggle\"}, a request {\"method\", \"url\", \"headers\"}, or {\"plugin\": \"name\"}.",
+        "todo": "phase2"
+      }
+    }
+  }
+}

@@ -819,6 +819,41 @@ class SatelliteTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("plugin", body["error"])
 
+    def test_home_lists_a_paired_satellites_plugins(self):
+        sat = TestServer(
+            role="satellite",
+            settings={"node": {"name": "libre"}},
+            files={
+                "plugins/echo.py": ECHO_PLUGIN.replace(
+                    '"string", "default": "saved"}}',
+                    '"string", "default": "saved"}, "all": {"type": "boolean"}}',
+                )
+            },
+        )
+        closed = []
+        self.addCleanup(lambda: closed or sat.close())
+        token = sat.app.generated_node_token
+        home = TestServer()
+        self.addCleanup(home.close)
+        self.assertEqual(home.request("GET", "/api/nodes/libre/plugins")[0], 404)
+        home.request(
+            "POST", "/api/nodes/pair", {"name": "libre", "url": sat.url, "token": token}
+        )
+        status, _, body = home.request("GET", "/api/nodes/libre/plugins")
+        self.assertEqual(status, 200, body)
+        self.assertEqual([p["kind"] for p in body], ["echo"])
+        self.assertEqual(body[0]["options"]["all"], {"type": "bool"})
+        self.assertNotIn("file", body[0])
+        self.assertNotIn(token, json.dumps(body))
+        # offline: a 502 with the reason, never the token
+        sat.close()
+        closed.append(True)
+        home.app.nodes._plugins.clear()
+        status, _, body = home.request("GET", "/api/nodes/libre/plugins")
+        self.assertEqual(status, 502, body)
+        self.assertIn("unreachable", body["error"])
+        self.assertNotIn(token, json.dumps(body))
+
     def test_pairing_and_remote_source(self):
         sat = TestServer(role="satellite", settings={"node": {"name": "libre"}})
         self.addCleanup(sat.close)
@@ -1141,7 +1176,12 @@ class RouteAuthTableTest(ApiTestBase):
             ("POST", "/api/client/state"),
             ("POST", "/api/client/event"),
         }
-        protected_gets = {"/api/secrets", "/api/logs", "/api/auth/tokens"}
+        protected_gets = {
+            "/api/secrets",
+            "/api/logs",
+            "/api/auth/tokens",
+            "/api/nodes/x/plugins",
+        }
         checked = 0
         for method, path in route_paths(self.srv.app.router):
             if (method, path) in public:

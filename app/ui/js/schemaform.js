@@ -1,0 +1,628 @@
+// Schema-driven forms (graphical config design, docs/plans/2026-12-08-graphical-config-design.md).
+// One generic renderer turns a schema (spec/schemas/*.json, format in spec/schemas/README.md,
+// served at GET /api/schemas) plus a plain object into a form. Leaves are built by
+// registry.control(), the one form-control factory; this file only arranges them.
+// Plain DOM, textContent only, no libraries, Chromium 106.
+//
+// CONTRACT
+//   schemaForm(schema, value, {onChange, context}?) -> {el, value(), setValue(v), setErrors(details)}
+//     el            the form's root element (div.sf-form)
+//     value()       a copy of the edited object
+//     setValue(v)   replace the object and re-render (no onChange)
+//     setErrors(d)  map a 422's `details` (strings) onto fields; the rest show at the top.
+//                   Returns the strings that matched no field.
+//     onChange(obj) fires with a copy of the object after every edit (typing included), so
+//                   a later live preview can follow it.
+//   context (all optional):
+//     nodes          [{value, label}] paired nodes (the `node` picker adds "This node")
+//     sources        [{value, label}] source ids (the `source` picker)
+//     albums         [{value, label}] album names (the `album` picker)
+//     plugins(node)  the plugins of `node` ('' = this node): [{kind, options, error}], or a
+//                    Promise of that (the form re-renders when it settles), or
+//                    {error: message} / null when they can't be listed.
+//   errorPath(message) -> the config path a server error names ('request.url'), or null.
+//   optionsSchema(OPTIONS) -> an object schema for a plugin's OPTIONS.
+//   TYPES          every schema type this renderer knows.
+//
+// ROUND TRIP: keys the schema doesn't know are kept and shown under "Other fields" (JSON);
+// a value that doesn't fit its leaf (a list where a string is expected) shows as JSON in
+// place. An emptied optional field removes its key (unless `nullable`); inside lists and
+// maps an emptied value stays ('' or null) so the row doesn't vanish.
+// RE-RENDERS: typing never re-renders (no lost cursor). Structural edits do (list add,
+// remove, reorder; map add, rename, remove; a oneOf switch; a `rerender` field's commit;
+// setValue). showIf is re-checked after every edit by hiding, not re-rendering.
+import * as registry from './registry.js';
+import { matches } from './expr.js';
+
+const LEAF_TYPES = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'rule', 'json', 'string'];
+const PICKER_TYPES = ['node', 'plugin', 'source', 'album'];
+const STRUCT_TYPES = ['object', 'list', 'map', 'oneOf', 'pluginOptions'];
+export const TYPES = [...LEAF_TYPES, ...PICKER_TYPES, ...STRUCT_TYPES];
+const OPTION_TYPES = ['bool', 'number', 'string', 'select', 'duration', 'json', 'list'];
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const isPromise = (v) => !!v && typeof v.then === 'function';
+
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'role' || k === 'title') node.setAttribute(k, v);
+    else node[k] = v;
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) node.append(kid);
+  return node;
+}
+
+/** ['inputs', 0, 'pick'] -> 'inputs[0].pick'. */
+function pathStr(path) {
+  let out = '';
+  for (const k of path) out += typeof k === 'number' ? `[${k}]` : out ? `.${k}` : k;
+  return out;
+}
+
+/** 'inputs[0].pick' -> ['inputs', '[0]', 'pick'] (for walking up to a shorter path). */
+function segments(p) {
+  return p.match(/[^.[\]]+|\[\d+\]/g) || [];
+}
+
+function joinSegs(segs) {
+  return segs.reduce((out, s) => (s.startsWith('[') ? out + s : out ? `${out}.${s}` : s), '');
+}
+
+function getIn(obj, path) {
+  let o = obj;
+  for (const k of path) {
+    if (o === null || typeof o !== 'object') return undefined;
+    o = o[k];
+  }
+  return o;
+}
+
+/** Set (or with undefined, delete) the value at `path`, creating parent objects. */
+function setIn(obj, path, v) {
+  let o = obj;
+  for (let i = 0; i < path.length - 1; i++) {
+    const k = path[i];
+    if (o[k] === null || typeof o[k] !== 'object') o[k] = typeof path[i + 1] === 'number' ? [] : {};
+    o = o[k];
+  }
+  const last = path[path.length - 1];
+  if (v === undefined && !Array.isArray(o)) delete o[last];
+  else o[last] = v;
+}
+
+/**
+ * The config path at the start of a server validation message, or null:
+ * 'request.url must be a string' -> 'request.url'; 'http source needs request.url' ->
+ * 'request.url'; 'inputs[0].pick: ...' -> 'inputs[0].pick'.
+ */
+export function errorPath(message) {
+  const s = String(message ?? '');
+  const needs = /^[\w-]+ source needs ([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*)/.exec(s);
+  if (needs) return needs[1];
+  const m = /^([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\])*)(?=:| must | is | needs | cannot )/.exec(s);
+  return m ? m[1] : null;
+}
+
+/** A plugin's OPTIONS -> an object schema (unknown types fall back to string or JSON). */
+export function optionsSchema(options) {
+  const fields = {};
+  for (const [name, spec0] of Object.entries(isObj(options) ? options : {})) {
+    const spec = isObj(spec0) ? spec0 : {};
+    let type = spec.type === 'boolean' ? 'bool' : spec.type;
+    if (!OPTION_TYPES.includes(type)) type = typeof spec.default === 'string' ? 'string' : 'json';
+    const f = { type, label: typeof spec.label === 'string' ? spec.label : name };
+    for (const k of ['help', 'default', 'min', 'max', 'step', 'unit', 'placeholder']) if (spec[k] !== undefined) f[k] = spec[k];
+    if (spec.level === 'advanced') f.level = 'advanced';
+    if (type === 'select') {
+      f.options = (Array.isArray(spec.options) ? spec.options : []).map((o) => (isObj(o) ? o : { value: o, label: String(o) }));
+      if (!f.options.length) f.type = 'string';
+    }
+    if (type === 'list') {
+      fields[name] = { type: 'list', label: f.label, help: f.help, level: f.level, item: { type: 'string', label: 'Item' } };
+      continue;
+    }
+    fields[name] = f;
+  }
+  return { type: 'object', fields };
+}
+
+/** Does `v` have the shape `node` edits? (A misfit shows as JSON instead.) */
+function fits(node, v) {
+  if (v === undefined || v === null) return true;
+  switch (node.type) {
+    case 'object': case 'map': case 'oneOf': case 'pluginOptions': return isObj(v);
+    case 'list': return Array.isArray(v);
+    case 'number': return typeof v === 'number';
+    case 'bool': return typeof v === 'boolean';
+    case 'duration': return typeof v === 'string' || typeof v === 'number';
+    case 'select': return typeof v === 'string' || typeof v === 'number';
+    case 'json': return true;
+    case 'rule': return !node.of || Array.isArray(v) || fits(node.of, v);
+    default: return typeof v === 'string';
+  }
+}
+
+/** A new row's value for a list item / map value. */
+function blank(node) {
+  if (node.default !== undefined) return clone(node.default);
+  switch (node.type) {
+    case 'object': case 'map': case 'oneOf': case 'pluginOptions': case 'json': return {};
+    case 'list': return [];
+    case 'bool': return false;
+    case 'number': return node.min ?? 0;
+    default: return '';
+  }
+}
+
+export function schemaForm(schema, value, { onChange = () => {}, context = {} } = {}) {
+  let state = isObj(value) ? clone(value) : {};
+  let fields = new Map(); // path -> {setError(msg)}
+  let conds = []; // [{node: element, expr, holder()}]
+  let gen = 0; // render generation (a late plugin list re-renders only its own)
+  const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
+  const open = new Set(); // folds open across re-renders
+  const top = el('div', { class: 'sf-errors errors', role: 'alert', hidden: true });
+  const body = el('div', { class: 'sf-body' });
+  const root = el('div', { class: 'sf-form' }, top, body);
+
+  const emit = () => {
+    checkConds();
+    onChange(clone(state));
+  };
+
+  function checkConds() {
+    for (const c of conds) c.node.hidden = !matches(c.expr, c.holder() || {});
+  }
+
+  function render() {
+    gen += 1;
+    fields = new Map();
+    conds = [];
+    top.hidden = true;
+    top.replaceChildren();
+    body.replaceChildren(build(schema, [], { root: true }));
+    checkConds();
+  }
+
+  // ---------------------------------------------------------------- dispatch
+
+  function build(node, path, opt = {}) {
+    const get = () => (path.length ? getIn(state, path) : state);
+    const v = get();
+    if (!fits(node, v)) return misfit(node, path, v);
+    switch (node.type) {
+      case 'object': return object(node, path, opt);
+      case 'oneOf': return oneOf(node, path, opt);
+      case 'list': return list(node, path);
+      case 'map': return map(node, path);
+      case 'pluginOptions': return pluginOptions(node, path);
+      case 'rule': return node.of ? rule(node, path, opt) : leaf(node, path, opt);
+      default: return leaf(node, path, opt);
+    }
+  }
+
+  /** Register a container's own error line under its path. */
+  function errorLine(path) {
+    const line = el('div', { class: 'field-error sf-error', role: 'alert', hidden: true });
+    fields.set(pathStr(path), {
+      node: line,
+      setError(msg) {
+        line.textContent = msg || '';
+        line.hidden = !msg;
+      },
+    });
+    return line;
+  }
+
+  function fold(path, title, kids, cls) {
+    const key = `${pathStr(path)}#${cls}`;
+    const d = el('details', { class: cls, open: open.has(key) }, el('summary', { text: title }), kids);
+    d.addEventListener('toggle', () => (d.open ? open.add(key) : open.delete(key)));
+    return d;
+  }
+
+  const legend = (node, fallback) => node.label || fallback;
+
+  // ---------------------------------------------------------------- leaves
+
+  /** registry.control() for a leaf. `opt.inContainer`: emptied values stay ('' / null). */
+  function leaf(node, path, opt = {}) {
+    const p = pathStr(path);
+    let v = getIn(state, path);
+    let type = node.type;
+    let options = node.options;
+    let def = node.default === undefined ? null : node.default;
+    if (PICKER_TYPES.includes(type)) {
+      const picked = pickerChoices(node);
+      if (isPromise(picked)) return loading(node, path, picked, 'Loading…');
+      if (picked) {
+        type = 'select';
+        options = picked;
+      } else {
+        type = 'string';
+      }
+      def = null;
+    }
+    if (type === 'select' && def === null) {
+      const none = node.type === 'node' ? 'This node' : node.placeholder || '—';
+      if (!options.some((o) => o.value === '')) options = [{ value: '', label: none }, ...options];
+      if (v === undefined || v === null) v = '';
+    }
+    const entry = {
+      kind: 'settings', name: p, label: opt.label ?? node.label ?? String(path[path.length - 1] ?? ''), type,
+      default: def, help: node.help, options, min: node.min, max: node.max, step: node.step,
+      unit: node.unit, units: node.units, level: node.level || 'basic',
+    };
+    const field = registry.control(entry, v, (nv, { final }) => {
+      let out = nv;
+      if (!opt.inContainer) {
+        if (nv === null && !node.nullable) out = undefined;
+        else if (nv === '' && type !== 'json') out = undefined;
+      } else if (nv === null && type !== 'json' && type !== 'rule' && type !== 'number' && !node.nullable) {
+        out = ''; // an emptied text in a list/map row stays a (blank) string
+      }
+      setIn(state, path, out);
+      emit();
+      if (final && node.rerender) render();
+    });
+    field.setAttribute('data-path', p);
+    if (node.required) field.classList.add('required');
+    if (node.todo) field.setAttribute('data-todo', node.todo);
+    if (node.placeholder) {
+      const input = field.querySelector('.field-text') || field.querySelector('.field-number') || field.querySelector('textarea');
+      if (input) input.placeholder = node.placeholder;
+    }
+    const errLine = field.querySelector('.field-error');
+    fields.set(p, {
+      node: field,
+      setError(msg) {
+        errLine.textContent = msg || '';
+        errLine.hidden = !msg;
+        field.classList.toggle('invalid', !!msg);
+      },
+    });
+    return field;
+  }
+
+  /** A value of the wrong shape: a JSON leaf, so it is shown and kept as is. */
+  function misfit(node, path, v) {
+    const f = leaf({ type: 'json', label: node.label, nullable: node.nullable }, path, { label: node.label ?? String(path[path.length - 1]) });
+    f.classList.add('sf-misfit');
+    f.append(el('div', { class: 'sf-note', text: "This value doesn't fit the form, so it is shown as JSON." }));
+    return f;
+  }
+
+  /** A field waiting on `promise` (a plugin list); re-renders when it settles. */
+  function loading(node, path, promise, text) {
+    const mine = gen;
+    const done = () => { if (mine === gen) render(); };
+    promise.then(done, done);
+    return el('div', { class: 'field sf-loading', 'data-path': pathStr(path) },
+      el('div', { class: 'field-label', text: node.label || '' }), el('div', { class: 'sf-note', text }));
+  }
+
+  /** [{value, label}] for a picker, a Promise, or null (no choices: a text input). */
+  function pickerChoices(node) {
+    if (node.type === 'plugin') {
+      const r = context.plugins ? context.plugins(state.node || '') : null;
+      if (isPromise(r)) return r;
+      if (!Array.isArray(r)) return null;
+      return r.filter((x) => x && x.kind).map((x) => ({ value: x.kind, label: x.error ? `${x.kind} (failed to load)` : x.kind }));
+    }
+    const list = context[`${node.type}s`];
+    return Array.isArray(list) ? list : null;
+  }
+
+  /** A rule with `of`: the plain value's own control, or JSON for a rule list. */
+  function rule(node, path, opt) {
+    const box = el('div', { class: 'sf-rule', 'data-path': pathStr(path) });
+    const draw = (mode, seed) => {
+      if (mode === 'rules') {
+        if (seed !== undefined) setIn(state, path, seed);
+        const f = leaf({ ...node, type: 'rule', of: undefined }, path, opt);
+        if (seed !== undefined) emit();
+        const back = el('button', { type: 'button', class: 'sf-mode', text: 'Use a single value' });
+        back.addEventListener('click', () => {
+          const cur = getIn(state, path);
+          const first = Array.isArray(cur) ? cur.find((x) => !isObj(x) && x !== null) : undefined;
+          setIn(state, path, first);
+          emit();
+          box.replaceChildren();
+          draw('single');
+        });
+        f.querySelector('.field-input').append(back);
+        box.append(f);
+        return;
+      }
+      const f = leaf({ ...node.of, label: node.label, help: node.help, todo: node.todo, required: node.required }, path, opt);
+      const toRules = el('button', { type: 'button', class: 'sf-mode', text: 'Use rules…' });
+      toRules.addEventListener('click', () => {
+        const cur = getIn(state, path);
+        box.replaceChildren();
+        draw('rules', cur === undefined ? [] : [cur]);
+      });
+      f.querySelector('.field-input').append(toRules);
+      box.append(f);
+    };
+    draw(Array.isArray(getIn(state, path)) ? 'rules' : 'single');
+    return box;
+  }
+
+  // ---------------------------------------------------------------- structure
+
+  /** Build `fieldMap`'s fields at `path` into parts.basic / parts.adv; adds keys to `known`. */
+  function fieldsInto(parts, fieldMap, path, known) {
+    const holder = () => (path.length ? getIn(state, path) : state);
+    for (const [key, sub] of Object.entries(fieldMap || {})) {
+      known.add(key);
+      if (sub.hidden) continue;
+      const node = build(sub, [...path, key]);
+      if (sub.showIf) conds.push({ node, expr: sub.showIf, holder });
+      (sub.level === 'advanced' ? parts.adv : parts.basic).push(node);
+    }
+  }
+
+  /** The basic fields, one Advanced fold, then "Other fields" (unknown keys). */
+  function assemble(parts, path, known) {
+    const out = [...parts.basic];
+    if (parts.adv.length) out.push(fold(path, 'Advanced', parts.adv, 'sf-advanced'));
+    const other = otherFields(path, known);
+    if (other) out.push(other);
+    return out;
+  }
+
+  /** Unknown keys of the object at `path`, editable together as one JSON object. */
+  function otherFields(path, known) {
+    const obj = path.length ? getIn(state, path) : state;
+    if (!isObj(obj)) return null;
+    const keys = Object.keys(obj).filter((k) => !known.has(k));
+    if (!keys.length) return null;
+    const pick = Object.fromEntries(keys.map((k) => [k, obj[k]]));
+    let current = keys;
+    const entry = { kind: 'settings', name: `${pathStr(path) || '$'}#other`, label: 'Other fields', type: 'json', default: {}, level: 'basic',
+      help: "Keys this form doesn't know. They are kept as they are." };
+    const field = registry.control(entry, pick, (nv, { final }) => {
+      const target = path.length ? getIn(state, path) : state;
+      if (!isObj(target)) return;
+      for (const k of current) delete target[k];
+      const next = isObj(nv) ? nv : {};
+      Object.assign(target, next);
+      current = Object.keys(next);
+      emit();
+      if (final && current.some((k) => known.has(k))) render(); // a known key moved into the form
+    });
+    field.classList.add('sf-other-field');
+    return fold(path, `Other fields (${keys.length})`, [field], 'sf-other');
+  }
+
+  function object(node, path, opt) {
+    const box = el(opt.root ? 'div' : 'fieldset', { class: 'sf-object', 'data-path': pathStr(path) });
+    if (!opt.root) box.append(el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1] ?? '')) }));
+    if (node.required && !opt.root) box.classList.add('required');
+    if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
+    if (!opt.root) box.append(errorLine(path));
+    const known = new Set();
+    const parts = { basic: [], adv: [] };
+    fieldsInto(parts, node.fields, path, known);
+    box.append(...assemble(parts, path, known));
+    return box;
+  }
+
+  function oneOf(node, path, opt) {
+    const by = node.by;
+    const obj = (path.length ? getIn(state, path) : state) || {};
+    const cur = obj[by];
+    const variant = node.variants[cur];
+    const box = el(opt.root ? 'div' : 'fieldset', { class: 'sf-object sf-oneof', 'data-path': pathStr(path) });
+    if (!opt.root) box.append(el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1] ?? '')) }), errorLine(path));
+    const options = Object.entries(node.variants).map(([value, vs]) => ({ value, label: vs.label || value }));
+    if (cur === undefined) options.unshift({ value: '', label: 'Choose…' });
+    const field = registry.control({
+      kind: 'settings', name: pathStr([...path, by]), label: node.byLabel || by, type: 'select', default: null,
+      help: node.byHelp, options, level: 'basic',
+    }, cur === undefined ? '' : cur, (nv) => switchVariant(node, path, nv));
+    field.setAttribute('data-path', pathStr([...path, by]));
+    field.classList.add('required', 'sf-by');
+    const errLine = field.querySelector('.field-error');
+    fields.set(pathStr([...path, by]), { node: field, setError(msg) { errLine.textContent = msg || ''; errLine.hidden = !msg; field.classList.toggle('invalid', !!msg); } });
+    box.append(field);
+    // The variant's fields, then the common ones; one Advanced fold and one
+    // "Other fields" for both.
+    const known = new Set([by]);
+    const parts = { basic: [], adv: [] };
+    if (variant) fieldsInto(parts, variant.fields, path, known);
+    fieldsInto(parts, node.fields, path, known);
+    box.append(...assemble(parts, path, known));
+    return box;
+  }
+
+  function switchVariant(node, path, next) {
+    const obj = path.length ? getIn(state, path) : state;
+    if (!isObj(obj) || next === '') return;
+    const key = pathStr(path);
+    const saved = stash.get(key) || {};
+    const old = node.variants[obj[node.by]];
+    if (old) {
+      const mine = {};
+      for (const k of Object.keys(old.fields || {})) {
+        if (k in obj && !(k in (node.fields || {}))) {
+          mine[k] = obj[k];
+          delete obj[k];
+        }
+      }
+      saved[obj[node.by]] = mine;
+    }
+    obj[node.by] = next;
+    Object.assign(obj, saved[next] || {});
+    delete saved[next];
+    stash.set(key, saved);
+    render();
+    emit();
+  }
+
+  function rowButtons(onUp, onDown, onRemove, i, n) {
+    const b = (cls, text, label, fn, disabled) => el('button', { type: 'button', class: `sf-btn ${cls}`, text, 'aria-label': label, title: label, onclick: fn, disabled });
+    return el('div', { class: 'sf-row-tools' },
+      onUp ? b('sf-up', '↑', 'Move up', onUp, i === 0) : null,
+      onDown ? b('sf-down', '↓', 'Move down', onDown, i === n - 1) : null,
+      b('sf-remove', '✕', 'Remove', onRemove, false));
+  }
+
+  function list(node, path) {
+    const items = getIn(state, path);
+    const arr = Array.isArray(items) ? items : [];
+    const box = el('fieldset', { class: 'sf-list', 'data-path': pathStr(path) },
+      el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1])) }));
+    if (node.required) box.classList.add('required');
+    if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
+    box.append(errorLine(path));
+    const change = (fn) => () => {
+      const a = getIn(state, path);
+      const next = Array.isArray(a) ? a : [];
+      fn(next);
+      setIn(state, path, next);
+      render();
+      emit();
+    };
+    const rows = el('div', { class: 'sf-rows' });
+    arr.forEach((_, i) => {
+      const item = { ...node.item, label: `${node.item.label || 'Item'} ${i + 1}` };
+      rows.append(el('div', { class: 'sf-row', 'data-index': String(i) },
+        el('div', { class: 'sf-row-body' }, build(item, [...path, i], { inContainer: true, label: item.label })),
+        rowButtons(
+          change((a) => a.splice(i - 1, 2, a[i], a[i - 1])),
+          change((a) => a.splice(i, 2, a[i + 1], a[i])),
+          change((a) => a.splice(i, 1)), i, arr.length)));
+    });
+    if (!arr.length) rows.append(el('div', { class: 'sf-note sf-empty', text: 'None yet.' }));
+    box.append(rows, el('button', {
+      type: 'button', class: 'sf-btn sf-add', text: node.addLabel || 'Add', onclick: change((a) => a.push(blank(node.item))),
+    }));
+    return box;
+  }
+
+  function map(node, path) {
+    const obj = getIn(state, path);
+    const entries = Object.entries(isObj(obj) ? obj : {});
+    const box = el('fieldset', { class: 'sf-map', 'data-path': pathStr(path) },
+      el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1])) }));
+    if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
+    box.append(errorLine(path));
+    const keyLabel = node.keyLabel || 'Key';
+    /** Replace the object with `fn(entries)` (keeps key order), then re-render. */
+    const rebuild = (fn) => {
+      const next = Object.fromEntries(fn(Object.entries(getIn(state, path) || {})));
+      setIn(state, path, Object.keys(next).length ? next : undefined);
+      render();
+      emit();
+    };
+    const rows = el('div', { class: 'sf-rows' });
+    for (const [k] of entries) {
+      const keyInput = el('input', { type: 'text', class: 'sf-key field-text', value: k, 'aria-label': `${keyLabel} (${k})` });
+      const keyErr = el('div', { class: 'field-error', role: 'alert', hidden: true });
+      keyInput.addEventListener('change', () => {
+        const nk = keyInput.value.trim();
+        const taken = nk !== k && Object.prototype.hasOwnProperty.call(getIn(state, path) || {}, nk);
+        if (!nk || taken) {
+          keyErr.textContent = !nk ? `${keyLabel} can't be empty` : `${nk} is already used`;
+          keyErr.hidden = false;
+          return;
+        }
+        if (nk !== k) rebuild((es) => es.map(([ek, ev]) => [ek === k ? nk : ek, ev]));
+      });
+      const valueNode = build({ ...node.value, label: node.value.label || 'Value' }, [...path, k], { inContainer: true });
+      rows.append(el('div', { class: 'sf-row sf-map-row', 'data-key': k },
+        el('div', { class: 'sf-row-body' },
+          el('label', { class: 'field sf-key-field' }, el('span', { class: 'field-label', text: keyLabel }), keyInput, keyErr),
+          valueNode),
+        rowButtons(null, null, () => rebuild((es) => es.filter(([ek]) => ek !== k)), 0, 1)));
+    }
+    if (!entries.length) rows.append(el('div', { class: 'sf-note sf-empty', text: 'None yet.' }));
+    const newKey = el('input', { type: 'text', class: 'sf-new-key field-text', placeholder: keyLabel, 'aria-label': `New ${keyLabel.toLowerCase()}` });
+    const addErr = el('div', { class: 'field-error', role: 'alert', hidden: true });
+    const add = () => {
+      const k = newKey.value.trim();
+      const cur = getIn(state, path) || {};
+      if (!k || Object.prototype.hasOwnProperty.call(cur, k)) {
+        addErr.textContent = !k ? `Type a ${keyLabel.toLowerCase()} first` : `${k} is already used`;
+        addErr.hidden = false;
+        return;
+      }
+      rebuild((es) => [...es, [k, blank(node.value)]]);
+    };
+    newKey.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    box.append(rows, el('div', { class: 'sf-add-row' }, newKey, el('button', { type: 'button', class: 'sf-btn sf-add', text: 'Add', onclick: add })), addErr);
+    return box;
+  }
+
+  /** A plugin's OPTIONS as fields; JSON when the plugin or its node can't be listed. */
+  function pluginOptions(node, path) {
+    const parent = path.slice(0, -1);
+    const holder = (parent.length ? getIn(state, parent) : state) || {};
+    const name = holder[node.plugin];
+    const where = state.node ? `node ${state.node}` : 'this node';
+    const r = context.plugins ? context.plugins(state.node || '') : null;
+    if (isPromise(r)) return loading(node, path, r, `Loading the plugins of ${where}…`);
+    const note = (text) => {
+      const f = leaf({ type: 'json', label: node.label, help: node.help }, path, { label: node.label });
+      f.classList.add('sf-plugin-json');
+      f.append(el('div', { class: 'sf-note', text }));
+      return f;
+    };
+    if (!Array.isArray(r)) {
+      const why = isObj(r) && r.error ? `: ${r.error}` : '';
+      return note(`Couldn't list the plugins of ${where}${why}. Edit the options as JSON.`);
+    }
+    if (!name) return note('Pick a plugin to see its options.');
+    const plugin = r.find((x) => x && x.kind === name);
+    if (!plugin) return note(`No plugin "${name}" on ${where}. Edit the options as JSON.`);
+    const sub = optionsSchema(plugin.options);
+    const box = object({ ...sub, label: node.label || 'Options', help: node.help }, path, {});
+    box.classList.add('sf-plugin-options');
+    if (!Object.keys(sub.fields).length) box.append(el('div', { class: 'sf-note', text: 'This plugin has no options.' }));
+    return box;
+  }
+
+  // ---------------------------------------------------------------- API
+
+  function setErrors(details) {
+    for (const f of fields.values()) f.setError('');
+    const rest = [];
+    for (const d of Array.isArray(details) ? details : []) {
+      const msg = typeof d === 'string' ? d : JSON.stringify(d);
+      const p = errorPath(msg);
+      let target = null;
+      if (p) {
+        const segs = segments(p);
+        for (let n = segs.length; n > 0 && !target; n--) target = fields.get(joinSegs(segs.slice(0, n))) || null;
+      }
+      if (target) {
+        target.setError(msg);
+        for (let n = target.node; n && n !== root; n = n.parentNode) if (n.tagName === 'DETAILS') n.open = true;
+      } else {
+        rest.push(msg);
+      }
+    }
+    top.replaceChildren(...(rest.length ? [el('ul', {}, rest.map((m) => el('li', { text: m })))] : []));
+    top.hidden = !rest.length;
+    return rest;
+  }
+
+  render();
+  return {
+    el: root,
+    value: () => clone(state),
+    setValue(v) {
+      state = isObj(v) ? clone(v) : {};
+      stash.clear();
+      render();
+    },
+    setErrors,
+  };
+}

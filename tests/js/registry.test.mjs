@@ -249,6 +249,26 @@ test('control number: themeVars emit strings, settings emit numbers', () => {
   assert.match(s.error().textContent, /from 200 to 2000/);
 });
 
+test('control number: a settings number with no value and no default is an empty number input', () => {
+  const e = { kind: 'settings', name: 'limit', label: 'Limit', type: 'number', default: null, min: 1 };
+  const calls = [];
+  const field = R.control(e, undefined, (v, info) => calls.push([v, info.final]));
+  const num = field.querySelector('.field-number');
+  assert.ok(num, 'a number input, not the text fallback');
+  assert.equal(field.querySelector('.field-text'), null);
+  assert.equal(num.value, '');
+  num.value = '5';
+  fire(num, 'change');
+  assert.deepEqual(calls.pop(), [5, true]);
+  num.value = '';
+  fire(num, 'change');
+  assert.deepEqual(calls.pop(), [null, true]); // emptied: back to no value
+  num.value = '0';
+  fire(num, 'change');
+  assert.equal(calls.length, 0); // below min: error, no emit
+  assert.match(field.querySelector('.field-error').textContent, /from 1 to any/);
+});
+
 test('control select: options from the registry; unknown value kept', () => {
   const { q, calls } = make('--card-style', 'solid');
   const opts = q('.field-select').children.map((o) => o.value);

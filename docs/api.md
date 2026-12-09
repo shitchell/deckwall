@@ -28,7 +28,8 @@ Checked in this order:
      PIN, every non-GET endpoint (except `POST /api/login`, `POST /api/logout` and the
      kiosk's `POST /api/client/state` and `POST /api/client/event`, whose bodies are
      validated strictly), plus
-     `GET /api/secrets`, `GET /api/logs` and `GET /api/auth/tokens`, needs the `session`
+     `GET /api/secrets`, `GET /api/logs`, `GET /api/auth/tokens` and
+     `GET /api/nodes/{name}/plugins`, needs the `session`
      cookie or `Authorization: Bearer <api token>`. `GET /api/config` and
      `GET /api/config/settings` stay open but leave out `auth` when unauthenticated.
 - **Login throttling** is per client IP. Attempts are reserved before the PIN is hashed
@@ -94,6 +95,16 @@ built from it.
  "themeVars": {"--card-bg": {"label": "Card background", "group": "Cards", "type": "color",
                              "level": "basic", "default": "#1b2130", "help": "..."}},
  "settings": {"longPressMs": {"label": "Long-press time", "type": "number", "min": 200, ...}}}
+```
+
+`GET /api/schemas` → `{<kind>: <schema>}` from `spec/schemas/*.json`: how the settings
+page edits each config kind (today `sources`; format in `spec/schemas/README.md`).
+Public like the registry, `Cache-Control: public, max-age=300`. A schema only describes
+a form; validation stays with `PUT /api/config/{kind}/{id}`.
+```json
+{"sources": {"type": "oneOf", "by": "kind", "variants": {"http": {"label": "HTTP request",
+             "fields": {"request": {"type": "object", "fields": {"url": {"type": "string", ...}}}}}, ...},
+             "fields": {"every": {"type": "rule", ...}, "node": {"type": "node", ...}, ...}}}
 ```
 
 `GET /api/config/{kind}/{id}` → the object (404 if absent; 404 for an unknown kind; 400
@@ -335,6 +346,14 @@ resized and cached with ImageMagick when available; otherwise the original).
 **201** `{"name", "url"}`. The token goes to the reserved secret `_nodes.libre.token`.
 `DELETE /api/nodes/{name}` → `{"ok": true}` (404 if unknown).
 
+`GET /api/nodes/{name}/plugins` → the paired node's plugins, as its own
+`GET /api/plugins` lists them but without `file` and with option types normalised:
+`[{"kind", "options", "actions", "error"}]`. The home node asks with the node token
+(3 s timeout) and reuses the answer for 30 s (a failure for 10 s). **404** if the node
+isn't paired; **502** `{"error": "node libre unreachable: …"}` (or the node's HTTP error)
+when it can't be listed. Needs a session or API token under a PIN. The source form uses
+it to show a satellite plugin's options.
+
 Sources with `"node": "<name>"` run on that satellite via its `/run`. Discovery: UDP
 broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "name",
 "role", "port"}` every `settings.discovery.every`. The discovery socket binds to
@@ -360,7 +379,9 @@ token), else **403** `remote actions need the kiosk or a login`.
 
 ## Plugins and logs
 
-`GET /api/plugins` → `[{"kind", "options", "actions", "file", "error"}]`.
+`GET /api/plugins` → `[{"kind", "options", "actions", "file", "error"}]`. `options` is
+the plugin's `OPTIONS` in the registry vocabulary (`boolean` is reported as `bool`, and a
+select's plain-string `options` as `[{value, label}]`; see `docs/config.md` "Plugins").
 
 `GET /api/logs?lines=200` → `{"lines": ["2026-12-04 00:01:01,924 INFO app.server: ..."]}`
 (at most 5000 lines, from `DIR/logs/server.log`).

@@ -55,6 +55,12 @@ Shaun's list, verbatim, with notes on what already exists:
 - **Built:** `m365-unread` `what: calendar` (`range` day/week/month, `past` hide/show, `declined`), output `{value, label, range, today, start, end, count, items, days}` ([satellites.md](satellites.md#outlook-calendar)); focused-tap row details (Join/Open link, organizer, invitees, notes; long-press opens), a `breaks` template filter, accent-coloured links in card markdown, a new `calendar` view (month grid) and a table `empty` option ([config.md](config.md#calendar-cards)). See DECISIONS "Outlook calendar". E2E `tests/e2e/calendar.mjs`.
 - **To do on rollout:** (1) the plugin (`examples/satellite-work/plugins/m365.py`) on the `work` satellite (hot-reloaded); (2) a `calendar` source on `work` (`config/sources/calendar.json`: `{"what": "calendar", "range": "day", "past": "hide"}`, `every` 2m) and its copy on the tablet with `"node": "work"`; (3) deckwall with the `calendar` view and table `empty` on the K88; (4) the `today` card (the day `table` in config.md "Calendar cards") placed on the tablet's `work` dashboard; (5) a hand check: the meetings match Outlook, the one in progress is marked, an ended one leaves within 2 minutes, a focused tap shows the organizer, invitees and agenda, and its Join link (or a long-press) opens the Teams meeting (via `links.openIn`); check a real Outlook body's notes read cleanly (the Teams block cut off). Week/month cards later, if wanted (each needs its own source).
 
+**Graphical config** *(2026-12-08, branch `feat/graphical-config`, not merged or deployed yet)*
+- Shaun: "basically everywhere where i presently have to edit settings using only JSON, i'd like a graphical way to edit those settings :p" and "it won't be done until everything that currently requires modifying json is replaced with a graphical settings changer." Design: `docs/plans/2026-12-08-graphical-config-design.md`; DECISIONS "Graphical config: schema-driven forms replace JSON-only editing".
+- **Phase 1 done (foundation + sources):** schemas in `spec/schemas/` (format in its README), `GET /api/schemas`, the generic renderer `app/ui/js/schemaform.js`, Form / JSON tabs in the source editor (Save, Delete and Test from either tab; server errors on their fields), a schema for every source kind and common field, plugin `OPTIONS` normalised (`examples/satellite-work/plugins`, `docs/config.md` "Plugins"), and `GET /api/nodes/{name}/plugins` so a satellite-backed plugin source shows its plugin's options. E2E `tests/e2e/settings-forms.mjs` on both builds.
+- **Phase 1 stand-ins** (marked `"todo": "phase2"` in `spec/schemas/sources.json`): `every` (rule: a duration field, or JSON rules), the templated `request.url`, `request.headers` values, `cmd` and `path` (plain text), merge `sort` and the `actions` values (JSON).
+- **Next phases:** 2. shared editors (`rule`, `mergeRule`, `expr`, `template`, `action`, `gesture`, and the `icon`/`source`/`card`/`dashboard`/`node`/`plugin` pickers) and the rule-type settings (`cues.enabled`, `sourceEvery`, `menuIcon.style`, `gestures`, `theme`, `dashboard`); 3. cards (common fields plus a schema per view, `focused`, the cues form folded in); 4. dashboards, menus, webhooks, the `json` settings (`chrome`, `nodes`, `open.command`, `server.allowedHosts`), a theme's `css` and `preview`; 5. the audit (nothing requires JSON; full e2e; `config.md`, `USER-GUIDE.md`).
+
 **fps: no regression** *(closed 2026-12-07)*
 - The overlay read 11–20 fps on 2026-12-06, but only in readings taken around adb-over-Wi-Fi screenshots. Shaun watched it by eye on 2026-12-07: "frame rate seems solid :)". **Lesson:** don't read fps from `tablet/shot` screenshots; the capture itself drags the number down. Watch the overlay on the device.
 
@@ -165,7 +171,7 @@ Deduplicated from the final v0 review, the v0.1 cross-module review and the K88 
 
 **Deferred by design**
 - Drag-to-arrange layout editing.
-- Form-based card and source editors.
+- ~~Form-based card and source editors.~~ Superseded 2026-12-08 by the graphical config work (below).
 - Playlists, more transitions and a slideshow control strip.
 - Folder sync from satellites.
 

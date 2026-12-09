@@ -15,6 +15,9 @@
   capped at ``MAX_RESPONSE_BYTES`` (shared with ``app.sources.http``).
 - ``action_remote(node, src_id, name, args, item)`` POSTs
   ``/api/sources/<id>/actions/<name>`` the same way and returns the action's result.
+- ``plugins_remote(node)`` GETs the node's ``/api/plugins`` (short timeout, cached for
+  ``PLUGINS_TTL``, a failure for ``PLUGINS_FAIL_TTL``), so the settings page can show a
+  satellite plugin's options. File paths are dropped; option types are normalised.
 
 Store and secrets reads/writes are blocking: ``pair``/``unpair``/``status`` belong in an
 executor when called from the loop. ``start``/``stop``/``run_remote``/``action_remote`` are async.
@@ -22,6 +25,7 @@ executor when called from the loop. ``start``/``stop``/``run_remote``/``action_r
 
 import asyncio
 import concurrent.futures
+import copy
 import json
 import logging
 import socket
@@ -32,6 +36,7 @@ import urllib.parse
 import urllib.request
 
 from app.config import check_id, node_token_secret, parse_duration
+from app.plugins import normalize_options
 from app.sources import SourceError
 from app.sources.http import ERROR_BODY_CHARS, MAX_RESPONSE_BYTES
 
@@ -45,6 +50,9 @@ RUN_TIMEOUT = 60.0  # the scheduler applies the source's own (shorter) timeout
 MIN_OFFLINE_AFTER = 30.0
 MAX_DISCOVERED = 64  # discovered nodes remembered (oldest dropped first)
 RUN_WORKERS = 4  # threads for remote runs
+PLUGINS_TIMEOUT = 3.0  # listing a satellite's plugins (the settings page waits on it)
+PLUGINS_TTL = 30.0  # seconds a satellite's plugin list is reused
+PLUGINS_FAIL_TTL = 10.0  # seconds a failed listing is reused (an offline node)
 
 
 def _local_hostname():
@@ -101,6 +109,7 @@ class Nodes:
         self._transport = None
         self._task = None
         self._send_warned = False
+        self._plugins = {}  # paired name -> (expires, plugins list or SourceError)
 
     # --- identity / settings -------------------------------------------
 
@@ -142,6 +151,8 @@ class Nodes:
             raise ValueError("token must be a non-empty string")
         self.store.secrets.set(node_token_secret(name), token, reserved=True)
         self.store.patch_settings({"nodes": {name: {"url": url.rstrip("/")}}})
+        with self._lock:
+            self._plugins.pop(name, None)
         return {"name": name, "url": url.rstrip("/")}
 
     def unpair(self, name):
@@ -155,6 +166,7 @@ class Nodes:
         with self._lock:
             self._seen.pop(name, None)
             self._online.pop(name, None)
+            self._plugins.pop(name, None)
 
     # --- status ---------------------------------------------------------
 
@@ -402,6 +414,84 @@ class Nodes:
         path = self._source_path(src_id, "actions", name)
         result = await self._post(node, path, {"args": args or {}, "item": item})
         return result.get("result")
+
+    def _get_plugins_blocking(self, node):
+        """GET ``/api/plugins`` on ``node``: ``(kind, result)`` as ``_post_blocking``."""
+        info = self.paired().get(node)
+        if info is None:
+            raise SourceError("unknown node %r (not paired)" % node)
+        token = self.store.secrets.get(node_token_secret(node))
+        headers = {"Accept": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        req = urllib.request.Request(
+            info["url"].rstrip("/") + "/api/plugins", headers=headers, method="GET"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=PLUGINS_TIMEOUT) as resp:
+                body = resp.read(MAX_RESPONSE_BYTES + 1)
+        except urllib.error.HTTPError as e:
+            return "http", (e.code, _error_message(e.read(4096)))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            reason = getattr(e, "reason", e)
+            return "down", "node %s unreachable: %s" % (node, reason)
+        if len(body) > MAX_RESPONSE_BYTES:
+            return "http", (200, "node %s: response too large" % node)
+        try:
+            return "ok", json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return "http", (200, "node %s sent an invalid response" % node)
+
+    async def plugins_remote(self, node):
+        """The plugins of paired node ``node``, as ``GET /api/plugins`` lists them
+        there (without ``file``). Cached; raises ``SourceError`` when it can't list them.
+        """
+        now = self.clock()
+        with self._lock:
+            hit = self._plugins.get(node)
+        if hit is not None and hit[0] > now:
+            if isinstance(hit[1], SourceError):
+                raise hit[1]
+            return copy.deepcopy(hit[1])
+        loop = asyncio.get_running_loop()
+        try:
+            kind, result = await loop.run_in_executor(
+                self._pool, self._get_plugins_blocking, node
+            )
+        except SourceError:
+            raise  # not paired: nothing to cache
+        out = None
+        if kind == "down":
+            self.mark_failed(node)
+            err = SourceError(result)
+        else:
+            self.mark_seen(node)
+            if kind == "http":
+                err = SourceError("node %s: HTTP %d: %s" % ((node,) + tuple(result)))
+            elif not isinstance(result, list):
+                err = SourceError("node %s sent an invalid plugin list" % node)
+            else:
+                err = None
+                out = [
+                    {
+                        "kind": p.get("kind"),
+                        "options": normalize_options(
+                            p["options"] if isinstance(p.get("options"), dict) else {}
+                        ),
+                        "actions": p.get("actions") or [],
+                        "error": p.get("error"),
+                    }
+                    for p in result
+                    if isinstance(p, dict)
+                ]
+        with self._lock:
+            if err is not None:
+                self._plugins[node] = (now + PLUGINS_FAIL_TTL, err)
+            else:
+                self._plugins[node] = (now + PLUGINS_TTL, out)
+        if err is not None:
+            raise err
+        return copy.deepcopy(out)
 
     async def open_remote(self, node, url):
         """Ask paired node ``node`` to open ``url`` in its desktop browser."""

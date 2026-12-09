@@ -36,9 +36,16 @@ BASE_FIELDS = ["summary", "status", "assignee", "priority", "updated"]
 
 OPTIONS = {
     "jql": {"type": "string", "default": DEFAULT_JQL, "label": "JQL"},
-    "max": {"type": "number", "default": 20, "label": "Max issues (1-100)"},
+    "max": {
+        "type": "number",
+        "default": 20,
+        "min": 1,
+        "max": 100,
+        "step": 1,
+        "label": "Max issues",
+    },
     "total": {
-        "type": "boolean",
+        "type": "bool",
         "default": False,
         "label": "Return {items, total} with the full match count",
     },

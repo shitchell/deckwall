@@ -100,24 +100,43 @@ KIND = "m365-unread"
 
 OPTIONS = {
     "what": {
-        "type": "string",
+        "type": "select",
         "default": "mail",
-        "label": "mail, teams, all or calendar",
+        "label": "What",
+        "options": [
+            {"value": "mail", "label": "Mail"},
+            {"value": "teams", "label": "Teams"},
+            {"value": "all", "label": "Mail and Teams"},
+            {"value": "calendar", "label": "Calendar"},
+        ],
     },
     "max": {
         "type": "number",
         "default": 5,
-        "label": "Items to include (0-25; calendar: 0-500, default 200)",
+        "min": 0,
+        "max": 500,
+        "step": 1,
+        "label": "Items to include",
+        "help": "0-25; calendar: 0-500, default 200",
     },
     "range": {
-        "type": "string",
+        "type": "select",
         "default": "day",
-        "label": "Calendar: day, week (Mon-Sun) or month",
+        "label": "Calendar range",
+        "options": [
+            {"value": "day", "label": "Day"},
+            {"value": "week", "label": "Week (Mon-Sun)"},
+            {"value": "month", "label": "Month"},
+        ],
     },
     "past": {
-        "type": "string",
+        "type": "select",
         "default": "hide",
-        "label": "Calendar: hide meetings that have ended, or show them",
+        "label": "Calendar: meetings that have ended",
+        "options": [
+            {"value": "hide", "label": "Hide"},
+            {"value": "show", "label": "Show"},
+        ],
     },
     "declined": {
         "type": "bool",
@@ -138,21 +157,25 @@ OPTIONS = {
         "type": "string",
         "default": "~/.config/o365/tokens.json",
         "label": "o365 CLI token file",
+        "level": "advanced",
     },
     "config_file": {
         "type": "string",
         "default": "~/.config/o365/config",
         "label": "o365 CLI config (client_id, tenant)",
+        "level": "advanced",
     },
     "graph_url": {
         "type": "string",
         "default": "https://graph.microsoft.com",
         "label": "Graph base URL",
+        "level": "advanced",
     },
     "login_url": {
         "type": "string",
         "default": "https://login.microsoftonline.com",
         "label": "Login base URL",
+        "level": "advanced",
     },
 }
 

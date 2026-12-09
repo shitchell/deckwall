@@ -37,7 +37,14 @@ OPTIONS = {
         "default": "",
         "label": "Project (default: secret ado_project)",
     },
-    "max": {"type": "number", "default": 20, "label": "Max items (1-200)"},
+    "max": {
+        "type": "number",
+        "default": 20,
+        "min": 1,
+        "max": 200,
+        "step": 1,
+        "label": "Max items",
+    },
 }
 
 

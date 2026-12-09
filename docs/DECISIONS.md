@@ -26,7 +26,7 @@ Format of each entry:
 * **Source**: <doc §/commit>
 ```
 
-Contents: [Product and scope](#product-and-scope) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Confirmed by the user](#decisions-confirmed-by-the-user-2026-12-04)
+Contents: [Product and scope](#product-and-scope) · [Graphical config](#graphical-config-2026-12-08) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Confirmed by the user](#decisions-confirmed-by-the-user-2026-12-04)
 
 ---
 
@@ -73,7 +73,7 @@ Contents: [Product and scope](#product-and-scope) · [Architecture](#architectur
 * **Source**: design §7
 
 ### v0 scope: what was left out
-* **Status**: Deferred. The theme colour-picker UI was later delivered in v0.1 (theme editor).
+* **Status**: Deferred. The theme colour-picker UI was later delivered in v0.1 (theme editor). The form-based editors are superseded by [Graphical config: schema-driven forms](#graphical-config-schema-driven-forms-replace-json-only-editing) (2026-12-08).
 * **Decision**: These were out of scope for v0:
   - drag-to-arrange layout editing (layouts are edited as JSON);
   - form-based card and source editors;
@@ -1597,6 +1597,25 @@ drafting the design are in its decision record.
   - The observer acts only when the container's width changed since the last pass: hiding a column changes the table, not the container's width, so it can't feed back into a `ResizeObserver` loop; a height-only change (rows added) is covered by the after-render pass instead.
   - Toggling a class on the cells the render already holds (kept by column index) is cheaper than inline styles and leaves nothing to clean up on the next render, which builds a fresh table anyway.
 * **Source**: `app/ui/js/views/table.js` (`columnsToDrop`, `watchDrop`), `app/ui/css/base.css` (`.col-dropped`); `tests/js/views.test.mjs`, `tests/e2e/table-drop.mjs`; `docs/config.md` (the `table` row)
+
+## Graphical config (2026-12-08)
+
+### Graphical config: schema-driven forms replace JSON-only editing
+* **Status**: Accepted. Supersedes "form-based card and source editors" in [v0 scope: what was left out](#v0-scope-what-was-left-out) and STATUS "Deferred by design". Phase 1 (foundation and sources) built 2026-12-08; phases 2–5 to come.
+* **Context**: Every object kind (sources, cards, dashboards, menus, webhooks, a theme's `css`), the `rule` and `json` settings and the parts inside cards and sources could only be edited as JSON in `/settings`. Shaun asked:
+  > "can we look at one extra thing: easier graphical config modification for things :p basically everywhere where i presently have to edit settings using only JSON, i'd like a graphical way to edit those settings :p"
+
+  On order and preview:
+  > "idc order. i won't check it along the way unless you ask me to. in which case i'll check whatever you ask. whatever order you prefer, and it won't be done until everything that currently requires modifying json is replaced with a graphical settings changer."
+
+  > "save to see, but let's leave the door open for future live preview"
+* **Decision**:
+  - Every place that requires JSON gets a graphical editor; raw JSON stays as an explicit JSON tab, never the only way (decided by Shaun).
+  - Save to see, with the door left open for a live preview: the form keeps one plain object and emits a change on every edit (decided by Shaun).
+  - Architecture (decided by the orchestrator, Claude): a schema per object kind, source kind and view in `spec/schemas/*.json`, served at `GET /api/schemas`; one generic renderer (`app/ui/js/schemaform.js`: object, list, oneOf, map, showIf, levels) whose leaves are `registry.control()`; the schema format extends the registry entry; unknown keys are kept and shown as "Other fields"; Form / JSON tabs in step; the server's 422 details mapped onto fields; plugin `OPTIONS` normalised to the registry vocabulary, and a paired satellite's plugins listed through the home node (`GET /api/nodes/{name}/plugins`). Phase order: foundation and sources, shared editors (rules, templates, actions, pickers), cards, the rest, audit.
+* **Decided by**: Shaun (the goal, save-to-see and the open door for a preview); the orchestrator (Claude) for the architecture and phases, in `docs/plans/2026-12-08-graphical-config-design.md`.
+* **Rationale**: Shaun's, for the goal: the quotes above. Claude's, for the architecture: there are dozens of structures, and one renderer keeps them consistent; a new view or plugin gets a form by adding a schema (or `OPTIONS`), not UI code. Extending the registry entry reuses the one form-control factory and its checks, so a leaf behaves the same in a schema form as on the settings page. Keeping unknown keys and the JSON tab means a form can never lose data the schema doesn't describe yet. Validation stays in `app/config.py`, so the schemas describe forms only and can't drift into a second rule set.
+* **Source**: `docs/plans/2026-12-08-graphical-config-design.md`; Phase 1 on branch `feat/graphical-config`.
 
 ## Decisions confirmed by the user (2026-12-04)
 

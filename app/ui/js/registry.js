@@ -50,7 +50,9 @@
 //                to the new unit's range; a value that isn't number+unit (calc(),
 //                var()) gets input.field-text only
 //       blur     range + number, unit px (0-40)
-//       number   range (when min and max) + number + span.field-unit-label (unit)
+//       number   range (when min and max) + number + span.field-unit-label (unit);
+//                a settings value of null with a null default: an empty number input
+//                (emptied emits null)
 //       select   select.field-select (an unknown current value is kept as an extra option)
 //       font     select.field-select of option stacks + "Custom" + input.field-text
 //       bool     input[type=checkbox][role=switch].field-switch
@@ -460,6 +462,7 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
 
   function number(v) {
     const n = css ? toNumber(String(v ?? '')) : v;
+    if (!css && n === null && entry.default === null) return emptyNumber();
     if (!isNum(n)) return text(v);
     const has = entry.min != null && entry.max != null;
     const unitNode = entry.unit ? el('span', { class: 'field-unit-label', text: entry.unit }) : null;
@@ -470,6 +473,17 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
     on(num, 'change', () => num.value !== '' && emit(out(Number(num.value)), true));
     box.append(num);
     if (unitNode) box.append(unitNode);
+  }
+
+  // A settings number with no value and a null default: an empty number input that
+  // emits a number, or null when emptied again (schema forms' optional numbers).
+  function emptyNumber() {
+    const num = el('input', { type: 'number', id, class: 'field-number', value: '', step: String(entry.step || 'any') });
+    const read = () => (num.value === '' ? null : Number(num.value));
+    on(num, 'input', () => emit(read(), false));
+    on(num, 'change', () => emit(read(), true));
+    box.append(num);
+    if (entry.unit) box.append(el('span', { class: 'field-unit-label', text: entry.unit }));
   }
 
   function select(v) {

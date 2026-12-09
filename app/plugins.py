@@ -2,7 +2,8 @@
 
 A plugin module defines ``KIND`` (str), ``OPTIONS`` (dict), ``async def
 fetch(options, ctx)`` and optionally ``ACTIONS`` (name -> async fn(options,
-args, ctx)).
+args, ctx)). ``OPTIONS`` uses the registry's types (``docs/config.md`` "Plugins");
+``list()`` reports it through ``normalize_options()``, so ``boolean`` still works.
 
 Plugins are single files. ``_*.py`` files are ignored, and importing helper
 modules from the plugins dir is not supported in v0.
@@ -31,6 +32,41 @@ import traceback
 import types
 
 _counter = itertools.count(1)
+
+# OPTIONS ``type`` aliases -> the registry vocabulary (spec/registry.json): older plugins
+# wrote ``boolean`` and friends; the settings form only knows the registry's names.
+TYPE_ALIASES = {
+    "boolean": "bool",
+    "int": "number",
+    "integer": "number",
+    "float": "number",
+    "str": "string",
+    "text": "string",
+    "array": "list",
+    "enum": "select",
+    "object": "json",
+    "dict": "json",
+}
+
+
+def normalize_options(options):
+    """A copy of a plugin's ``OPTIONS`` in the registry vocabulary: type aliases
+    renamed (``boolean`` -> ``bool``) and plain-string ``options`` of a select made
+    ``[{value, label}]``. Anything else is kept as is (OPTIONS is documentation)."""
+    out = {}
+    for name, spec in (options or {}).items():
+        spec = copy.deepcopy(spec)
+        if isinstance(spec, dict):
+            t = spec.get("type")
+            if isinstance(t, str) and t in TYPE_ALIASES:
+                spec["type"] = TYPE_ALIASES[t]
+            if isinstance(spec.get("options"), list):
+                spec["options"] = [
+                    {"value": o, "label": str(o)} if not isinstance(o, dict) else o
+                    for o in spec["options"]
+                ]
+        out[name] = spec
+    return out
 
 
 class _ValidationError(Exception):
@@ -208,7 +244,9 @@ class PluginManager:
             out.append(
                 {
                     "kind": e.kind,
-                    "options": copy.deepcopy(getattr(m, "OPTIONS", {})) if m else {},
+                    "options": (
+                        normalize_options(getattr(m, "OPTIONS", {})) if m else {}
+                    ),
                     "actions": sorted(getattr(m, "ACTIONS", {})) if m else [],
                     "file": path,
                     "error": e.error,

@@ -741,6 +741,153 @@ main.albums:not([hidden]) {
   border: 0;
 }
 
+/* ---- object editors: Form / JSON tabs and schema forms (schemaform.js) ---- */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 4px 0 10px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.tabs .tab {
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  background: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+}
+
+.tabs .tab.active {
+  box-shadow: none;
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.tab-pane[hidden] {
+  display: none;
+}
+
+.sf-form fieldset {
+  min-width: 0;
+  margin: 8px 0;
+  padding: 4px 12px 8px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-s);
+}
+
+.sf-legend {
+  padding: 0 6px;
+  font-weight: 500;
+}
+
+.sf-form .required > .field-label::after,
+.sf-form .required > .sf-legend::after {
+  content: " *";
+  color: var(--accent);
+}
+
+.sf-form details {
+  margin: 8px 0;
+}
+
+.sf-form details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 6px 0;
+}
+
+.sf-errors {
+  margin-bottom: 8px;
+}
+
+.sf-note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.85rem;
+  margin-top: 4px;
+}
+
+.sf-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sf-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.sf-row + .sf-row {
+  border-top: 1px solid var(--outline);
+  padding-top: 6px;
+}
+
+.sf-row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sf-row-body > .field {
+  padding: 6px 0;
+}
+
+.sf-row-tools {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding-top: 8px;
+}
+
+button.sf-btn {
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+}
+
+button.sf-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+button.sf-add {
+  margin-top: 8px;
+}
+
+.sf-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sf-add-row .sf-new-key {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.sf-add-row button.sf-add {
+  margin-top: 0;
+}
+
+.sf-key-field {
+  padding: 6px 0;
+}
+
+.sf-key-field .sf-key {
+  width: 100%;
+}
+
+button.sf-mode {
+  padding: 6px 12px;
+}
+
+.sf-rule + .field,
+.field + .sf-rule,
+.sf-rule + .sf-rule {
+  border-top: 1px solid var(--outline);
+}
+
 /* ---- narrow: portrait tablet and phone. The rail becomes a top tab bar. ---- */
 
 @media (max-width: 900px) {
@@ -825,6 +972,20 @@ main.albums:not([hidden]) {
 }
 
 @media (max-width: 600px) {
+  .sf-form fieldset {
+    padding: 4px 8px 8px;
+  }
+
+  .sf-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sf-row-tools {
+    justify-content: flex-end;
+    padding-top: 0;
+  }
+
   .field {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "label" "help" "input" "why" "error";

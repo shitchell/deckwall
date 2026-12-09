@@ -45,7 +45,14 @@ OPTIONS = {
         "default": "",
         "label": "Project (default: secret ado_project)",
     },
-    "max": {"type": "number", "default": 10, "label": "Max builds (1-100)"},
+    "max": {
+        "type": "number",
+        "default": 10,
+        "min": 1,
+        "max": 100,
+        "step": 1,
+        "label": "Max builds",
+    },
 }
 
 

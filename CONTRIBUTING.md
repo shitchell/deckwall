@@ -65,6 +65,7 @@ app/                      server package (neutral name; never "deckwall")
   registry.py             spec/registry.json helpers (load, validate_theme_vars, validate_settings)
   expr.py rules.py template.py pick.py
   events.py scheduler.py screen.py albums.py nodes.py webhooks.py auth.py plugins.py
+  schemas.py              spec/schemas/*.json loader + structural check (GET /api/schemas)
   sources/                one module per kind + actions.py; __init__.py = KINDS, run_source, redaction
   themes/*.json           built-in presets (read-only)
   ui/                     index.html settings.html albums.html
@@ -73,7 +74,8 @@ app/                      server package (neutral name; never "deckwall")
     js/views/             one module per view + index.js (the registry of views)
 bin/deckwall              CLI shim (PYTHONPATH=repo, exec python -m app)
 bin/deckwall-browser      standalone $BROWSER for satellites' open.command (stdlib python3, not part of app/)
-spec/                     expr.md, sort.md, registry.json, *-vectors.json (shared py/js test vectors)
+spec/                     expr.md, sort.md, registry.json, *-vectors.json (shared py/js test vectors),
+                          schemas/ (one form schema per config kind; format in schemas/README.md)
 examples/demo/            demo data dir; examples/satellite-work/ (Jira/ADO plugins)
 scripts/                  test, serve-demo, deploy
 tests/                    test_*.py (unittest), js/*.test.mjs (node --test, fakedom.mjs), e2e/*.mjs (playwright)
@@ -88,7 +90,7 @@ docs/                     user + reference docs, DECISIONS.md, STATUS.md, plans/
 | **Chromium 106** (`app/ui/`) | The K88's WebView. Forbidden: CSS nesting, `color-mix()`, `dvh`/`svh`/`lvh`, the Popover API, `:has()` in critical paths, View Transitions, `toSorted`/`toReversed`/`with`, `Object.groupBy`. Allowed: ES modules, `?.`, `??`, Grid, custom properties, `aspect-ratio`, `inset`, `<dialog>`, Pointer Events, EventSource, `backdrop-filter`. |
 | **No build step, no dependencies, no web fonts** | Native ES modules served as files; CSS-only effects; respect `prefers-reduced-motion`. "keep it lightweight for better performance on a wider range of devices" (DECISIONS). |
 | **Naming rule** | "deckwall" only in human-facing strings, docs, `bin/deckwall`, `DECKWALL_*` env vars and config. Code identifiers, the package, cookies, wire event names and file formats stay neutral, so a rename is a mechanical grep. Single exception: `DISCOVERY_TAG = "deckwall-node"` in `app/nodes.py`. |
-| **DRY** | One implementation per behaviour. The CLI and the settings UI are **API clients**, never callers of server internals. Shared languages are tested against one vector file each. Form controls come from one factory (`registry.control()`). |
+| **DRY** | One implementation per behaviour. The CLI and the settings UI are **API clients**, never callers of server internals. Shared languages are tested against one vector file each. Form controls come from one factory (`registry.control()`); object editors from one renderer (`schemaform.js`) over `spec/schemas/`. |
 | **Registry rule** | Every `--*` CSS variable and every `DEFAULT_SETTINGS` key has an entry in `spec/registry.json`, with a matching default. See [adding a variable or setting](#a-theme-variable-or-a-setting). |
 | **Device quirk: no 3-stop gradients** | The K88's GPU (Adreno 405, WebView 106) draws any gradient with **exactly 3 colour stops** wrong: the first segment comes out in the middle colour. The implicitly padded `c 0, transparent 45%` counts as 3 stops. Use 2, or 4 or more. `tests/test_themes.py` rejects 3-stop gradients in built-in themes. |
 
@@ -131,12 +133,12 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 13 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 14 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has thirteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has fourteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -149,6 +151,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `calendar.mjs` checks the Outlook calendar cards on the plugin's `what: calendar` shape, at the K88's portrait and landscape sizes: a day `table` (time order, the in-progress meeting marked, a focused tap expanding the meeting's organizer, invitees and notes, the detail's link and a long-press opening it, no notes with previews off, the `empty` text), a week `stack` (one section per day, empty days with their text), and a month `calendar` (4–6 rows of 7, today ringed, `+2` over `maxPerDay`, a tap on a meeting line resolving to that meeting, nothing sticking out of a cell).
   - `overflow-fade.mjs` checks the overflow fade: a long card's body fades at the bottom until scrolled to the end, a short one never does, a `logtail` fades its own scroller, `--fade-size: 0` turns it off, and new short data removes it.
   - `edit-layout.mjs` checks layout edit mode on a fine `[32, 128]` grid with real touch: rows never collapse and every card stays on screen, a ✥ drag drops where the card's top-left is (with a snap preview), a resize edge stops at a neighbour instead of jumping back, and spacing cards by margins left a `[20, 12]` layout's rects unchanged.
+  - `settings-forms.mjs` checks the schema-driven source form: building an `http` source with the form only, the Form / JSON tabs in step (and invalid JSON blocking the form), save and reload, Test, a plugin's OPTIONS as fields (and JSON with a note when the plugin's satellite is offline), unknown keys kept, a 422 shown on its field, and the K88's 601 px portrait width.
   - `magnify.mjs` checks card `focus`: a `magnify` card (tapped or focused over the API) is centred, keeps its shape and layout, and fits the focus box (zoom and fullscreen, and again after a rotation); `focus: false` doesn't focus; `expand` is unchanged.
 
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
@@ -177,7 +180,8 @@ These keep the Python and JS implementations in step. Both test suites load the 
 2. Register the kind in `KINDS` in `app/sources/__init__.py` as `(module, templated_field_or_None)`. The templated field is rendered with secrets before every fetch.
 3. Add it to `SOURCE_KINDS` and the kind-specific checks in `validate()` (`app/config.py`).
 4. Write tests in `tests/test_sources.py`, against a local stub server.
-5. Document it in `docs/config.md` → Sources.
+5. Add a variant for it to `spec/schemas/sources.json`, so the settings form can edit it.
+6. Document it in `docs/config.md` → Sources.
 
 Prefer a **plugin** unless the kind is generic enough for every install.
 
@@ -186,7 +190,7 @@ Create one Python 3.8 file in `DATA/plugins/`. Examples are in `examples/demo/pl
 
 ```python
 KIND = "my-kind"                                   # required, unique; one KIND per file
-OPTIONS = {"q": {"type": "string", "default": "", "label": "Query"}}   # documents the options (not enforced)
+OPTIONS = {"q": {"type": "string", "default": "", "label": "Query"}}   # the settings form's fields (not enforced; types: docs/config.md "Plugins")
 async def fetch(options, ctx):                     # required; options arrive rendered, apply defaults yourself
     return await ctx.http_json("https://…", headers={"Authorization": "Bearer " + ctx.secrets("tok")})
 ACTIONS = {"ack": ack}                             # optional: async def ack(options, args, ctx)

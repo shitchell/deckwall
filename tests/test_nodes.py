@@ -25,9 +25,21 @@ class StubSatellite:
         self.calls = []
         self.bodies = []
         self.reply = (200, {"value": 7, "at": 1.0, "state": "ok", "error": None})
+        self.gets = []
+        self.get_reply = (200, [])
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                stub.gets.append((self.path, self.headers.get("Authorization")))
+                status, body = stub.get_reply
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 stub.bodies.append(json.loads(self.rfile.read(n) or b"null"))
@@ -118,6 +130,81 @@ class NodesTest(unittest.TestCase):
         asyncio.run(self.nodes.run_remote("libre", "jira"))
         asyncio.run(self.nodes.run_remote("libre", "jira", {"jql": "project = X"}))
         self.assertEqual(stub.bodies, [{}, {"options": {"jql": "project = X"}}])
+
+    def test_plugins_remote_lists_a_satellites_plugins_cached(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        stub.get_reply = (
+            200,
+            [
+                {
+                    "kind": "jira",
+                    "options": {"total": {"type": "boolean", "default": False}},
+                    "actions": [],
+                    "file": "/home/someone/plugins/jira.py",
+                    "error": None,
+                }
+            ],
+        )
+        self.nodes.pair("libre", stub.url, "secret-token")
+        got = asyncio.run(self.nodes.plugins_remote("libre"))
+        self.assertEqual(
+            got,
+            [
+                {
+                    "kind": "jira",
+                    "options": {"total": {"type": "bool", "default": False}},
+                    "actions": [],
+                    "error": None,
+                }
+            ],
+        )
+        self.assertEqual(stub.gets, [("/api/plugins", "Bearer secret-token")])
+        self.assertEqual(self.events(), [("node.online", "libre")])
+        asyncio.run(self.nodes.plugins_remote("libre"))
+        self.assertEqual(len(stub.gets), 1)  # cached
+        self.clock.t += nodes_mod.PLUGINS_TTL + 1
+        asyncio.run(self.nodes.plugins_remote("libre"))
+        self.assertEqual(len(stub.gets), 2)
+
+    def test_plugins_remote_offline_and_errors(self):
+        stub = StubSatellite()
+        url = stub.url
+        stub.close()
+        self.nodes.pair("libre", url, "secret-token")
+        with self.assertRaises(SourceError) as cm:
+            asyncio.run(self.nodes.plugins_remote("libre"))
+        self.assertIn("unreachable", str(cm.exception))
+        self.assertNotIn("secret-token", str(cm.exception))
+        with self.assertRaises(SourceError):
+            asyncio.run(self.nodes.plugins_remote("ghost"))
+        bad = StubSatellite()
+        self.addCleanup(bad.close)
+        bad.get_reply = (200, {"not": "a list"})
+        self.nodes.pair("bad", bad.url, "t")
+        with self.assertRaises(SourceError) as cm:
+            asyncio.run(self.nodes.plugins_remote("bad"))
+        self.assertIn("invalid", str(cm.exception))
+        denied = StubSatellite()
+        self.addCleanup(denied.close)
+        denied.get_reply = (401, {"error": "node token required"})
+        self.nodes.pair("denied", denied.url, "t")
+        with self.assertRaises(SourceError) as cm:
+            asyncio.run(self.nodes.plugins_remote("denied"))
+        self.assertIn("401", str(cm.exception))
+
+    def test_plugins_remote_caches_a_failure_briefly(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        stub.get_reply = (500, {"error": "boom"})
+        self.nodes.pair("libre", stub.url, "t")
+        for _ in range(2):
+            with self.assertRaises(SourceError):
+                asyncio.run(self.nodes.plugins_remote("libre"))
+        self.assertEqual(len(stub.gets), 1)
+        self.clock.t += nodes_mod.PLUGINS_FAIL_TTL + 1
+        stub.get_reply = (200, [])
+        self.assertEqual(asyncio.run(self.nodes.plugins_remote("libre")), [])
 
     def test_pair_validation(self):
         for args in (
