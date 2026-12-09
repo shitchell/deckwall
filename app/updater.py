@@ -1143,6 +1143,23 @@ class Updater:
         rb = st["rollback"]
         return not (rb and rb.get("version") == st["latest"])  # never re-try a bad one
 
+    def auto_apply_due(self):
+        """True when the loop should install now: ``should_apply()``, except right after
+        an automatic install of the same release failed; that waits for a newer check
+        (scheduled or manual), so a failing install isn't retried every loop pass."""
+        if not self.should_apply():
+            return False
+        failed = getattr(self, "_auto_failed", None)
+        return failed != (self.status()["latest"], self.state.get("last_check"))
+
+    def auto_apply(self):
+        """``apply()`` for the loop, remembering a failure (see ``auto_apply_due``)."""
+        try:
+            return self.apply()
+        except Exception:
+            self._auto_failed = (self.status()["latest"], self.state.get("last_check"))
+            raise
+
     async def run(
         self, executor_run, first_after=FIRST_CHECK_AFTER, healthy_after=None
     ):
@@ -1163,17 +1180,17 @@ class Updater:
                 if not healthy and loop.time() - started >= healthy_after:
                     healthy = True
                     await executor_run(self.mark_healthy)
+                ready = loop.time() - started >= first_after
                 wait = self.due()
-                if (
-                    wait is not None
-                    and wait <= 0
-                    and loop.time() - started >= first_after
-                ):
+                if ready and wait is not None and wait <= 0:
                     await executor_run(self.check)
-                    if self.should_apply():
-                        await executor_run(self.apply)
-                        self.request_exit(EXIT_UPDATED)
-                        return
+                # Not only after a scheduled check: a manual "Check now" records the
+                # release and resets the schedule, and auto mode should still install
+                # it promptly (should_apply is cheap: it reads the known status).
+                if ready and self.auto_apply_due():
+                    await executor_run(self.auto_apply)
+                    self.request_exit(EXIT_UPDATED)
+                    return
             except asyncio.CancelledError:
                 raise
             except Exception:

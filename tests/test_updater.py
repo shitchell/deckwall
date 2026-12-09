@@ -936,6 +936,38 @@ class TestUpdater(Tmp):
         self.assertEqual(self.exits, [updater.EXIT_UPDATED])
         self.assertEqual(updater.read_version(self.root), "1.1.0")
 
+    def test_background_loop_applies_a_release_found_by_a_manual_check(self):
+        # A manual "Check now" records the newer release and resets the schedule
+        # (due() is ~every away). Auto mode must still install it promptly, not at
+        # the next scheduled check: found live on 2026-12-09, when the nodes checked a
+        # minute before v0.4.0 was published, then a manual check found it.
+        self.publish()
+        u = self.updater()
+        self.assertTrue(u.check()["available"])
+        self.assertGreater(u.due(), 60)
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            run = lambda fn: loop.run_in_executor(None, fn)
+            await asyncio.wait_for(u.run(run, first_after=0, healthy_after=0), 10)
+
+        asyncio.run(go())
+        self.assertEqual(self.exits, [updater.EXIT_UPDATED])
+        self.assertEqual(updater.read_version(self.root), "1.1.0")
+
+    def test_a_failed_auto_install_is_not_retried_until_a_newer_check(self):
+        # Installing whenever a release is known must not turn a failing install into a
+        # 30 s download loop: after a failed auto install, wait for the next check.
+        self.publish(sha="0" * 64)  # checksum mismatch: the install fails
+        u = self.updater()
+        u.check()
+        self.assertTrue(u.auto_apply_due())
+        with self.assertRaises(UpdateError):
+            u.auto_apply()
+        self.assertFalse(u.auto_apply_due())  # same release, same check: wait
+        u.state["last_check"] = (u.state.get("last_check") or 0) + 1  # a newer check
+        self.assertTrue(u.auto_apply_due())
+
 
 # --------------------------------------------------------------------- rollback
 
