@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.0 (2026-12-09)
+
+### Features
+
+- **settings:** graphical dashboards, menus, webhooks, themes and the remaining JSON settings (a878203)
+
+### Fixes
+
+- **settings:** phase 4 review findings (adb26b3)
+
 ## v0.6.0 (2026-12-09)
 
 ### Features
