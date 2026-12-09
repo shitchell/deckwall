@@ -24,6 +24,7 @@
 import { getJSON, send } from './api.js';
 import * as registry from './registry.js';
 import { schemaForm, schemaField } from './schemaform.js';
+import { overlayBody } from './themebody.js';
 import { explain, matching, resolve_value } from './rules.js';
 import { store } from './store.js';
 import { createPlayer } from './cues/sound.js';
@@ -329,7 +330,7 @@ function kindPanel(kind) {
       const go = () => {
         selected[kind] = id;
         sec.querySelectorAll('.ids button').forEach((b) => b.classList.toggle('active', b.dataset.id === id));
-        open = {};
+        open = { stored: Object.prototype.hasOwnProperty.call(objs, id) }; // saved before (not New)
         editor.replaceChildren(...objEditor(kind, id, obj, sec, ctx && ctx(id), open));
       };
       // Unsaved edits: ask in the page (an Android WebView may not show confirm()).
@@ -409,8 +410,30 @@ const KIND_CONTEXT = {
     showDashboard: (dash) => apiSend('POST', '/api/screen', { dashboard: dash }).then(
       () => flash(`${dash} is on the screen (held for a while); long-press a card there to move or resize it`),
       (err) => flash(`Not shown: ${err.message || err}`, true)),
+    // The dashboard page shows the screen's dashboard: put this one there, then go.
+    openDashboard: (dash) => apiSend('POST', '/api/screen', { dashboard: dash }).then(
+      () => { location.href = '/'; },
+      (err) => flash(`Not opened: ${err.message || err}`, true)),
   }),
 };
+
+/**
+ * The body a form save sends for `kind`. A dashboard keeps the layouts the server has
+ * now (`server`: its current copy, or null when new): the form shows layouts but never
+ * edits them, and edit mode on a screen may have saved new ones since the form loaded.
+ * A theme overlay (`loaded` has `preset`) is saved as its differences from the preset
+ * (theme-editor.js overlayBody), so the merged built-in is never frozen into the file.
+ */
+export function kindBody(kind, value, { server = null, loaded = null } = {}) {
+  if (kind === 'dashboards' && server) {
+    const out = { ...value };
+    if (server.layouts === undefined) delete out.layouts;
+    else out.layouts = server.layouts;
+    return out;
+  }
+  if (kind === 'themes' && isObj(loaded?.preset)) return overlayBody(value, loaded.preset);
+  return value;
+}
 
 const editorTab = {}; // kind -> 'form' | 'json', the tab last used (kept across reloads)
 
@@ -454,6 +477,13 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
   const jsonError = h('div', { class: 'errors json-error', role: 'alert' });
   if (schema) {
     const ctx = { ...(context || {}) };
+    // Leaving the page from inside the form (the dashboard link) asks first when unsaved.
+    ctx.confirmLeave = (go) => (handle.dirty?.()
+      ? handle.ask(`Leave with unsaved changes to ${id}?`, [
+        { label: 'Leave', run: go, primary: true, cls: 'ask-discard' },
+        { label: 'Keep editing', cls: 'ask-keep' },
+      ])
+      : go());
     if (kind === 'cards') {
       // The "now" marks and template previews see the edited card's context (its data).
       // One context per edit, shared by every mark and preview (not one per widget).
@@ -515,10 +545,18 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     showErrors(errors, form && details && tab === 'form' ? null : err);
   };
   const save = async () => {
-    const data = body();
+    let data = body();
     if (data === undefined) return;
     try {
+      if (tab === 'form') {
+        // Layouts edited on a screen meanwhile win (the form never edits them).
+        const server = kind === 'dashboards' && handle.stored
+          ? await apiGet(`/api/config/dashboards/${encodeURIComponent(id)}`).catch((e) => { if (e?.status === 404) return null; throw e; })
+          : null;
+        data = kindBody(kind, data, { server, loaded: obj });
+      }
       const r = await apiSend('PUT', `/api/config/${kind}/${encodeURIComponent(id)}`, data);
+      handle.stored = true;
       showErrors(errors, null);
       form?.setErrors([]);
       flash(r.warnings?.length ? `saved with warnings: ${r.warnings.join('; ')}` : `${id} saved`, !!r.warnings?.length);

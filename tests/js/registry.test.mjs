@@ -93,7 +93,11 @@ test('a rule or json entry\'s schema names a type the schema form renders (twin 
   const withSchema = R.entries('settings').filter((e) => e.schema);
   assert.ok(withSchema.length >= 10);
   // Graphical config: no rule or json setting is left without a form.
-  for (const e of R.entries('settings')) if (['rule', 'json'].includes(e.type)) assert.ok(e.schema, `${e.name} has no schema`);
+  for (const e of R.entries('settings')) {
+    if (!['rule', 'json'].includes(e.type)) continue;
+    assert.ok(e.schema, `${e.name} has no schema`);
+    assert.notEqual(e.schema.type, 'json', `${e.name}: its schema is just JSON`);
+  }
   for (const e of withSchema) {
     assert.ok(['rule', 'json'].includes(e.type), e.name);
     assert.ok(TYPES.includes(e.schema.type), `${e.name}: ${e.schema.type}`);

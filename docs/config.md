@@ -126,8 +126,14 @@ are listed with a Remove button. Opening another object with unsaved edits asks 
   the editor, for a later live preview.
 
 **Sources:** a command's **Command** is **Text** (run by the shell) or **Program and
-arguments** (one template per row, run without a shell); an http source's (or a request
-action's) **Body** is None, **Text** (sent as is) or **JSON** (an object or list).
+arguments** (one template per row, run without a shell). Switching never changes what
+runs: arguments become shell-quoted text, and text the shell would do more with than
+split on spaces (quotes, pipes, `$`, globs, a heredoc) becomes `sh -c "…"`. An http
+source's (or a request action's) **Body** is None, **Text** (sent as is) or **JSON** (an
+object or list); text that isn't JSON stays as typed in the JSON box and blocks Save.
+Both remember the other mode's value, so switching back restores it. A request action
+also has its **Request timeout**. A `set` action's values each pick **Text**, **Number**,
+**On / off** or **JSON** (only objects and lists need JSON).
 
 **Dashboards** (Dashboards → Advanced → Dashboards): Title, **Cards** (card pickers in
 order, with add, remove, up and down), Theme (a picker; empty = the settings' theme) and
@@ -146,7 +152,7 @@ each result, with `entry` in its Label and Do. **Remove** takes the `from` out. 
 
 **Webhooks** (System → Advanced → Webhooks): URL (a template), **When** (checked as you
 type, with **Add a condition…** listing the event types; the server also refuses a bad
-`when` on save), Method, Headers (templates), **Body** (the default `{"event": …}`,
+`when` on save, unless the webhook is disabled), Method, Headers (templates), **Body** (the default `{"event": …}`,
 **Text**: a template sent as text, previewed against a sample event, or **JSON**: an
 object or list sent as JSON, whose strings are templates) and Enabled.
 
@@ -1163,7 +1169,8 @@ Forward matching bus events to HTTP endpoints:
 
 `url`, `headers` and `body` (default `{"event": event}`) are templates with `{event}`
 and secrets. `when` is an [expression](#rules-and-when) over the event (empty or unset:
-every event); a save with a `when` that doesn't parse is refused (`when: …`). Object bodies go as JSON, strings as `text/plain`. No retries; repeated
+every event); a save with a `when` that doesn't parse is refused (`when: …`), except while
+`enabled` is `false` (it is checked again when the webhook starts). Object bodies go as JSON, strings as `text/plain`. No retries; repeated
 failures pause the webhook (1 s doubling to 10 min). Event types: `source.changed`,
 `source.error`, `action.done`, `action.failed`, `card.tap`, `screen.changed`,
 `show.dismissed`, `config.changed`, `album.added`, `album.removed`, `client.state`,

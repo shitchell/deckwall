@@ -212,6 +212,8 @@ def overlay_theme(preset, user):
     bare = {"label": preset.get("label"), "vars": dict(preset.get("vars") or {})}
     if isinstance(preset.get("css"), str):
         bare["css"] = preset["css"]
+    if "preview" in preset:
+        bare["preview"] = copy.deepcopy(preset["preview"])
     # ``preset``: the bare built-in, so an editor can PUT only the user's changes.
     out.update(builtin=False, base=preset["id"], preset=bare)
     return out
@@ -554,12 +556,14 @@ def _validate_webhook(obj, errors):
     _opt_type(obj, "headers", dict, "an object", errors)
     _opt_type(obj, "enabled", bool, "a boolean", errors)
     # Parsed here (as cues rules are), so a bad `when` is refused on save, naming the
-    # field, instead of the webhook being skipped at start (webhooks.py).
+    # field, instead of the webhook being skipped at start (webhooks.py). Not while the
+    # webhook is disabled, so it can still be switched off; webhooks.py checks it again
+    # whenever it starts one.
     when = obj.get("when")
     if when is not None:
         if not isinstance(when, str):
             errors.append("when must be a string")
-        elif when:
+        elif when and obj.get("enabled", True) is not False:
             try:
                 _expr.parse(when)
             except _expr.ExprError as e:

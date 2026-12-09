@@ -138,6 +138,14 @@ test('overlayBody keeps only what differs from the preset', () => {
   assert.equal('css' in overlayBody({ ...merged, css: '.p{}' }, preset), false);
 });
 
+test("overlayBody keeps the theme form's other keys only where they differ from the preset (preview); never the served ones", () => {
+  const preset = { label: 'Midnight', vars: { '--bg': '#000' }, preview: { bg: '#000', card: '#111', accent: '#5af' } };
+  const served = { id: 'midnight', label: 'Midnight', vars: { '--bg': '#000' }, preview: { ...preset.preview }, builtin: false, base: 'midnight', preset };
+  assert.deepEqual(overlayBody(served, preset), { id: 'midnight', vars: {} }, 'an untouched overlay stores nothing of the preset');
+  const edited = { ...served, preview: { ...preset.preview, accent: '#f80' }, note: 'mine' };
+  assert.deepEqual(overlayBody(edited, preset), { id: 'midnight', vars: {}, preview: { bg: '#000', card: '#111', accent: '#f80' }, note: 'mine' });
+});
+
 test('an edit made while the PUT is in flight stays dirty after markSaved(sent)', () => {
   const d = createDraft(midnight);
   d.set('--card-bg', '#111111');

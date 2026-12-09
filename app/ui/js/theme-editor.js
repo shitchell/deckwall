@@ -20,6 +20,7 @@
 //   bare preset as `preset` on the overlay; otherwise the whole theme.
 // No canvas, no libraries, no prompt()/confirm() (Android WebViews may not show them).
 import * as settingsMod from './settings.js';
+import { overlayBody } from './themebody.js';
 import * as registry from './registry.js';
 import { store } from './store.js';
 
@@ -103,22 +104,7 @@ export function createDraft(theme) {
   };
 }
 
-/**
- * The PUT body for an overlay (a user file with a preset's id, `base` set): only what
- * differs from the bare `preset` (vars, label; css minus the preset's own css, which
- * the server prepends), so preset values never get frozen into the user file.
- */
-export function overlayBody(theme, preset) {
-  const pv = preset.vars || {};
-  const body = { id: theme.id, vars: {} };
-  for (const [k, v] of Object.entries(theme.vars || {})) if (pv[k] !== v) body.vars[k] = v;
-  if (theme.label && theme.label !== (preset.label || preset.id)) body.label = theme.label;
-  let css = typeof theme.css === 'string' ? theme.css : '';
-  const pcss = typeof preset.css === 'string' ? preset.css : '';
-  if (pcss && css.startsWith(pcss)) css = css.slice(pcss.length).replace(/^\n/, '');
-  if (css) body.css = css;
-  return body;
-}
+export { overlayBody }; // (themebody.js: shared with the settings page's theme form)
 
 /** Inline custom properties for a preview root: every registry default, then the theme's. */
 export function scopeVars(vars) {

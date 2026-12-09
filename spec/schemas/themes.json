@@ -9,7 +9,7 @@
       "type": "themeVars",
       "label": "Variables",
       "required": true,
-      "help": "Theme variables (--bg, --accent, …), each with its own control. An overlay of a built-in lists only what it changes."
+      "help": "Theme variables (--bg, --accent, …), each with its own control. A built-in you have changed shows with the built-in's variables merged in; Save stores only what differs from the built-in."
     },
     "css": {
       "type": "code",

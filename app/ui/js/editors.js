@@ -696,7 +696,7 @@ export const OBJECT_ACTIONS = {
   set: {
     label: 'Set ui keys', blank: { set: {} },
     fields: {
-      set: { type: 'map', label: 'Keys', keyLabel: 'ui key', value: { type: 'json', label: 'Value' } },
+      set: { type: 'map', label: 'Keys', keyLabel: 'ui key', value: { type: 'anyValue', label: 'Value' } },
       for: { type: 'duration', label: 'For', placeholder: 'until changed', help: 'Revert after this long (5s, 1m).' },
     },
   },
@@ -807,10 +807,11 @@ export const SOURCE_ACTIONS = {
   request: {
     key: 'url', label: 'HTTP request', blank: { method: 'POST', url: '' },
     fields: {
-      method: { type: 'select', label: 'Method', default: 'GET', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ value: m, label: m })) },
+      method: { type: 'select', label: 'Method', default: 'GET', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].map((m) => ({ value: m, label: m })) },
       url: { type: 'template', label: 'URL', required: true, keep: true, placeholder: 'https://ci.example/{{args.id}}/approve' },
       headers: { type: 'map', label: 'Headers', keyLabel: 'Header', value: { type: 'template', label: 'Value', help: 'e.g. Bearer {{secret:ci}}' } },
       body: { type: 'textOrJson', label: 'Body', level: 'advanced', placeholder: 'None', help: 'Text is sent as is; JSON (an object or list) as JSON.' },
+      timeout: { type: 'duration', label: 'Request timeout', level: 'advanced', placeholder: 'the source\'s timeout' },
     },
   },
   plugin: { label: "The plugin's action", blank: { plugin: '' }, fields: { plugin: { type: 'string', label: 'Plugin action', required: true, keep: true, help: "A name in the source plugin's ACTIONS." } } },
@@ -1012,37 +1013,65 @@ export function boolOrNumberWidget(host, node, path, opt = {}) {
 
 // ------------------------------------------------------------------ textOrJson
 
-/** The value a textOrJson field becomes when its mode select picks `mode` ('', 'text', 'json'). */
-export function switchTextOrJson(cur, mode) {
-  if (mode === '') return undefined;
-  if (mode === 'text') return typeof cur === 'string' ? cur : cur === undefined ? '' : JSON.stringify(cur);
-  if (typeof cur !== 'string') return cur === undefined ? {} : cur;
-  try {
-    const v = JSON.parse(cur);
-    return v !== null && typeof v === 'object' ? v : {};
-  } catch {
-    return {};
+/** The mode a body value shows in: '' (unset), 'text' or 'json'. */
+const bodyMode = (v) => (v === undefined ? '' : typeof v === 'string' ? 'text' : 'json');
+
+/**
+ * Switch a textOrJson value to `mode`. `memo` keeps each mode's last value, so switching
+ * back restores it exactly. Text to JSON: the text's JSON when it parses to an object or
+ * list, else the text itself, kept (the widget shows it as a rejected JSON edit, which
+ * blocks Save): text is never discarded. JSON to text: its JSON text.
+ * -> {value, mode}.
+ */
+export function switchTextOrJson(cur, mode, memo = {}) {
+  const from = memo.mode === 'json' && typeof cur === 'string' ? 'json' : bodyMode(cur);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  let next;
+  if (memo[mode] !== undefined && same(memo.made, cur)) {
+    next = clone(memo[mode]); // back, with no edit in between: exactly as it was
+  } else if (mode === '') {
+    next = undefined;
+  } else if (mode === 'text') {
+    next = cur === undefined ? '' : typeof cur === 'string' ? cur : JSON.stringify(cur);
+  } else if (cur === undefined) {
+    next = {};
+  } else if (typeof cur !== 'string') {
+    next = cur;
+  } else {
+    next = cur; // not JSON: kept as typed, shown as a rejected edit
+    try {
+      const v = JSON.parse(cur);
+      if (v !== null && typeof v === 'object') next = v;
+    } catch {
+      // stays text
+    }
   }
+  memo[from] = clone(cur); // copies: the form edits its value in place
+  memo.made = clone(next);
+  memo.mode = mode;
+  return { value: next, mode };
 }
 
 /**
  * A body (a webhook's, an HTTP request's): unset (node.placeholder names what is sent
  * then), Text (a template, in a text box, sent as is) or JSON (an object or list, sent as
- * JSON; its strings are templates too). Switching keeps what it can: text that is JSON
- * becomes that JSON, JSON becomes its text.
+ * JSON; its strings are templates too). Each mode remembers its last value, so trying
+ * the other mode loses nothing; text that isn't JSON stays as typed in the JSON box and
+ * blocks Save until it is fixed (or switched back).
  */
 export function textOrJsonWidget(host, node, path, opt = {}) {
   const p = host.pathStr(path);
   const label = opt.label ?? node.label ?? String(path[path.length - 1] ?? '');
+  const memo = host.memo(`${p}#textOrJson`);
   const v = host.get(path);
-  const mode = v === undefined ? '' : typeof v === 'string' ? 'text' : 'json';
+  const mode = memo.mode === 'json' && typeof v === 'string' ? 'json' : bodyMode(v);
   const box = el('div', { class: 'sf-text-or-json', 'data-path': p });
   const sel = registry.control({
     kind: 'settings', name: `${p}#mode`, label, type: 'select', default: null, help: node.help, level: 'basic',
     options: [{ value: '', label: node.placeholder || 'None' }, { value: 'text', label: 'Text' }, { value: 'json', label: 'JSON' }],
   }, mode, (nv) => {
     if (nv === mode) return;
-    host.set(path, switchTextOrJson(host.get(path), nv));
+    host.set(path, switchTextOrJson(host.get(path), nv, memo).value);
     host.render();
     host.emit();
   });
@@ -1052,36 +1081,78 @@ export function textOrJsonWidget(host, node, path, opt = {}) {
   if (mode === 'text') {
     box.append(templateWidget(host, { type: 'template', label: 'Text', multiline: true }, path, { inContainer: true, problemLabel: label }));
   } else if (mode === 'json') {
-    box.append(host.leaf({ type: 'json', label: 'JSON' }, path, { inContainer: true, problemLabel: label }));
+    const f = host.leaf({ type: 'json', label: 'JSON' }, path, {
+      inContainer: true, problemLabel: label, controlOpts: { liveErrors: true },
+      ...(typeof v === 'string' ? { initial: null } : {}),
+    });
+    if (typeof v === 'string') {
+      // Text that isn't JSON: shown as typed, as a rejected edit (Save names the field).
+      const ta = f.querySelector('textarea');
+      if (ta) {
+        ta.value = v;
+        ta.dispatchEvent(new Event('input'));
+        ta.dispatchEvent(new Event('change'));
+      }
+    }
+    box.append(f);
   }
   return box;
 }
 
 // ------------------------------------------------------------------ textOrList
 
+// What the shell would interpret (quotes, expansions, redirections, pipes, globs,
+// comments, escapes, newlines): such text runs as ["sh", "-c", text] in list form.
+const SHELL_META = /[|&;<>()$`*?[\]~#!\\'"\n\r\t]|^\s*[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./{}-]+$/;
+
+/** One argument as the shell reads it back: bare when safe, else in single quotes. */
+export function shellQuote(arg) {
+  const a = String(arg);
+  return a !== '' && SHELL_SAFE.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`;
+}
+
 /**
- * The value a textOrList field becomes in mode 'text' or 'list'. Text to a list splits
- * on spaces when the text has no quotes or backslashes (else it is one argument); a
- * list to text joins with spaces.
+ * Switch a command between 'text' (run by the shell) and 'list' (exec'd), never changing
+ * what runs: a list becomes shell-quoted text; text splits on spaces only when the shell
+ * would do nothing more with it, else it becomes ["sh", "-c", text]. `memo` keeps each
+ * mode's last value: switching back with no edit in between restores it exactly.
  */
-export function switchTextOrList(cur, mode) {
-  if (mode === 'list') {
-    if (Array.isArray(cur)) return cur;
-    const t = typeof cur === 'string' ? cur.trim() : '';
-    if (!t) return [''];
-    return /["'\\]/.test(t) ? [t] : t.split(/\s+/);
+export function switchTextOrList(cur, mode, memo = {}) {
+  const from = Array.isArray(cur) ? 'list' : 'text';
+  if (from === mode) return cur;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  // Back to the other mode's value when this one is what that value converted to.
+  if (memo[mode] !== undefined && same(memo.made, cur)) {
+    const back = clone(memo[mode]);
+    memo[from] = clone(cur); // copies: the form edits its value in place
+    memo.made = clone(back);
+    return back;
   }
-  return Array.isArray(cur) ? cur.map(String).join(' ') : typeof cur === 'string' ? cur : '';
+  let next;
+  if (mode === 'text') {
+    next = cur.map(shellQuote).join(' ');
+  } else {
+    const t = typeof cur === 'string' ? cur : '';
+    if (!t.trim()) next = [''];
+    else if (SHELL_META.test(t)) next = ['sh', '-c', t];
+    else next = t.trim().split(/\s+/);
+  }
+  memo[from] = clone(cur);
+  memo[mode] = undefined;
+  memo.made = clone(next);
+  return next;
 }
 
 /**
  * A command line (a command source's `cmd`): **Text**, run by the shell (one template
- * field), or **List**, the program and its arguments run without a shell (one template
- * per row, add / remove / reorder).
+ * field), or **Program and arguments**, run without a shell (one template per row, add /
+ * remove / reorder). Switching never changes what runs (switchTextOrList).
  */
 export function textOrListWidget(host, node, path, opt = {}) {
   const p = host.pathStr(path);
   const label = opt.label ?? node.label ?? String(path[path.length - 1] ?? '');
+  const memo = host.memo(`${p}#textOrList`);
   const v = host.get(path);
   const mode = Array.isArray(v) ? 'list' : 'text';
   const box = el('div', { class: 'sf-text-or-list', 'data-path': p });
@@ -1090,7 +1161,7 @@ export function textOrListWidget(host, node, path, opt = {}) {
     options: [{ value: 'text', label: 'Text (run by the shell)' }, { value: 'list', label: 'Program and arguments (no shell)' }],
   }, mode, (nv) => {
     if (nv === mode) return;
-    host.set(path, switchTextOrList(host.get(path), nv));
+    host.set(path, switchTextOrList(host.get(path), nv, memo));
     host.render();
     host.emit();
   });
@@ -1099,9 +1170,55 @@ export function textOrListWidget(host, node, path, opt = {}) {
   if (mode === 'list') {
     box.append(sel, host.build({ type: 'list', label, help: node.help, required: node.required, addLabel: 'Add argument',
       item: { type: 'template', label: 'Argument' } }, path, opt));
+    if (v.length === 3 && v[0] === 'sh' && v[1] === '-c') {
+      box.append(el('div', { class: 'sf-note', text: 'The text uses the shell (quotes, pipes, $…), so it runs as sh -c "…", exactly as before.' }));
+    }
   } else {
     box.append(templateWidget(host, { ...node, type: 'template' }, path, opt), sel);
   }
+  return box;
+}
+
+// ------------------------------------------------------------------ anyValue
+
+const ANY_TYPES = [['text', 'Text'], ['number', 'Number'], ['bool', 'On / off'], ['json', 'JSON']];
+const anyType = (v) => (typeof v === 'string' ? 'text' : typeof v === 'number' ? 'number' : typeof v === 'boolean' ? 'bool' : 'json');
+
+/** `v` as type `t` (the closest value; a number that doesn't parse is 0). */
+export function convertAny(v, t) {
+  if (t === 'text') return typeof v === 'string' ? v : v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  if (t === 'number') {
+    const n = typeof v === 'number' ? v : Number(v);
+    return typeof v !== 'object' && v !== '' && Number.isFinite(n) ? n : 0;
+  }
+  if (t === 'bool') return v === true || v === 'true' || v === 'on' || (typeof v === 'number' && v !== 0);
+  return v === undefined ? null : v;
+}
+
+/**
+ * Any JSON value (a `set` action's ui key): a type choice (Text, Number, On / off, JSON;
+ * by default the current value's) and that type's control, so text is typed as is and
+ * only objects and lists need JSON.
+ */
+export function anyValueWidget(host, node, path, opt = {}) {
+  const p = host.pathStr(path);
+  const label = opt.label ?? node.label ?? 'Value';
+  const v = host.get(path);
+  const t = anyType(v);
+  const box = el('div', { class: 'sf-any-value', 'data-path': p });
+  const sel = registry.control({
+    kind: 'settings', name: `${p}#type`, label: `${label}: type`, type: 'select', default: null, level: 'basic',
+    options: ANY_TYPES.map(([value, text]) => ({ value, label: text })),
+  }, t, (nv) => {
+    if (nv === t) return;
+    host.set(path, convertAny(host.get(path), nv));
+    host.render();
+    host.emit();
+  });
+  sel.classList.add('sf-kind');
+  sel.setAttribute('data-path', `${p}#type`);
+  const leafType = { text: 'string', number: 'number', bool: 'bool', json: 'json' }[t];
+  box.append(sel, host.leaf({ type: leafType, label, blank: t === 'text', nullable: t === 'json' }, path, { inContainer: true, problemLabel: label, label }));
   return box;
 }
 
@@ -1181,7 +1298,18 @@ export function layoutsWidget(host, node, path, opt = {}) {
   const show = host.context.showDashboard;
   box.append(el('div', { class: 'sf-rule-tools sf-layout-tools' },
     show && id ? btn('sf-show-dashboard', 'Show it on the screen', () => show(id), `Show ${id} on the screen`) : null,
-    el('a', { class: 'button sf-open-dashboard', href: '/', text: 'Open the dashboard' })),
+    el('a', {
+      class: 'button sf-open-dashboard', href: '/', text: 'Open the dashboard',
+      // This dashboard (not the one the rules pick), and past the unsaved-changes prompt.
+      onclick: (e) => {
+        const open = host.context.openDashboard;
+        if (!open || !id) return;
+        e.preventDefault();
+        const go = () => open(id);
+        if (host.context.confirmLeave) host.context.confirmLeave(go);
+        else go();
+      },
+    })),
   el('div', { class: 'sf-note', text: 'There, long-press a card to move or resize it; the layout of that orientation saves as you go.' }));
   return box;
 }

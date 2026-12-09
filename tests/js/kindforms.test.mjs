@@ -115,11 +115,28 @@ for (const kind of Object.keys(ALL)) {
   });
 }
 
-test('the JSON tab is never needed: no fixture field falls back to JSON (except a webhook\'s JSON body, an unknown action and "Other fields")', () => {
+// Fixture fields that hold arbitrary JSON on purpose (docs/graphical-config-audit.md):
+// unknown keys ("Other fields"), an unknown action, and JSON bodies.
+const JSON_OK = {
+  'dashboards/odd': ['#other'],
+  'menus/odd': ['items[1].do', 'items[2]#other', '#other'],
+  'webhooks/json-body': ['body'],
+  'webhooks/list-body': ['body', '#other'],
+  'themes/custom-var': ['#other'],
+};
+
+test('the JSON tab is never needed: no fixture shows a JSON box (misfit, JSON leaf or "Other fields") but the listed exceptions', () => {
   for (const kind of Object.keys(ALL)) {
     for (const obj of ALL[kind]) {
       const { root } = make(kind, obj);
-      for (const misfit of byClass(root, 'sf-misfit')) assert.fail(`${kind}/${obj.id}: ${misfit.getAttribute('data-path')} shows as JSON`);
+      const boxes = walk(root, (e) => e.tagName === 'TEXTAREA' && e.classList?.contains('field-json'))
+        .map((ta) => {
+          let f = ta;
+          while (f && !(f.getAttribute?.('data-path') ?? f.getAttribute?.('data-name'))) f = f.parentNode;
+          const p = f.getAttribute('data-path') ?? f.getAttribute('data-name');
+          return p.replace(/^\$#other$/, '#other');
+        });
+      assert.deepEqual(boxes.sort(), (JSON_OK[`${kind}/${obj.id}`] || []).slice().sort(), `${kind}/${obj.id}`);
     }
   }
 });
@@ -351,30 +368,136 @@ test('open.command and server.allowedHosts: lists of strings', () => {
 
 // ------------------------------------------------------------------ a command's cmd (textOrList)
 
-test("a command source's cmd: text (by the shell) or a list (no shell), round-trips and converts", () => {
-  const SRC = read('../../spec/schemas/sources.json');
+const SRC = read('../../spec/schemas/sources.json');
+function srcForm(src) {
+  const changes = [];
+  const form = schemaForm(SRC, src, { context: CONTEXT, onChange: (o) => changes.push(o) });
+  return { form, root: form.el, last: () => changes[changes.length - 1] };
+}
+
+test("a command source's cmd: text (by the shell) or a list (no shell) round-trip untouched", () => {
   for (const src of [
     { id: 'a', kind: 'command', cmd: 'cat /proc/loadavg', every: '15s' },
     { id: 'b', kind: 'command', cmd: ['/usr/bin/uptime', '-p'], parse: 'text' },
     { id: 'c', kind: 'command', cmd: "printf '%s' {{source.id}}" },
   ]) {
-    const form = schemaForm(SRC, src, { context: CONTEXT });
+    const { form } = srcForm(src);
     assert.equal(JSON.stringify(form.value()), JSON.stringify(src), src.id);
     assert.equal(byClass(form.el, 'sf-misfit').length, 0, `${src.id}: no JSON box`);
     assert.deepEqual(form.invalid(), []);
   }
-  const changes = [];
-  const form = schemaForm(SRC, { id: 'a', kind: 'command', cmd: 'uptime -p' }, { context: CONTEXT, onChange: (o) => changes.push(o) });
-  const last = () => changes[changes.length - 1];
-  pick(byPath(form.el, 'cmd#mode'), 'list');
-  assert.deepEqual(last().cmd, ['uptime', '-p'], 'plain text splits on spaces');
-  setText(byPath(form.el, 'cmd[1]'), '--pretty');
-  click(q(byPath(form.el, 'cmd'), '.sf-add'));
-  setText(byPath(form.el, 'cmd[2]'), '{{source.id}}');
-  assert.deepEqual(last().cmd, ['uptime', '--pretty', '{{source.id}}']);
-  pick(byPath(form.el, 'cmd#mode'), 'text');
-  assert.equal(last().cmd, 'uptime --pretty {{source.id}}');
-  const quoted = schemaForm(SRC, { id: 'q', kind: 'command', cmd: "sh -c 'a b'" }, { context: CONTEXT, onChange: (o) => changes.push(o) });
-  pick(byPath(quoted.el, 'cmd#mode'), 'list');
-  assert.deepEqual(last().cmd, ["sh -c 'a b'"], 'quoted text stays one argument, to be split by hand');
+});
+
+test('cmd: switching text <-> list never changes what runs; switching back restores the value exactly', () => {
+  const round = (cmd, there) => {
+    const m = srcForm({ id: 'x', kind: 'command', cmd });
+    const to = Array.isArray(cmd) ? 'text' : 'list';
+    pick(byPath(m.root, 'cmd#mode'), to);
+    const mid = m.last().cmd;
+    if (there !== undefined) assert.deepEqual(mid, there, JSON.stringify(cmd));
+    pick(byPath(m.root, 'cmd#mode'), Array.isArray(cmd) ? 'list' : 'text');
+    assert.deepEqual(m.last().cmd, cmd, `${JSON.stringify(cmd)} comes back exactly`);
+    return mid;
+  };
+  // A list becomes shell-quoted text (the shell splits it back into the same arguments).
+  round(['echo', 'a b'], "echo 'a b'");
+  round(['printf', '%s\\n', "it's"], "printf '%s\\n' 'it'\\''s'");
+  round(['/usr/bin/uptime', '-p'], '/usr/bin/uptime -p');
+  // Plain words split; anything the shell would interpret runs through sh -c.
+  round('uptime -p', ['uptime', '-p']);
+  round('cat /proc/loadavg | head -1', ['sh', '-c', 'cat /proc/loadavg | head -1']);
+  round('cat <<EOF\nhi\nEOF', ['sh', '-c', 'cat <<EOF\nhi\nEOF']);
+  round("printf '%s' x", ['sh', '-c', "printf '%s' x"]);
+  round('FOO=1 env', ['sh', '-c', 'FOO=1 env']);
+  round('ls ~/x *.txt', ['sh', '-c', 'ls ~/x *.txt']);
+  // An edit in list mode is kept when going back to text (quoted, not the old text).
+  const m = srcForm({ id: 'x', kind: 'command', cmd: 'uptime -p' });
+  pick(byPath(m.root, 'cmd#mode'), 'list');
+  setText(byPath(m.root, 'cmd[1]'), 'a b');
+  pick(byPath(m.root, 'cmd#mode'), 'text');
+  assert.equal(m.last().cmd, "uptime 'a b'");
+});
+
+// ------------------------------------------------------------------ bodies (textOrJson)
+
+test('a body: Text -> JSON never discards the text; text that is not JSON is a rejected edit, and Text restores it', () => {
+  const { root, last, form } = make('webhooks', { id: 'w', url: 'u', body: 'checked {{event.args.text}}' });
+  const mode = () => byPath(root, 'body#mode');
+  pick(mode(), 'json');
+  assert.equal(last().body, 'checked {{event.args.text}}', 'the value is unchanged');
+  assert.match(form.invalid().map((b) => `${b.label}: ${b.problem}`).join(), /Body/, 'it blocks Save, naming the field');
+  assert.equal(q(byPath(root, 'body'), 'textarea').value, 'checked {{event.args.text}}', 'the JSON box shows the text as typed');
+  pick(mode(), 'text');
+  assert.equal(last().body, 'checked {{event.args.text}}');
+  assert.deepEqual(form.invalid(), []);
+  // JSON -> Text -> JSON restores the object (not re-parsed text), and a default trip too.
+  const j = make('webhooks', { id: 'w', url: 'u', body: { b: 1, a: [1] } });
+  pick(byPath(j.root, 'body#mode'), 'text');
+  pick(byPath(j.root, 'body#mode'), 'json');
+  assert.equal(JSON.stringify(j.last().body), JSON.stringify({ b: 1, a: [1] }));
+  pick(byPath(j.root, 'body#mode'), '');
+  assert.equal('body' in j.last(), false);
+  pick(byPath(j.root, 'body#mode'), 'json');
+  assert.equal(JSON.stringify(j.last().body), JSON.stringify({ b: 1, a: [1] }));
+});
+
+// ------------------------------------------------------------------ source actions
+
+test("an HTTP request action has its timeout and HEAD; nothing lands in Other fields", () => {
+  const src = { id: 'r', kind: 'static', value: 1, actions: { ping: { url: 'http://x', method: 'HEAD', timeout: '5s' } } };
+  const { form, root } = srcForm(src);
+  assert.equal(JSON.stringify(form.value()), JSON.stringify(src));
+  assert.equal(byClass(root, 'sf-other').length, 0, 'no Other fields');
+  assert.ok(byPath(root, 'actions.ping.timeout'), 'a timeout field');
+  assert.equal(q(byPath(root, 'actions.ping.method'), '.field-select').value, 'HEAD');
+});
+
+// ------------------------------------------------------------------ the `set` action's values
+
+test('set values: Text, Number, On/off or JSON per row, defaulting from the value', () => {
+  const SET = { gestures: { type: 'gesture' } };
+  const mk = (v) => {
+    const changes = [];
+    const f = schemaField(SET.gestures, [{ gesture: 'tap', do: { set: v } }], { context: CONTEXT, onChange: (x) => changes.push(x) });
+    return { f, root: f.el, last: () => changes[changes.length - 1][0].do.set };
+  };
+  const m = mk({ mode: 'night', n: 2, on: true, obj: { a: 1 } });
+  const kind = (k) => q(byPath(m.root, `value[0].do.set.${k}#type`), '.field-select').value;
+  assert.deepEqual(['mode', 'n', 'on', 'obj'].map(kind), ['text', 'number', 'bool', 'json']);
+  assert.equal(q(byPath(m.root, 'value[0].do.set.mode'), '.field-text').value, 'night', 'text is typed without quotes');
+  setText(byPath(m.root, 'value[0].do.set.mode'), 'day');
+  assert.equal(m.last().mode, 'day');
+  pick(byPath(m.root, 'value[0].do.set.n#type'), 'text');
+  assert.equal(m.last().n, '2');
+  pick(byPath(m.root, 'value[0].do.set.n#type'), 'number');
+  assert.equal(m.last().n, 2);
+  assert.deepEqual(m.f.invalid(), []);
+  // A new key starts as text.
+  const n = mk({});
+  const map = byPath(n.root, 'value[0].do.set');
+  q(map, '.sf-new-key').value = 'theme';
+  click(walk(map, (e) => e.classList?.contains('sf-add') && e.parentNode?.classList?.contains('sf-add-row'))[0]);
+  setText(byPath(n.root, 'value[0].do.set.theme'), 'night');
+  assert.deepEqual(n.last(), { theme: 'night' });
+});
+
+// ------------------------------------------------------------------ review fixes
+
+test('a picker tile added and left empty is not stored', () => {
+  const t = make('themes', { id: 't', vars: {} });
+  click(q(byPath(t.root, 'preview'), '.sf-add-object'));
+  assert.equal('preview' in t.form.value(), false);
+  setText(byPath(t.root, 'title') || byPath(t.root, 'label'), 'T');
+  assert.equal('preview' in t.last(), false);
+});
+
+test('"Open the dashboard" opens this dashboard, through the unsaved-changes guard', () => {
+  const calls = [];
+  const ctx = { ...CONTEXT, openDashboard: (id) => calls.push(`open ${id}`), confirmLeave: (go) => { calls.push('asked'); go(); } };
+  const { root } = make('dashboards', { id: 'lay', cards: [] }, ctx);
+  const a = q(byPath(root, 'layouts'), '.sf-open-dashboard');
+  let prevented = false;
+  a.dispatchEvent({ type: 'click', preventDefault() { prevented = true; } });
+  assert.ok(prevented);
+  assert.deepEqual(calls, ['asked', 'open lay']);
 });

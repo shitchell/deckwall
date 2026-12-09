@@ -132,6 +132,7 @@ class StructureTest(unittest.TestCase):
         for name, e in self.reg["settings"].items():
             if e["type"] in ("rule", "json"):
                 self.assertIn("schema", e, name)
+                self.assertNotEqual(e["schema"]["type"], "json", name)
 
     def test_entries_carry_name_and_kind(self):
         e = self.reg["themeVars"]["--card-bg"]

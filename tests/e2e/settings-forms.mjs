@@ -68,6 +68,8 @@
 //  27. settings `server.allowedHosts` and `open.command` as lists, saved with their own
 //      Save; `nodes` shows the paired satellite read-only;
 //  28. a new theme: a variable, its css (a text box) and the picker tile's accent; Save;
+//      a built-in's overlay edited in the form stores only its own changes (the file);
+//  (24b. a form save keeps a layout saved meanwhile, as edit mode does);
 //  screenshots: out/settings-{dashboard,menu,webhook}-{desktop,portrait}-<build>.png
 //  (601 px: no horizontal scroll) and out/settings-theme-desktop-<build>.png.
 // Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY.
@@ -441,7 +443,7 @@ const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'objec
 const sameAnyOrder = (a, b) => same(canon(a), canon(b));
 
 /** Phase 4: dashboards, menus, webhooks, themes and the json settings through forms (24-28). */
-async function kindForms(page, name, api, base) {
+async function kindForms(page, name, api, base, dataDir) {
   await page.setViewportSize({ width: 1280, height: 900 }); // cardForm ends at 601 px
   const ED4 = (kind) => `[data-panel="${kind}"] .editor`;
   const at = (kind, p) => `${ED4(kind)} .field[data-path="${p}"]`;
@@ -516,6 +518,18 @@ async function kindForms(page, name, api, base) {
   await waitFor('lay on the screen', async () => (await api('GET', '/api/screen'))?.dashboard === 'lay').catch(() => {});
   check((await api('GET', '/api/screen')).dashboard === 'lay', '"Show it on the screen" shows the dashboard');
   await api('POST', '/api/screen', { dashboard: 'auto' });
+  // A layout saved in edit mode while the form is open is kept by the form's Save.
+  await page.goto(`${base}/settings#dashboards/lay`);
+  await page.reload();
+  await page.waitForSelector(`${at('dashboards', 'title')} input`);
+  const before = await api('GET', '/api/config/dashboards/lay');
+  const moved = { ...before.layouts, landscape: { grid: [4, 3], place: { num: [2, 0, 2, 3], note: [0, 0, 2, 2] } } };
+  await api('PUT', '/api/config/dashboards/lay', { ...before, layouts: moved }); // as edit mode does
+  await fillIn(`${at('dashboards', 'title')} input`, 'Laid out again');
+  await page.click(`${ED4('dashboards')} button.save`);
+  await waitFor('lay saved', async () => (await api('GET', '/api/config/dashboards/lay'))?.title === 'Laid out again').catch(() => {});
+  const after = await api('GET', '/api/config/dashboards/lay');
+  check(after.title === 'Laid out again' && same(after.layouts, moved), `a form save keeps a layout saved meanwhile (${JSON.stringify(after.layouts?.landscape)})`);
 
   // 25. A menu with a dynamic `from` item.
   await openNew('cards', 'menus', 'acts');
@@ -556,10 +570,15 @@ async function kindForms(page, name, api, base) {
   const wantHook = { id: 'notify', url: 'http://127.0.0.1:9/hook/{{event.type}}', when: "type == 'action.done'", method: 'PUT',
     headers: { 'X-Token': 'Bearer {{secret:tok}}' }, body: 'done {{event.args.text}}' };
   await saveAndGet('webhooks', 'notify', wantHook);
+  // A fresh editor: a save reloads the panel, which could replace the form mid-edit.
+  await page.goto(`${base}/settings#webhooks/notify`);
+  await page.reload();
+  await page.waitForSelector(`${at('webhooks', 'when')} input`);
   await page.fill(`${at('webhooks', 'when')} input`, "type ==");
   await page.click(`${ED4('webhooks')} button.save`);
   await waitFor('bad when refused', async () => /Fix When first/.test(await page.textContent(`${ED4('webhooks')} > .errors`))).catch(() => {});
-  check(/Fix When first/.test(await page.textContent(`${ED4('webhooks')} > .errors`)), 'a bad webhook When blocks Save, naming the field');
+  const whenErr = await page.textContent(`${ED4('webhooks')} > .errors`);
+  check(/Fix When first/.test(whenErr), `a bad webhook When blocks Save, naming the field (${whenErr})`);
   check(sameAnyOrder(await api('GET', '/api/config/webhooks/notify'), wantHook), 'nothing was saved');
 
   // 27. The json settings as forms.
@@ -605,6 +624,18 @@ async function kindForms(page, name, api, base) {
   await noJson('themes', 'the theme form');
   await shot('themes', `settings-theme-desktop-${name}.png`);
   await saveAndGet('themes', 'mytheme', { id: 'mytheme', vars: { '--accent': '#ff8800' }, css, preview: { accent: '#ff8800' } });
+
+  // A built-in's overlay saves only its own changes (the stored file, not the merged theme).
+  await page.goto(`${base}/settings#themes/midnight`);
+  await page.reload();
+  await page.waitForSelector(`${at('themes', 'label')} input`);
+  await fillIn(`${at('themes', 'label')} input`, 'Night');
+  await page.click(`${ED4('themes')} button.save`);
+  const file = path.join(dataDir, 'config', 'themes', 'midnight.json');
+  await waitFor('overlay saved', async () => JSON.parse(fs.readFileSync(file, 'utf8')).label === 'Night').catch(() => {});
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  check(sameAnyOrder(stored, { id: 'midnight', vars: { '--accent': '#ff8800' }, label: 'Night' }),
+    `the overlay file holds only its own changes (${JSON.stringify(stored)})`);
 
   // The K88's portrait width.
   await page.setViewportSize({ width: 601, height: 962 });
@@ -671,6 +702,11 @@ async function main() {
       await api('DELETE', '/api/config/menus/acts');
       await api('DELETE', '/api/config/webhooks/notify');
       await api('DELETE', '/api/config/themes/mytheme');
+      // An overlay of the built-in midnight (a user file with its id).
+      writeJSON(path.join(dataDir, 'config', 'themes', 'midnight.json'), { id: 'midnight', vars: { '--accent': '#ff8800' } });
+      await api('PUT', '/api/config/dashboards/lay', { id: 'lay', title: 'Laid out', cards: ['num', 'note'], layouts: {
+        landscape: { grid: [4, 3], place: { num: [0, 0, 2, 3], note: [2, 0, 2, 2] } },
+        portrait: { grid: [2, 6], place: { num: [0, 0, 2, 2] } } } });
 
       browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
       console.log(`\n# ${name}: Chromium ${browser.version()}`);
@@ -975,7 +1011,7 @@ async function main() {
       await page.setViewportSize({ width: 1280, height: 900 });
 
       await cardForm(page, name, api, base, watch);
-      await kindForms(page, name, api, base);
+      await kindForms(page, name, api, base, dataDir);
 
       check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
       await browser.close();

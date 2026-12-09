@@ -937,6 +937,12 @@ class TestValidateThemeWebhook(unittest.TestCase):
         self.assertEqual(
             errs("webhooks", dict(ok, when=True)), ["when must be a string"]
         )
+        # A disabled webhook with a bad `when` can still be saved (e.g. to switch it
+        # off); it is parsed again when enabled.
+        self.assertEqual(errs("webhooks", dict(ok, when="type ==", enabled=False)), [])
+        self.assertNotEqual(
+            errs("webhooks", dict(ok, when="type ==", enabled=True)), []
+        )
 
 
 class TestValidateMenu(unittest.TestCase):

@@ -162,3 +162,23 @@ test('formContext: a card may use a source of its own id (only a source excludes
   assert.deepEqual(formContext(config, 'weather', null, 'cards').sources.map((o) => o.value), ['todo', 'weather']);
   assert.deepEqual(formContext(config, 'weather', null).sources.map((o) => o.value), ['todo']);
 });
+
+test('kindBody: a dashboard saved from the form keeps the layouts the server has now (edit mode may have changed them)', async () => {
+  const { kindBody } = await import('../../app/ui/js/settings.js');
+  const form = { id: 'd', cards: ['a', 'b'], title: 'T', layouts: { landscape: { grid: [2, 1], place: { a: [0, 0, 1, 1] } } } };
+  const server = { id: 'd', cards: ['a'], layouts: { landscape: { grid: [4, 3], place: { a: [1, 1, 2, 2] } } } };
+  assert.deepEqual(kindBody('dashboards', form, { server }), { ...form, layouts: server.layouts });
+  assert.deepEqual(kindBody('dashboards', form, { server: { id: 'd', cards: [] } }), { id: 'd', cards: ['a', 'b'], title: 'T' }, 'none there now: none');
+  assert.deepEqual(kindBody('dashboards', form, { server: null }), form, 'a new dashboard: as built');
+  assert.deepEqual(kindBody('sources', { id: 's' }, {}), { id: 's' });
+});
+
+test('kindBody: a theme overlay is saved as its differences from the preset, never the merged built-in', async () => {
+  const { kindBody } = await import('../../app/ui/js/settings.js');
+  const preset = { label: 'Midnight', vars: { '--bg': '#000', '--fg': '#fff' }, preview: { bg: '#000' } };
+  const loaded = { id: 'midnight', label: 'Midnight', vars: { '--bg': '#000', '--fg': '#fff', '--accent': '#f80' }, preview: { bg: '#000' }, builtin: false, base: 'midnight', preset };
+  const form = { ...loaded, vars: { ...loaded.vars, '--fg': '#eee' }, css: '.x{}' };
+  assert.deepEqual(kindBody('themes', form, { loaded }), { id: 'midnight', vars: { '--fg': '#eee', '--accent': '#f80' }, css: '.x{}' });
+  const user = { id: 'mine', vars: { '--bg': '#000' } };
+  assert.deepEqual(kindBody('themes', user, { loaded: user }), user, 'a plain user theme is saved whole');
+});

@@ -15,14 +15,17 @@ How the checks hold it in place:
 
 - Every config kind has a schema file (`tests/test_schemas.py`
   `test_every_config_kind_has_a_schema`).
-- Every `rule` and `json` setting names a `schema` (`tests/test_registry.py`
-  `test_no_setting_needs_json`, `tests/js/registry.test.mjs`).
+- Every `rule` and `json` setting names a `schema` that isn't itself `json`
+  (`tests/test_registry.py` `test_no_setting_needs_json`, `tests/js/registry.test.mjs`).
 - Every view has an options form holding exactly its `OPTION_KEYS`
   (`tests/js/cardform.test.mjs`).
 - Fixtures shaped after the tablet's real objects (placeholder names) round-trip byte for
-  byte, untouched and with one field edited, and render no JSON box:
-  `tests/fixtures/{cards,dashboards,menus,webhooks,themes}.json` and the demo's
-  (`tests/js/cardform.test.mjs`, `tests/js/kindforms.test.mjs`).
+  byte, untouched and with one field edited: `tests/fixtures/cards.json` and the demo's
+  cards (`tests/js/cardform.test.mjs`), `tests/fixtures/{dashboards,menus,webhooks,themes}.json`
+  and the demo's dashboards (`tests/js/kindforms.test.mjs`). For the latter four, a test
+  also lists every JSON box the form shows (a JSON leaf, a misfit or "Other fields") and
+  allows only the fixtures' deliberate ones (`JSON_OK`: unknown keys, an unknown action,
+  JSON bodies). The card fixtures are checked for round trips, not for JSON boxes.
 - The e2e (`tests/e2e/settings-forms.mjs`, both Chromium builds) builds a source, a card,
   a dashboard, a menu with `from`, a webhook and a theme, and edits rule, list and
   gesture settings, with forms only, checking that no JSON box shows on those paths.
@@ -50,9 +53,9 @@ Panels sit in their section's **Advanced** fold. A card sheet's **Edit card** op
 | `timeout` | duration |
 | `pick` | text (a [`pick`](config.md#pick) path) |
 | `node` | node picker (paired satellites, "This node") |
-| `actions` | map: name → built-in / HTTP request / plugin action, each with `refresh` |
+| `actions` | map: name → built-in / HTTP request (method incl. HEAD, URL, headers, body, `timeout`) / plugin action, each with `refresh` |
 | http `request` | URL (template), method, headers (map of templates), **body** (None / Text / JSON, see below), timeout |
-| command `cmd`, `parse` | **Text** (run by the shell, a template) or **Program and arguments** (a list of templates, no shell); parse select |
+| command `cmd`, `parse` | **Text** (run by the shell, a template) or **Program and arguments** (a list of templates, no shell). Switching never changes what runs: a list becomes shell-quoted text; text becomes a list only when the shell would just split it on spaces, else `["sh", "-c", text]`; switching back with no edit restores the value exactly. Parse: select |
 | file `path`, `format` | template; select |
 | static `value` | **JSON** (by nature, below) |
 | album `albums`, `filter`, `recursive`, `order` | list of album pickers; text; switch; select |
@@ -87,7 +90,7 @@ Panels sit in their section's **Advanced** fold. A card sheet's **Edit card** op
 | `cards` | ordered list of card pickers (add, remove, up, down) |
 | `theme` | theme picker (empty = the settings' theme) |
 | `bare` | switch |
-| `layouts` | **shown, not edited, in the form**: per orientation the grid, a map of where each card sits and the cards not placed; **Show it on the screen** and **Open the dashboard**, where edit mode (long-press a card) moves and resizes cards and saves the layout. The form keeps `layouts` as stored |
+| `layouts` | **shown, not edited, in the form**: per orientation the grid, a map of where each card sits and the cards not placed; **Show it on the screen** and **Open the dashboard** (that dashboard, after the unsaved-changes prompt). On the dashboard, edit mode (long-press a card) moves and resizes cards that are already placed and saves the layout. It does not yet place a card that isn't placed, change the grid size or go back to autoflow (in progress, separately); until then those need the JSON tab. A form save keeps the layouts the server has at that moment, so a layout saved in edit mode meanwhile is not undone |
 
 ### Menus
 
@@ -149,7 +152,7 @@ or the group's Advanced fold). Settings with a `schema` save with their own **Sa
 | `longPressMs`, `swipeMinPx` | Gestures | number |
 | `gestures` | Gestures → Advanced | gesture rules |
 | `node.role`, `node.name` | Nodes → Advanced | select / text |
-| `nodes` | Nodes → Advanced | **read-only** map of name → URL; paired and unpaired under Paired satellites (the token lives in secrets, so a form that added or removed entries would break or orphan it) |
+| `nodes` | Nodes → Advanced | **read-only** map of name → URL; paired and unpaired under Paired satellites (the token lives in secrets, so a form that added or removed entries would break or orphan it). Gap: an entry without a `url` (only possible by hand) isn't listed as paired, so it can't be unpaired there; it needs **Edit as JSON: all settings** |
 | `discovery.*` | Nodes → Advanced | switch / number / duration |
 | `links.openIn` | Nodes | text (`local`, or a paired node's name) |
 | `open.command` | Nodes → Advanced | list: the program, then its arguments, `{url}` where the link goes (plain strings: `{url}` is not a template) |
@@ -162,6 +165,17 @@ or the group's Advanced fold). Settings with a `schema` save with their own **Sa
 Other settings-page panels are forms or tables already: secrets (write-only), PIN,
 tokens, pairing, discovery, health, backups and undo, updates, logs, plugins. The albums
 page (`/albums`) has no JSON.
+
+## Satellites
+
+A satellite (`node.role: satellite`) serves no usable UI today: it answers everything
+but `/api/health` with 401 unless the request carries its node token, an API token or a
+session (`app/api.py`), so a browser can't open its `/settings`. Its own config (its
+sources and plugins, `open.command`, its settings) is edited in its data dir's JSON
+files, or over its API with a token. That is the one place config still needs JSON.
+(The `options` of a home-node source that runs on a satellite are edited on the home
+node, in the source form.) A settings editor for satellites, reached from the
+home node, is the next step of this work (separately).
 
 ## Advanced views kept on purpose
 
@@ -178,8 +192,8 @@ page (`/albums`) has no JSON.
 | Where | Why |
 |---|---|
 | static source `value` | it is the data the source returns: any JSON |
-| http source and HTTP request action `body`, webhook `body`: the **JSON** mode | an object or list sent as JSON; its shape is the receiving API's. A string body has the **Text** mode (a template) |
-| `set` action: each key's value | a `ui.*` key can hold any JSON value (a string, a number, an object) |
+| http source and HTTP request action `body`, webhook `body`: the **JSON** mode | an object or list sent as JSON; its shape is the receiving API's. A string body has the **Text** mode (a template). Each mode remembers its value; text that isn't JSON stays as typed in the JSON box and blocks Save |
+| `set` action: a key's value when it is an object or a list | each row picks Text, Number, On / off or JSON (by default the value's type); only objects and lists need JSON |
 | a value rule row written as `{when, ...keys}` | its keys form the row's value, an object whose shape is the setting's; a row `{when, value}` is edited with the setting's own control |
 | a style rule row's `value` when it isn't an object, a style property whose value is neither text nor a number | not a CSS value; shown as it is so it isn't lost |
 | a plugin option of type `json` (or an unknown type) | the plugin declared it as JSON |

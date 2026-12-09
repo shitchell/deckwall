@@ -187,6 +187,7 @@ function fits(node, v) {
     case 'expr': return typeof v === 'string' || typeof v === 'boolean'; // a menu item's `when: true`
     case 'textOrJson': return true;
     case 'textOrList': return typeof v === 'string' || Array.isArray(v);
+    case 'anyValue': return true;
     case 'themeVars': case 'layouts': return isObj(v);
     default: return typeof v === 'string';
   }
@@ -221,6 +222,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
   let roDepth = 0; // read-only structures being built, nested (their leaves are disabled)
   let gen = 0; // render generation (a late plugin list re-renders only its own)
   const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
+  const memos = new Map(); // widget key -> its memory across re-renders (a mode switch's last values)
   const open = new Set(); // folds open across re-renders
   const top = el('div', { class: 'sf-errors errors', role: 'alert', hidden: true });
   const hiddenSet = el('div', { class: 'sf-hidden-set sf-note', role: 'status', hidden: true });
@@ -372,6 +374,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       case 'boolOrNumber': return editors.boolOrNumberWidget(host, node, path, opt);
       case 'textOrJson': return editors.textOrJsonWidget(host, node, path, opt);
       case 'textOrList': return editors.textOrListWidget(host, node, path, opt);
+      case 'anyValue': return editors.anyValueWidget(host, node, path, opt);
       case 'themeVars': return editors.themeVarsWidget(host, node, path, opt);
       case 'layouts': return editors.layoutsWidget(host, node, path, opt);
       case 'cues': return cardEditors.cuesWidget(host, node, path, opt);
@@ -461,6 +464,10 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     check: (node, path, label, problem) => checks.push({ node, path, label, problem }),
     shown: (n) => shown(n),
     readOnly: () => roDepth > 0,
+    memo: (key) => {
+      if (!memos.has(key)) memos.set(key, {});
+      return memos.get(key);
+    },
     watch: (fn) => watchers.push(fn),
     pathStr,
   };
@@ -758,6 +765,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     fieldsInto(parts, node.fields, path, known);
     box.append(...assemble(parts, path, known));
     if (optional) {
+      prunable.push({ path, deep: false }); // added and left empty: not stored
       box.append(el('div', { class: 'sf-rule-tools' }, el('button', {
         type: 'button', class: 'sf-btn sf-remove-object', text: 'Remove', title: `${label}: remove`, 'aria-label': `${label}: remove`,
         onclick: () => {
@@ -1091,6 +1099,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       state = isObj(v) ? clone(v) : {};
       loaded = clone(state);
       stash.clear();
+      memos.clear();
       render();
     },
     setErrors,

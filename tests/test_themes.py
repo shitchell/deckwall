@@ -166,8 +166,15 @@ class StoreTest(unittest.TestCase):
             self.assertEqual(t["vars"]["--bg"], "#123456")
             self.assertEqual(t["vars"]["--card-style"], "glass")
             self.assertTrue(t["css"].endswith("b{}"))
+            # The bare preset carries the preview too, so an editor can tell an
+            # unchanged picker tile from the user's own.
             self.assertEqual(
-                t["preset"], {"label": preset["label"], "vars": preset["vars"]}
+                t["preset"],
+                {
+                    "label": preset["label"],
+                    "vars": preset["vars"],
+                    "preview": preset["preview"],
+                },
             )
 
     def test_overlay_css_appends_after_the_presets(self):
