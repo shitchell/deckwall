@@ -148,5 +148,14 @@
   {"name": "parse: year 1", "fn": "time", "in": "0001-01-01T00:00:00Z", "seconds": -62135596800},
   {"name": "parse: bad: bool", "fn": "time", "in": true, "seconds": null},
   {"name": "parse: bad: null", "fn": "time", "in": null, "seconds": null},
-  {"name": "parse: bad: object", "fn": "time", "in": {"t": 1}, "seconds": null}
+  {"name": "parse: bad: object", "fn": "time", "in": {"t": 1}, "seconds": null},
+  {"name": "errors: a good key", "fn": "errors", "sort": {"by": "a", "desc": true, "as": "time"}, "errors": []},
+  {"name": "errors: a good list", "fn": "errors", "sort": [{"by": "a"}, {"by": "b.c", "desc": false}], "errors": []},
+  {"name": "errors: empty by", "fn": "errors", "sort": {"by": ""}, "errors": ["sort.by must be a non-empty string"]},
+  {"name": "errors: missing by and a bad desc", "fn": "errors", "sort": {"desc": "yes"}, "errors": ["sort.by must be a non-empty string", "sort.desc must be a boolean"]},
+  {"name": "errors: as must be time", "fn": "errors", "sort": [{"by": "a", "as": "date"}], "errors": ["sort[0].as must be \"time\""]},
+  {"name": "errors: an unknown key", "fn": "errors", "sort": {"by": "a", "dir": "up", "zz": 1}, "errors": ["sort: unknown key dir", "sort: unknown key zz"]},
+  {"name": "errors: a non-object key in a list", "fn": "errors", "sort": [{"by": "a"}, "b"], "errors": ["sort[1] must be an object {by, desc?, as?}"]},
+  {"name": "errors: an empty list", "fn": "errors", "sort": [], "errors": ["sort must be a key {by, desc?, as?} or a non-empty list of them"]},
+  {"name": "errors: a string spec", "fn": "errors", "sort": "a", "errors": ["sort must be a key {by, desc?, as?} or a non-empty list of them"]}
 ]

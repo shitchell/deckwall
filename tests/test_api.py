@@ -1057,12 +1057,54 @@ class SourceTestForwardingTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertIn("echo", body["error"])
 
-    def test_a_saved_source_with_a_node_runs_there(self):
+    def test_a_saved_source_tests_the_satellites_copy_with_the_homes_options(self):
+        # As a real run (run_remote): the satellite's saved copy, the home's plugin
+        # options merged over it; a draft body is tested as sent instead.
+        sat_src = {"id": "j", "kind": "plugin", "plugin": "echo"}
+        sat_src["options"] = {"jql": "sat", "max": 5}
+        put = self.sat.request(
+            "PUT", "/api/config/sources/j", sat_src, headers=self.bearer
+        )
+        self.assertEqual(put[0], 200)
         src = {"id": "j", "kind": "plugin", "plugin": "echo", "node": "libre"}
+        src["options"] = {"jql": "home"}
         self.assertEqual(self.home.request("PUT", "/api/config/sources/j", src)[0], 200)
         status, _, body = self.dry_run("j")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["raw"], {})
+        self.assertEqual(body["raw"], {"jql": "home", "max": 5})
+        status, _, body = self.dry_run("j", src)
+        self.assertEqual(body["raw"], {"jql": "home"})
+        # a stub copy on the home node (no options): the satellite's copy as saved
+        stub = {"id": "j", "kind": "static", "value": None, "node": "libre"}
+        self.home.request("PUT", "/api/config/sources/j", stub)
+        status, _, body = self.dry_run("j")
+        self.assertEqual(body["raw"], {"jql": "sat", "max": 5})
+
+    def test_satellite_test_with_options_only_overrides_its_saved_plugin_source(self):
+        sat_src = {"id": "j", "kind": "plugin", "plugin": "echo", "options": {"a": 1}}
+        self.sat.request("PUT", "/api/config/sources/j", sat_src, headers=self.bearer)
+        st = {"id": "s", "kind": "static", "value": 1}
+        self.sat.request("PUT", "/api/config/sources/s", st, headers=self.bearer)
+        t = lambda id, body: self.sat.request(
+            "POST", "/api/sources/%s/test" % id, body, headers=self.bearer
+        )
+        status, _, body = t("j", {"options": {"b": 2}})
+        self.assertEqual((status, body["raw"]), (200, {"a": 1, "b": 2}), body)
+        self.assertEqual(t("s", {"options": {"b": 2}})[0], 400)
+        self.assertEqual(t("nope", {"options": {}})[0], 404)
+
+    def test_the_home_scrubs_its_token_for_the_node(self):
+        token = self.token
+
+        async def leaky(node, id, src):
+            return {"raw": "tok=" + token, "picked": None, "error": token, "ms": 1}
+
+        with mock.patch.object(self.home.app.nodes, "test_remote", leaky):
+            draft = {"kind": "plugin", "plugin": "echo", "node": "libre"}
+            status, _, body = self.dry_run("x", draft)
+        self.assertEqual(status, 200, body)
+        self.assertNotIn(token, json.dumps(body))
+        self.assertEqual(body["raw"], "tok=[secret]")
 
     def test_the_nodes_secrets_are_scrubbed(self):
         self.sat.request(

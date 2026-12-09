@@ -155,14 +155,27 @@ unsaved draft (`id` defaults to the path id; an invalid draft → 422):
 ```json
 {"raw": {"a": [1, 2]}, "picked": 2, "error": null, "ms": 0.4, "truncated": false}
 ```
-Secrets resolved during the test are scrubbed from the result. A source (saved or
-draft) whose `node` names a paired satellite is tested **on that satellite**: the home
-node forwards it, without `node`, to the satellite's own `POST /api/sources/{id}/test`
-with the node token, so it runs with the satellite's plugins and secrets (the satellite
-scrubs them; the home node also scrubs its token for that node). The draft runs as sent;
-the satellite's saved copy isn't merged in. A satellite that is unreachable, unpaired or
-refuses the draft gives a normal result with `error` set (never a 5xx). Like the other
-satellite writes, forwarding needs the kiosk (loopback) or a login/API token, else 403.
+A body of only `{"options": {...}}` tests the saved **plugin** source with those options
+merged over its own, as `POST /api/sources/{id}/run` does (400 for a non-plugin source).
+Secrets resolved during the test are scrubbed from the result.
+
+A source whose `node` names a paired satellite is tested **on that satellite**, through
+the satellite's own `POST /api/sources/{id}/test` with the node token, so it runs with the
+satellite's plugins and secrets (the satellite scrubs them; the home node also scrubs its
+token for that node):
+- **a saved source** (no body) runs as a real run does: the satellite's own saved copy,
+  with the home copy's plugin `options` merged over it (the `{"options"}` body above).
+  The basic source list's Test does this.
+- **a draft** (the source editor's Test) is sent as is, without `node`, and runs as sent;
+  the satellite's saved copy isn't merged in. A draft can be any source kind, so a
+  forwarded draft can run a `command` source (a shell command) on the satellite, with
+  its credentials.
+
+Because of that, forwarding is a satellite write: it needs the kiosk on this device
+(loopback) or a PIN session or API token, else **403** `remote actions need the kiosk or a
+login` (without a PIN this is stricter than the general auth rule). A satellite that is
+unreachable, unpaired or refuses the source gives a normal result with `error` set
+(never a 5xx).
 
 `POST /api/sources/{id}/refresh` → runs it now (joining an in-flight run) and returns the
 cache entry `{"value", "at", "checked", "state": "ok"|"error", "error", "ms"}` (404 if

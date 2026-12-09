@@ -62,14 +62,21 @@ browser's `when` context; without one they don't show).
 | type | value | the editor |
 |---|---|---|
 | `expr` | a `when` string (`""`/unset = always) | a text field parsed with `expr.parse` on every keystroke (the error shows at once), a "now: true/false" mark, a "keys you can use" hint |
-| `template` | a `{{…}}` string, never trimmed | a text field checked with `template.check` (an unknown filter, a bad tag, an unclosed `{{`), and a preview line rendered against `context.templateSample` (secrets show as `‹secret:NAME›`) |
-| `rule` | a value rule spec: a plain value, or a list of plain values, `{when?, value}` and `{when?, ...keys}` objects | a plain value is its `of` leaf's control plus "Add rule…"; a list is rows of a `when` (`expr`) and a value (`of`; `{when, ...keys}` rows as JSON), with add, remove, reorder, a "now" mark on the row that wins (`rules.explain`) and "Use a single value". `of` may be any leaf, picker, `template`, `icon` or `expr`; without it values are JSON |
+| `template` | a `{{…}}` string, never trimmed | a text field (a text box when the value has a newline, e.g. a heredoc `cmd`) checked with `template.check` (an unknown filter, a bad tag, an unclosed `{{`), and a preview line rendered against `context.templateSample` (secrets show as `‹secret:NAME›`) |
+| `rule` | a value rule spec: a plain value, a lone `{when, value}`, or a list of plain values, `{when?, value}` and `{when?, ...keys}` objects | a plain value is its `of` leaf's control plus "Add rule…"; a list is rows of a `when` (`expr`) and a value (`of`; `{when, ...keys}` rows as JSON), with add, remove, reorder, a "now" mark on the row that wins (`rules.explain`) and "Use a single value". `of` may be any leaf, picker, `template`, `icon` or `expr`; without it values are JSON |
 | `mergeRule` | a merge rule spec: an object, or a list of `{when?, prop: value, ...}` (or `{when?, value: {...}}`) | rows of a `when` and CSS properties / `--variables`: a property picker (the registry's theme variables plus common CSS properties, or any name) and a value (a theme variable gets its registry control, anything else text). Every matching row is marked "now" |
 | `action` | a `do`: a string action, an object action, or a list run in order | a kind select (every action of `actions.js`, kept in step by `tests/js/editors.test.mjs`), then that kind's fields (`open`'s URL and `in`, `action`'s name, `args` as a map of templates and `toast`, `set`'s keys and `for`, …); "Several actions…" makes a list. An unknown object shows as JSON |
 | `sourceAction` | a source's action: `{builtin}`, a request `{url, method?, headers?, body?}` or `{plugin}`, each with an optional `refresh` | a kind select, then that kind's fields |
 | `gesture` | gesture rules: a list of `{gesture, when?, do}` | rows of the gesture (type; direction for swipe and circle; starting zone; fingers for swipe; `"tap"` stays a string when nothing else is set), a `when` with an "Add a condition…" list (on a card, nothing focused, from an edge, …) and the `do` (`action`) |
+| `code` | a string (e.g. the `js` action's code) | a multi-line text box: no trim, no template check, no preview |
 | `icon` | a string | a text field (any text works, e.g. an emoji) and a grid of the built-in icons |
 | `sort` | `{by, desc?, as?}` or a list of them (`spec/sort.md`) | one key's fields, or rows of them; "Add another key" makes a list |
+
+**What blocks Save** (`invalid()`): an input showing a rejected edit; a `required` field
+that holds `""` while shown (emptied, or a new action's or sort key's field not filled in;
+a required key that is simply absent is left to the server); `""` as a typed rule row's
+value (a duration, a theme…); a `{when, ...keys}` row's keys edited to anything but an
+object without `when`/`value`; and a `sort` that `sorting.js` `sortErrors` rejects.
 
 Every untouched value is kept exactly; an edit writes the shape the docs use (a new rule
 row is `{value}` until a `when` is typed, and `when` is then its first key).

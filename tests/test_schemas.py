@@ -106,6 +106,7 @@ class CheckerTest(unittest.TestCase):
                         "p": {"type": "dashboard"},
                         "q": {"type": "card"},
                         "r": {"type": "menu"},
+                        "s": {"type": "code"},
                     },
                 }
             ),

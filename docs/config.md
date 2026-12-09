@@ -76,18 +76,24 @@ are listed with a Remove button. Opening another object with unsaved edits asks 
 - **When** fields are checked as you type (a parse error shows at once and blocks Save,
   naming the field) and show `now: true/false`; "Keys you can use" lists the context keys.
 - **Templates** (an http source's URL and header values, `cmd`, `path`, action URLs and
-  toasts) keep their spaces, flag an unknown filter or an unclosed `{{`, and preview the
-  result (secrets show as `‹secret:NAME›`).
+  toasts) keep their spaces (and newlines: a multi-line value edits in a text box), flag
+  an unknown filter, a bad tag or an unclosed `{{`, and preview the result (secrets show
+  as `‹secret:NAME›`). A command that needs literal `{{` (e.g. `docker ps --format
+  '{{.Names}}'`) is flagged on purpose: deckwall would render that tag as empty.
 - **Gesture rules** (`gestures`): rows of a gesture (type, direction, starting zone,
   fingers), a When with an **Add a condition…** list (on a card, nothing focused, from an
   edge…) and what it **does**.
 - **Actions** (a gesture's `do`): pick one of the [actions](#gestures-and-actions) and fill
-  in its fields, or **Several actions…** for a list run in order. A source's `actions`
-  pick built-in, HTTP request or plugin action.
+  in its fields, or **Several actions…** for a list run in order. A `js` action's code is
+  a multi-line text box (not a template). A source's `actions` pick built-in, HTTP
+  request or plugin action.
 - **Sort** (a merge source's `sort`): keys of By, Descending and Compare as.
 
-A rule setting with an editor saves with its own **Save** (and **Revert**), so a rule is
-never saved half-built; the other settings still save as you leave the field. The
+Save refuses, naming the field, while anything is half-built: a field showing a rejected
+edit (a bad `when`, bad JSON), a required field left empty (an action's theme, URL or
+name; a sort key's By), an empty value in a rule row, or a sort key `sorting.js`
+rejects. A rule setting with an editor saves with its own **Save** (and **Revert**), so
+its rows save together; the other settings still save as you leave the field. The
 "why?" view stays next to rule settings: it also says when something overrides the rule
 (a held manual dashboard, a dashboard's own theme).
 

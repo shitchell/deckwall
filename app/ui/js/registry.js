@@ -25,6 +25,8 @@
 //     opts.validate     (value) -> problem string | null, run after check(): a value it
 //                       rejects is never emitted (shared editors: expr, template).
 //     opts.liveErrors   true shows problems while typing too, not only on commit.
+//     opts.multiline    true: a string edits in a textarea.field-text.field-multiline
+//                       (newlines kept; implies no trim).
 //
 // An entry: {name, kind, label, group, type, level: 'basic'|'advanced', default, help?,
 //   min?, max?, step?, unit?, units?, options?: [{value, label}], choices?, schema?}. Types:
@@ -386,9 +388,12 @@ export function control(entry, value, onChange = () => {}, opts = {}) {
   // --- per type (each fills `box`; the first input gets `id`) ---
 
   function text(v) {
-    const input = el('input', { type: 'text', id, class: 'field-text', value: v === null || v === undefined ? '' : String(v) });
+    const value = v === null || v === undefined ? '' : String(v);
+    const input = opts.multiline
+      ? el('textarea', { id, class: 'field-text field-multiline', spellcheck: false, rows: Math.min(12, value.split('\n').length + 1), value })
+      : el('input', { type: 'text', id, class: 'field-text', value });
     const read = () => {
-      const s = opts.trim === false ? input.value : input.value.trim();
+      const s = opts.trim === false || opts.multiline ? input.value : input.value.trim();
       if (!css && s === '' && entry.default === null) return null;
       // A settings duration may be a bare number of seconds (parse_duration).
       if (!css && entry.type === 'duration' && /^\d+(\.\d+)?$/.test(s)) return Number(s);

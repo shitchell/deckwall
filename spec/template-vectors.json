@@ -195,5 +195,6 @@
   {"name": "check: an unclosed tag", "fn": "check", "tpl": "hello {{ name", "ctx": {}, "result": ["unclosed \"{{\""]},
   {"name": "check: an unclosed tag after a good one", "fn": "check", "tpl": "{{ a }} and {{ b }", "ctx": {}, "result": ["unclosed \"{{\""]},
   {"name": "check: an unterminated quote in a filter argument", "fn": "check", "tpl": "{{ x | default:'a }}", "ctx": {}, "result": ["invalid tag {{x | default:'a}}"]},
-  {"name": "check: several problems in order", "fn": "check", "tpl": "{{ 1+ }} {{ x | nope }} {{", "ctx": {}, "result": ["invalid tag {{1+}}", "unknown filter \"nope\"", "unclosed \"{{\""]}
+  {"name": "check: several problems in order", "fn": "check", "tpl": "{{ 1+ }} {{ x | nope }} {{", "ctx": {}, "result": ["invalid tag {{1+}}", "unknown filter \"nope\"", "unclosed \"{{\""]},
+  {"name": "check: a Go-template command is flagged (deckwall would render its {{.Names}} as empty; escape it or pass the format another way)", "fn": "check", "tpl": "docker ps --format '{{.Names}}'", "ctx": {}, "result": ["invalid tag {{.Names}}"]}
 ]

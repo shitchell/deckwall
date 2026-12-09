@@ -162,7 +162,7 @@ function fits(node, v) {
     case 'duration': return typeof v === 'string' || typeof v === 'number';
     case 'select': return typeof v === 'string' || typeof v === 'number';
     case 'json': return true;
-    case 'rule': return !node.of || Array.isArray(v) || fits(node.of, v);
+    case 'rule': return !node.of || Array.isArray(v) || editors.isRuleObject(v, node.of) || fits(node.of, v);
     case 'action': return typeof v === 'string' || isObj(v) || Array.isArray(v);
     case 'sourceAction': return isObj(v);
     case 'gestureSpec': return typeof v === 'string' || isObj(v);
@@ -288,6 +288,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       case 'gesture': return editors.gestureWidget(host, node, path, opt);
       case 'gestureSpec': return editors.gestureSpecWidget(host, node, path, opt);
       case 'sort': return editors.sortWidget(host, node, path, opt);
+      case 'code': return editors.codeWidget(host, node, path, opt);
       default: return leaf(node, path, opt);
     }
   }
@@ -306,6 +307,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     errorLine: (path) => errorLine(path),
     rowButtons: (...a) => rowButtons(...a),
     check: (node, path, label, problem) => checks.push({ node, path, label, problem }),
+    shown: (n) => shown(n),
     watch: (fn) => watchers.push(fn),
     pathStr,
   };
@@ -382,7 +384,12 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (final && node.rerender) render();
     }, opt.controlOpts);
     field.setAttribute('data-path', p);
-    checks.push({ node: field, path: p, label: opt.problemLabel || entry.label, problem: () => field.problem });
+    // A required (or `keep`) field holding "" — emptied, or seeded by a widget — is a
+    // rejected edit too, as is "" in a typed rule row (opt.noEmpty); an absent key is
+    // left to the server.
+    const needsValue = (node.required || node.keep || opt.noEmpty) && !opt.onValue && !node.emptyOk;
+    const emptyProblem = () => (needsValue && getIn(state, path) === '' && shown(field) ? `${entry.label} is needed` : null);
+    checks.push({ node: field, path: p, label: opt.problemLabel || entry.label, problem: () => field.problem || emptyProblem() });
     if (type === 'json' && v === undefined && node.default === undefined) {
       const ta = field.querySelector('textarea'); // absent: an empty box, not "null"
       if (ta) ta.value = '';

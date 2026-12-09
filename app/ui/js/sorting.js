@@ -115,3 +115,28 @@ export function sortedIndices(rows, spec) {
 export function sortRows(rows, spec) {
   return sortedIndices(rows, spec).map((i) => rows[i]);
 }
+
+const SPEC_MSG = 'must be a key {by, desc?, as?} or a non-empty list of them';
+const KEY_FIELDS = ['by', 'desc', 'as'];
+
+function keyErrors(k, where) {
+  const out = [];
+  if (typeof k.by !== 'string' || !k.by) out.push(`${where}.by must be a non-empty string`);
+  if (own(k, 'desc') && typeof k.desc !== 'boolean') out.push(`${where}.desc must be a boolean`);
+  if (own(k, 'as') && k.as !== 'time') out.push(`${where}.as must be "time"`);
+  for (const extra of Object.keys(k).filter((x) => !KEY_FIELDS.includes(x)).sort()) out.push(`${where}: unknown key ${extra}`);
+  return out;
+}
+
+/** Shape errors for a sort spec ([] when valid). Twin of app/sorting.py sort_errors; vectors "fn": "errors". */
+export function sortErrors(spec, where = 'sort') {
+  if (isPlainObj(spec)) return keyErrors(spec, where);
+  if (!Array.isArray(spec) || !spec.length) return [`${where} ${SPEC_MSG}`];
+  const out = [];
+  spec.forEach((k, i) => {
+    const here = `${where}[${i}]`;
+    if (!isPlainObj(k)) out.push(`${here} must be an object {by, desc?, as?}`);
+    else out.push(...keyErrors(k, here));
+  });
+  return out;
+}

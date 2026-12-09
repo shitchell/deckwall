@@ -29,8 +29,9 @@ import { parse, evaluate } from './expr.js';
 import { explain, matching } from './rules.js';
 import { check as templateCheck, render as templateRender } from './template.js';
 import { ICON_NAMES, iconElement } from './icons.js';
+import { sortErrors } from './sorting.js';
 
-export const WIDGET_TYPES = ['expr', 'template', 'rule', 'mergeRule', 'action', 'sourceAction', 'gesture', 'icon', 'sort'];
+export const WIDGET_TYPES = ['expr', 'template', 'code', 'rule', 'mergeRule', 'action', 'sourceAction', 'gesture', 'icon', 'sort'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -197,13 +198,15 @@ export function templateProblem(s) {
 
 /** `tpl` rendered against `sample`, with secrets shown as ‹secret:NAME› (never resolved here). */
 export function templatePreview(tpl, sample) {
-  const masked = String(tpl ?? '').replace(/\{\{\s*secret\s*:\s*([A-Za-z0-9_.-]+)\s*\}\}/g, '‹secret:$1›');
+  const masked = String(tpl ?? '').replace(/\{\{\s*secret\s*:\s*([A-Za-z0-9_.-]+)(?:(?!\}\})[\s\S])*\}\}/g, '‹secret:$1›');
   return templateRender(masked, sample || {});
 }
 
 /** A `{{…}}` text field: never trimmed, syntax-checked, with a preview when the form has a sample. */
 export function templateWidget(host, node, path, opt = {}) {
-  const f = host.leaf({ ...node, type: 'string' }, path, { ...opt, controlOpts: { trim: false, validate: templateProblem } });
+  const cur = host.get(path);
+  const multiline = typeof cur === 'string' && cur.includes('\n'); // a heredoc, a multi-line toast
+  const f = host.leaf({ ...node, type: 'string' }, path, { ...opt, controlOpts: { trim: false, multiline, validate: templateProblem } });
   f.classList.add('sf-template');
   const sample = host.context.templateSample;
   if (!sample) return f;
@@ -224,6 +227,15 @@ export function templateWidget(host, node, path, opt = {}) {
   host.watch(update);
   update();
   f.append(line);
+  return f;
+}
+
+// ------------------------------------------------------------------ code
+
+/** Multi-line plain text (the `js` action's code): no trim, no template check, no preview. */
+export function codeWidget(host, node, path, opt = {}) {
+  const f = host.leaf({ ...node, type: 'string' }, path, { ...opt, controlOpts: { multiline: true } });
+  f.classList.add('sf-code');
   return f;
 }
 
@@ -267,6 +279,18 @@ export function ruleForm(item) {
   if (!isObj(item)) return 'plain';
   if (has(item, 'value')) return 'value';
   return Object.keys(item).some((k) => k !== 'when') ? 'keys' : 'value';
+}
+
+/** Is `v` a lone rule object ({when, value} or {when, ...keys}) for a rule whose values are `of`? */
+export function isRuleObject(v, of = { type: 'json' }) {
+  return isObj(v) && has(v, 'when') && !['object', 'map', 'json', 'mergeRule', 'oneOf', 'pluginOptions'].includes(of.type);
+}
+
+/** null when `v` can be a {when, ...keys} row's keys: a plain object without `when`/`value`. */
+export function keysProblem(v) {
+  if (!isObj(v)) return 'must be an object of the rule\'s keys';
+  if (has(v, 'when') || has(v, 'value')) return 'edit `when` above; a `value` key would change the rule\'s form';
+  return null;
 }
 
 /** The value a rule element stands for (as rules.js reads it). */
@@ -359,7 +383,8 @@ export function ruleWidget(host, node, path, opt = {}) {
   const label = node.label ?? String(path[path.length - 1] ?? '');
   const v = host.get(path);
   const box = el('div', { class: 'sf-rule', 'data-path': p });
-  if (!Array.isArray(v)) {
+  const single = isRuleObject(v, of); // a lone {when, value}: one rule row, no list
+  if (!Array.isArray(v) && !single) {
     const f = host.build({ ...of, label, help: node.help, required: node.required }, path, opt);
     const add = btn('sf-mode sf-add-rule', 'Add rule…', () => {
       const cur = host.get(path);
@@ -377,14 +402,20 @@ export function ruleWidget(host, node, path, opt = {}) {
   if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
   box.append(host.errorLine(path), el('div', { class: 'sf-note', text: 'The last row that matches wins.' }));
   const change = (fn) => () => {
-    const a = host.get(path);
-    fn(Array.isArray(a) ? a : []);
+    const cur = host.get(path);
+    const a = Array.isArray(cur) ? cur : cur !== undefined ? [cur] : [];
+    fn(a);
+    host.set(path, a);
     host.render();
     host.emit();
   };
+  const items = single ? [v] : v;
+  const rp = (i) => (single ? path : [...path, i]);
+  // "" in a typed row (a duration, a theme…) is a rejected edit, not a value.
+  const noEmpty = !['string', 'template', 'json', 'expr', 'icon', 'code'].includes(of.type);
   const marks = [];
   const rows = el('ol', { class: 'sf-rule-rows' });
-  v.forEach((item, i) => {
+  items.forEach((item, i) => {
     const form = ruleForm(item);
     const row = el('li', { class: 'sf-rule-row', 'data-index': String(i) });
     const now = el('span', { class: 'sf-now', text: 'now', hidden: true });
@@ -395,7 +426,7 @@ export function ruleWidget(host, node, path, opt = {}) {
       host.rowButtons(
         change((a) => a.splice(i - 1, 2, a[i], a[i - 1])),
         change((a) => a.splice(i, 2, a[i + 1], a[i])),
-        change((a) => a.splice(i, 1)), i, v.length));
+        change((a) => a.splice(i, 1)), i, items.length));
     const body = el('div', { class: 'sf-rule-body' });
     const whenLabel = `${label} rule ${i + 1}: When`;
     if (form === 'plain') {
@@ -413,20 +444,23 @@ export function ruleWidget(host, node, path, opt = {}) {
           },
         }));
       }
-      body.append(host.build({ ...of, label: 'Value' }, [...path, i], { inContainer: true, label: first ? 'Value (unless a rule below matches)' : 'Value' }));
+      body.append(host.build({ ...of, label: 'Value' }, [...path, i], { inContainer: true, noEmpty, label: first ? 'Value (unless a rule below matches)' : 'Value' }));
     } else {
-      body.append(whenField(host, [...path, i], whenLabel));
+      body.append(whenField(host, rp(i), whenLabel));
       if (form === 'value') {
-        body.append(host.build({ ...of, label: 'Value' }, [...path, i, 'value'], { inContainer: true, label: 'Value' }));
+        body.append(host.build({ ...of, label: 'Value' }, [...rp(i), 'value'], { inContainer: true, noEmpty, label: 'Value' }));
       } else {
         const { when, ...rest } = item;
-        body.append(host.leaf({ type: 'json', label: 'Value' }, [...path, i, '#keys'], {
+        body.append(host.leaf({ type: 'json', label: 'Value' }, [...rp(i), '#keys'], {
           initial: rest,
           problemLabel: `${label} rule ${i + 1}: Value`,
+          // Only a plain object of the row's own keys: anything else would drop them,
+          // and a `when` or `value` key would change the row's condition or form.
+          controlOpts: { validate: keysProblem },
           onValue: (nv) => {
-            const cur = host.get([...path, i]);
+            const cur = host.get(rp(i));
             for (const k of Object.keys(cur)) if (k !== 'when') delete cur[k];
-            Object.assign(cur, isObj(nv) ? nv : {});
+            Object.assign(cur, nv);
             host.emit();
           },
         }));
@@ -435,7 +469,7 @@ export function ruleWidget(host, node, path, opt = {}) {
     row.append(head, body);
     rows.append(row);
   });
-  if (!v.length) rows.append(el('li', { class: 'sf-note sf-empty', text: 'No rules: the default applies.' }));
+  if (!items.length) rows.append(el('li', { class: 'sf-note sf-empty', text: 'No rules: the default applies.' }));
   const verdict = el('div', { class: 'sf-rule-verdict', role: 'status', hidden: true });
   box.append(rows, verdict, el('div', { class: 'sf-rule-tools' },
     btn('sf-add sf-add-row-rule', 'Add rule', change((a) => {
@@ -443,7 +477,8 @@ export function ruleWidget(host, node, path, opt = {}) {
       a.push({ value: clone(Array.isArray(last) ? host.blank(of) : last ?? host.blank(of)) });
     }), `${label}: add a rule`),
     btn('sf-mode sf-single', 'Use a single value', () => {
-      host.set(path, clone(singleFromRules(host.get(path))));
+      const cur = host.get(path);
+      host.set(path, clone(singleFromRules(Array.isArray(cur) ? cur : [cur])));
       host.render();
       host.emit();
     }, `${label}: use a single value`)));
@@ -504,13 +539,16 @@ function propertyMap(host, bodyPath, label, skip) {
     });
     const tv = themeVar(k);
     let valueField;
-    if (tv && (typeof val === 'string' || val === undefined)) {
+    if (typeof val === 'number') {
+      // A number stays a number (opacity: 0.5), whatever the key.
+      valueField = host.leaf({ type: 'number', label: 'Value' }, [...bodyPath, k], { inContainer: true, label: 'Value', problemLabel: `${label}: ${k}` });
+    } else if (tv && (typeof val === 'string' || val === undefined)) {
       valueField = registry.control(tv, typeof val === 'string' ? val : tv.default, (nv) => {
         host.set([...bodyPath, k], nv);
         host.emit();
       });
       host.check(valueField, host.pathStr([...bodyPath, k]), `${label}: ${k}`, () => valueField.problem);
-    } else if (typeof val === 'string' || typeof val === 'number') {
+    } else if (typeof val === 'string') {
       valueField = host.leaf({ type: 'string', label: 'Value' }, [...bodyPath, k], { inContainer: true, label: 'Value', problemLabel: `${label}: ${k}` });
     } else {
       valueField = host.leaf({ type: 'json', label: 'Value' }, [...bodyPath, k], { inContainer: true, label: 'Value', problemLabel: `${label}: ${k}` });
@@ -648,7 +686,7 @@ export const OBJECT_ACTIONS = {
   },
   toggle: { label: 'Flip a ui key', blank: { toggle: '' }, fields: { toggle: { type: 'string', label: 'ui key', required: true, keep: true } } },
   toast: { label: 'Show a toast', blank: { toast: '' }, fields: { toast: { type: 'template', label: 'Text', required: true, keep: true } } },
-  js: { label: 'Run JavaScript (settings gestures only)', blank: { js: '' }, fields: { js: { type: 'template', label: 'Code', required: true, keep: true, help: 'Gets app (get, set, run, api) and ctx. Runs only from settings.gestures.' } } },
+  js: { label: 'Run JavaScript (settings gestures only)', blank: { js: '' }, fields: { js: { type: 'code', label: 'Code', required: true, keep: true, help: 'Gets app (get, set, run, api) and ctx. Runs only from settings.gestures.' } } },
 };
 
 const LIST = '__list__';
@@ -879,7 +917,7 @@ const SORT_KEY = {
   label: 'Sort key',
   default: { by: '' },
   fields: {
-    by: { type: 'string', label: 'By', required: true, keep: true, placeholder: 'updated', help: 'A dotted key of each row.' },
+    by: { type: 'string', label: 'By', required: true, keep: true, emptyOk: true, placeholder: 'updated', help: 'A dotted key of each row.' },
     desc: { type: 'bool', label: 'Descending', default: false },
     as: { type: 'select', label: 'Compare as', placeholder: 'as is', options: [{ value: 'time', label: 'Time' }] },
   },
@@ -889,9 +927,19 @@ const SORT_KEY = {
 export function sortWidget(host, node, path, opt = {}) {
   const label = node.label ?? 'Sort';
   const v = host.get(path);
+  // The keys' shape, by sorting.js (twin of the server's sort_errors); a `by` left
+  // empty is reported here, once.
+  const marker = el('span', { class: 'sf-sort-check' }); // empty: only anchors the check
+  host.check(marker, `${host.pathStr(path)}#sort`, label, () => {
+    const cur = host.get(path);
+    if (cur === undefined || !marker.parentNode || !host.shown(marker)) return null;
+    const errs = sortErrors(cur, host.pathStr(path) || 'sort');
+    return errs.length ? errs.join('; ') : null;
+  });
   if (Array.isArray(v)) {
     const f = host.build({ type: 'list', label, help: node.help, addLabel: 'Add sort key', item: SORT_KEY }, path, opt);
     f.classList.add('sf-sort');
+    f.append(marker);
     return f;
   }
   const box = el('fieldset', { class: 'sf-sort', 'data-path': host.pathStr(path) }, el('legend', { class: 'sf-legend', text: label }));
@@ -904,6 +952,6 @@ export function sortWidget(host, node, path, opt = {}) {
     host.set(path, isObj(cur) ? [cur, { by: '' }] : { by: '' });
     host.render();
     host.emit();
-  }, `${label}: add a sort key`)));
+  }, `${label}: add a sort key`)), marker);
   return box;
 }

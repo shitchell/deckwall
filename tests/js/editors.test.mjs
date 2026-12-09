@@ -432,3 +432,93 @@ test('editors.js uses no innerHTML and no Chromium>106 APIs', () => {
   const src = readFileSync(new URL('../../app/ui/js/editors.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|structuredClone|\.at\(|\.prepend\(/);
 });
+
+// ------------------------------------------------------------------ review fixes (Phase 2)
+
+test('rule: a {when, ...keys} row rejects JSON that is not a plain object of its keys', () => {
+  for (const bad of ['5', '[1, 2]', 'null', '{"when": "y", "a": 1}', '{"value": 3}']) {
+    const { root, last, form } = make({ r: { type: 'rule', label: 'R' } }, { r: [{ when: 'x', a: 1 }] });
+    type(field(root, 'r[0].#keys'), bad);
+    assert.deepEqual(last().r, [{ when: 'x', a: 1 }], bad);
+    assert.equal(form.invalid().length, 1, bad);
+    assert.match(form.invalid()[0].label, /R rule 1/, bad);
+  }
+});
+
+test('action: js code is multi-line plain text: no template check, no preview, newlines kept', () => {
+  const code = "const a = '{{';\napp.set('ui.x', a);";
+  const { root, last, form } = make(ACTION, { do: { js: 'x' } }, { templateSample: {} });
+  const f = field(root, 'do.js');
+  const ta = q(f, 'textarea');
+  assert.ok(ta, 'a textarea');
+  ta.value = code;
+  fire(ta, 'change');
+  assert.equal(last().do.js, code);
+  assert.deepEqual(form.invalid(), []);
+  assert.equal(q(f, '.sf-preview'), null);
+});
+
+test('template: a multi-line value edits in a textarea and keeps its newlines', () => {
+  const cmd = "cat <<'EOF'\n {{ now }}\nEOF";
+  const { root, last } = make({ cmd: { type: 'template', label: 'Command' } }, { cmd });
+  const ta = q(field(root, 'cmd'), 'textarea');
+  assert.ok(ta, 'a textarea for a multi-line template');
+  ta.value = `${cmd}\n`;
+  fire(ta, 'change');
+  assert.equal(last().cmd, `${cmd}\n`);
+});
+
+test('invalid(): an emptied required/keep field and "" in a typed rule row block Save', () => {
+  const ctx = { themes: [{ value: 'day', label: 'Day' }] };
+  const { root, form } = make(ACTION, { do: 'focus' }, ctx);
+  pick(all(root, 'sf-kind')[0], 'theme'); // {theme: ''}
+  assert.deepEqual(form.invalid().map((x) => x.label), ['Theme']);
+  pick(field(root, 'do.theme'), 'day');
+  assert.deepEqual(form.invalid(), []);
+  for (const kind of ['open', 'action', 'toggle', 'toast', 'js']) {
+    pick(all(root, 'sf-kind')[0], kind);
+    assert.equal(form.invalid().length, 1, kind);
+  }
+  const s = make({ sort: { type: 'sort', label: 'Sort' } }, { sort: { by: '' } });
+  assert.ok(s.form.invalid().length >= 1, 'sort {by: ""}');
+  const e = make(EVERY, { every: ['5s', { when: 'x', value: '1m' }] });
+  type(field(e.root, 'every[1].value'), '');
+  assert.deepEqual(e.form.invalid().map((x) => x.label), ['Value']);
+  // a required field that is simply absent is left to the server (Phase 1)
+  assert.deepEqual(make({ u: { type: 'template', label: 'URL', required: true } }, {}).form.invalid(), []);
+});
+
+test('mergeRule: a number property stays a number', () => {
+  const { root, last } = make({ style: { type: 'mergeRule', label: 'Style' } }, { style: [{ opacity: 0.5, color: 'red' }] });
+  const f = field(root, 'style[0].opacity');
+  const num = q(f, '.field-number');
+  num.value = '0.7';
+  fire(num, 'change');
+  assert.deepEqual(last().style[0], { opacity: 0.7, color: 'red' });
+});
+
+test('rule: false, 0 and "" round-trip; a lone {when, value} is a one-row rule', () => {
+  const B = { e: { type: 'rule', label: 'E', of: { type: 'bool' } } };
+  for (const v of [false, [false, { when: 'x', value: false }]]) assert.deepEqual(make(B, { e: v }).form.value(), { e: v });
+  const N = { e: { type: 'rule', label: 'E', of: { type: 'number' } } };
+  for (const v of [0, [0, { when: 'x', value: 0 }]]) assert.deepEqual(make(N, { e: v }).form.value(), { e: v });
+  const S = { e: { type: 'rule', label: 'E', of: { type: 'string' } } };
+  for (const v of ['', ['', { when: 'x', value: '' }]]) assert.deepEqual(make(S, { e: v }).form.value(), { e: v });
+  const { root, last, form } = make(EVERY, { every: { when: 'x', value: '1h' } }, { whenContext: { x: true } });
+  assert.deepEqual(form.value(), { every: { when: 'x', value: '1h' } });
+  assert.equal(all(root, 'sf-rule-row').length, 1, 'shown as one rule row, not JSON');
+  assert.equal(all(root, 'sf-misfit').length, 0);
+  type(field(root, 'every.value'), '2h');
+  assert.deepEqual(last().every, { when: 'x', value: '2h' });
+  click(q(root, '.sf-add-row-rule'));
+  assert.deepEqual(last().every, [{ when: 'x', value: '2h' }, { value: '2h' }]);
+});
+
+test('templatePreview masks every secret tag, filters included', () => {
+  assert.equal(E.templatePreview('a {{ secret:x | upper }} b {{secret:y}}', {}), 'a ‹secret:x› b ‹secret:y›');
+});
+
+test('sort: sorting.js sortErrors flags malformed keys (invalid())', () => {
+  const { form } = make({ sort: { type: 'sort', label: 'Sort' } }, { sort: [{ by: 'a', as: 'date' }] });
+  assert.match(form.invalid().map((x) => x.problem).join(), /as must be "time"/);
+});

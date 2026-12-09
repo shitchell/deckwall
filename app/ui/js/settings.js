@@ -988,7 +988,7 @@ async function sourceListPanel(sec) {
   const test = async (id, out) => {
     out.replaceChildren(h('p', { class: 'hint', text: 'testing…' }));
     try {
-      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, sources[id]);
+      const r = await apiSend('POST', `/api/sources/${encodeURIComponent(id)}/test`, {}); // the saved source, as a real run
       out.replaceChildren(
         h('div', { class: 'test-meta', text: `${r.error ? 'failed' : 'ok'} · ${r.ms} ms` }),
         r.error ? h('div', { class: 'errors' }, h('ul', {}, h('li', { text: r.error }))) : h('pre', { class: 'test-picked', text: pretty(r.picked) }));
@@ -1186,6 +1186,39 @@ export function settingPatch(entry, value, raw) {
   return expandKey(entry.name, objectPatch(getPath(raw, entry.name), value));
 }
 
+/** `partial` deep-merged into `base` as the server's PATCH does (app/config.py patch_obj). */
+export function applyPatch(base, partial) {
+  const out = isObj(base) ? JSON.parse(JSON.stringify(base)) : {};
+  for (const [k, v] of Object.entries(partial)) {
+    if (v === null) delete out[k];
+    else if (isObj(v)) out[k] = applyPatch(isObj(out[k]) ? out[k] : {}, v);
+    else out[k] = JSON.parse(JSON.stringify(v));
+  }
+  return out;
+}
+
+/**
+ * How to save `entry` = `value`: {method: 'PATCH', body} normally; but when the merge
+ * would not give exactly `value` (a renamed key would move to the end of its object),
+ * {method: 'PUT', body: the whole settings} with the value in place, in order.
+ */
+export function settingWrite(entry, value, raw) {
+  const patch = settingPatch(entry, value, raw);
+  const resets = value === null || value === undefined || JSON.stringify(value) === JSON.stringify(entry.default);
+  if (resets || JSON.stringify(getPath(applyPatch(raw, patch), entry.name)) === JSON.stringify(value)) {
+    return { method: 'PATCH', body: patch };
+  }
+  const body = isObj(raw) ? JSON.parse(JSON.stringify(raw)) : {};
+  const keys = entry.name.split('.');
+  let o = body;
+  for (const k of keys.slice(0, -1)) {
+    if (!isObj(o[k])) o[k] = {};
+    o = o[k];
+  }
+  o[keys[keys.length - 1]] = JSON.parse(JSON.stringify(value));
+  return { method: 'PUT', body };
+}
+
 /**
  * location.hash -> {group, panel, id}. '#data-sources'; '#cards/weather' (a kind panel
  * with that object picked); a panel or v0 section name ('#auth', '#logs') shows its
@@ -1310,7 +1343,13 @@ function undoChange(mine = null) {
 function saveSetting(entry, value, field) {
   return enqueue(async () => {
     try {
-      const r = await apiSend('PATCH', '/api/config/settings', settingPatch(entry, value, page.raw));
+      let w = settingWrite(entry, value, page.raw);
+      if (w.method === 'PUT') {
+        // A whole-settings write: start from the settings as stored now, not as loaded.
+        page.raw = (await apiGet('/api/config/settings')).raw;
+        w = settingWrite(entry, value, page.raw);
+      }
+      const r = await apiSend(w.method, '/api/config/settings', w.body);
       page.raw = r.obj;
       fieldProblem(field, null);
       const [top] = await apiGet('/api/config/backups'); // this save's backup, for Undo

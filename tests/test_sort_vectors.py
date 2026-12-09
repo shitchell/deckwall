@@ -31,6 +31,13 @@ class SortVectorTest(unittest.TestCase):
                     sort_rows(rows, v["sort"]), [rows[i] for i in v["order"]]
                 )
 
+    def test_error_vectors(self):
+        errors = [v for v in VECTORS if v["fn"] == "errors"]
+        self.assertGreaterEqual(len(errors), 5)
+        for v in errors:
+            with self.subTest(v["name"]):
+                self.assertEqual(sort_errors(v["sort"]), v["errors"])
+
     def test_time_vectors(self):
         for v in VECTORS:
             if v["fn"] != "time":

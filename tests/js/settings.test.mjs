@@ -308,3 +308,17 @@ test('formContext: dashboards, themes, cards and menus for the pickers; the when
   assert.equal(typeof ctx.whenContext().time.hour, 'number');
   assert.equal(ctx.templateSample().source.id, 'src1');
 });
+
+test('settingWrite: a PATCH unless merging would reorder keys; then the whole settings, in order', async () => {
+  const { settingWrite, applyPatch } = await import('../../app/ui/js/settings.js');
+  const entry = { name: 'menuIcon.style', default: null };
+  const raw = { theme: 'x', menuIcon: { corner: 'tr', style: { opacity: '0.2', color: 'red' } } };
+  assert.deepEqual(applyPatch({ a: 1, b: { c: 1, d: 2 } }, { b: { c: null, e: 3 }, f: 4 }), { a: 1, b: { d: 2, e: 3 }, f: 4 });
+  const same = settingWrite(entry, { opacity: '0.5', color: 'red' }, raw);
+  assert.equal(same.method, 'PATCH');
+  const renamed = settingWrite(entry, { filter: '0.2', color: 'red' }, raw); // opacity renamed, first
+  assert.equal(renamed.method, 'PUT');
+  assert.deepEqual(renamed.body, { theme: 'x', menuIcon: { corner: 'tr', style: { filter: '0.2', color: 'red' } } });
+  assert.deepEqual(Object.keys(renamed.body.menuIcon.style), ['filter', 'color']);
+  assert.equal(settingWrite(entry, [{ a: 1 }], raw).method, 'PATCH', 'a list replaces wholesale');
+});

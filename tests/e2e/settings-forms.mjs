@@ -34,6 +34,9 @@
 //  15. settings `gestures`: add a rule (swipe up from the bottom edge -> a toast whose
 //      template keeps its leading space), Save, the API has it; screenshot ->
 //      out/settings-gesture-desktop-<build>.png;
+//  16. review fixes: a {when, ...keys} rule row's Value set to non-object JSON is refused
+//      (Save names it, nothing saved); a gesture whose Do is "Apply a theme" with no theme
+//      blocks Save naming Theme; a `js` action keeps multi-line code with '{{' as typed;
 //  and at 601 px: out/settings-rule-portrait-<build>.png, out/settings-gesture-portrait-<build>.png.
 // Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
@@ -221,7 +224,8 @@ async function main() {
 
     for (const [name, exe] of builds()) {
       // Each build starts from the same state.
-      for (const id of ['weather2', 'keep', 'hop', 'fresh']) await api('DELETE', `/api/config/sources/${id}`);
+      for (const id of ['weather2', 'keep', 'hop', 'fresh', 'rk']) await api('DELETE', `/api/config/sources/${id}`);
+      await api('PUT', '/api/config/sources/rk', { id: 'rk', kind: 'static', value: 1, every: ['5m', { when: 'screen.on == false', slow: true }] });
       await api('PUT', '/api/config/sources/keep', { id: 'keep', kind: 'static', value: 1, custom: { a: [1, 2] }, every: '5m' });
       await api('PUT', '/api/config/sources/hop', { id: 'hop', kind: 'http', request: { url: stubUrl }, node: 'sat' });
       await api('PATCH', '/api/config/settings', { cues: { enabled: null }, gestures: null });
@@ -474,6 +478,37 @@ async function main() {
       const savedG = (await api('GET', '/api/config/settings')).raw.gestures || [];
       check(same(savedG[nGest], wantGesture), `the new gesture rule saves (${JSON.stringify(savedG[nGest])})`);
       check(savedG[nGest]?.do?.toast?.startsWith(' '), 'a template field keeps its leading space');
+
+      // 16. Review fixes, end to end.
+      // (1) a {when, ...keys} row's keys must stay an object
+      await page.goto(`${base}/settings#sources/rk`);
+      await page.reload();
+      await page.waitForSelector(`${F('every[1].#keys')} textarea`);
+      await page.fill(`${F('every[1].#keys')} textarea`, '5');
+      await page.locator(`${F('every[1].#keys')} textarea`).blur();
+      await page.click(`${ED} button.save`);
+      await waitFor('keys edit refused', async () => /Fix Every rule 2: Value first/.test(await page.textContent(`${ED} > .errors`)));
+      check(same((await api('GET', '/api/config/sources/rk')).every, ['5m', { when: 'screen.on == false', slow: true }]), 'a non-object keys edit is refused and nothing is saved');
+      // (3) a half-built action blocks Save, naming the field; (2) js keeps multi-line code
+      await page.goto(`${base}/settings#gestures`);
+      await page.reload();
+      await page.click('section[data-section="gestures"] details.advanced > summary');
+      await page.waitForSelector(`${GEST} .sf-gestures`);
+      await page.click(`${GEST} .sf-gestures > button.sf-add`);
+      const row2 = (p) => `${GEST} .field[data-path="value[${nGest + 1}]${p}"]`;
+      await page.waitForSelector(`${row2('.do#kind')} select`);
+      await page.selectOption(`${row2('.do#kind')} select`, 'theme');
+      await page.click(`${GEST} .setting-save`);
+      await waitFor('half-built refused', async () => /Fix Theme first/.test(await page.textContent(`${GEST} .setting-error`)));
+      check(((await api('GET', '/api/config/settings')).raw.gestures || []).length === nGest + 1, 'a gesture with an empty theme is not saved');
+      const code = "const open = '{{';\napp.set('ui.x', open);";
+      await page.selectOption(`${row2('.do#kind')} select`, 'js');
+      await page.fill(`${row2('.do.js')} textarea`, code);
+      await page.locator(`${row2('.do.js')} textarea`).blur();
+      await page.click(`${GEST} .setting-save`);
+      await waitFor('js gesture saved', async () => ((await api('GET', '/api/config/settings')).raw.gestures || []).length === nGest + 2).catch(() => {});
+      const jsSaved = ((await api('GET', '/api/config/settings')).raw.gestures || [])[nGest + 1];
+      check(jsSaved?.do?.js === code, `a js action keeps multi-line code with '{{' (${JSON.stringify(jsSaved?.do)})`);
 
       // 8. The K88's portrait width.
       await page.setViewportSize({ width: 601, height: 962 });

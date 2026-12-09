@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseTime, sortRows, sortedIndices } from '../../app/ui/js/sorting.js';
+import { parseTime, sortRows, sortedIndices, sortErrors } from '../../app/ui/js/sorting.js';
 
 const vectors = JSON.parse(readFileSync(new URL('../../spec/sort-vectors.json', import.meta.url), 'utf8'));
 
@@ -18,6 +18,8 @@ for (const v of vectors) {
       assert.deepEqual(sortedIndices(v.rows, v.sort), v.order);
       assert.deepEqual(sortRows(v.rows, v.sort), v.order.map((i) => v.rows[i]));
     });
+  } else if (v.fn === 'errors') {
+    test(v.name, () => assert.deepEqual(sortErrors(v.sort), v.errors));
   } else {
     test(v.name, () => {
       const got = parseTime(v.in);

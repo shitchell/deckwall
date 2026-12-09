@@ -624,28 +624,45 @@ def build_router(app):
     async def test(req):
         id = req.params["id"]
         draft = body_obj(req)
-        if draft:
+        saved = not draft or set(draft) == {"options"}
+        if not draft:
+            src = await source_or_404(id)
+        elif saved:
+            # {"options"} only: the saved plugin source with these options merged
+            # over its own, as POST /api/sources/{id}/run does (a home node's Test).
+            src = await source_or_404(id)
+            overrides = draft["options"]
+            if not isinstance(overrides, dict):
+                raise HTTPError(400, "options must be an object")
+            if src.get("kind") != "plugin":
+                raise HTTPError(400, "option overrides need a plugin source")
+            src = dict(src, options=dict(src.get("options") or {}, **overrides))
+        else:
             draft.setdefault("id", id)
             errors = validate("sources", draft)
             if errors:
                 raise HTTPError(422, "validation failed", errors)
             src = draft
-        else:
-            src = await source_or_404(id)
         node = src.get("node")
         if not is_local_node(node, await run(app.settings)):
             # The satellite holds the plugin and credentials: dry-run it there.
             require_kiosk_or_login(req)
-            return Response.json(json_safe(await test_on_node(node, id, src)))
+            return Response.json(json_safe(await test_on_node(node, id, src, saved)))
         return Response.json(json_safe(await test_source(src, app.source_ctx)))
 
-    async def test_on_node(node, id, src):
-        """``test_source`` on paired ``node``; a node that can't run it is an error in
+    async def test_on_node(node, id, src, saved):
+        """``test_source`` on paired ``node``. A saved source runs as a real run does
+        (``run_remote``): the node's own saved copy, with this copy's plugin options
+        merged over it. A draft runs as sent. A node that can't run it is an error in
         the result (as a failed fetch is), never a 5xx. The node scrubs its secrets;
         this node's token for it is scrubbed here too."""
         t0 = time.monotonic()
         try:
-            r = await app.nodes.test_remote(node, id, src)
+            if saved:
+                opts = src.get("options") if src.get("kind") == "plugin" else None
+                r = await app.nodes.test_remote_saved(node, id, opts or None)
+            else:
+                r = await app.nodes.test_remote(node, id, src)
         except SourceError as e:
             r = {"error": str(e)}
         out = {k: r.get(k) for k in ("raw", "picked", "error")}

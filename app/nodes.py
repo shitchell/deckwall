@@ -424,6 +424,13 @@ class Nodes:
         body = {k: v for k, v in draft.items() if k != "node"}
         return await self._post(node, self._source_path(src_id, "test"), body)
 
+    async def test_remote_saved(self, node, src_id, options=None):
+        """Dry-run the saved source ``src_id`` on paired node ``node`` as a real run
+        does (``run_remote``): that node's copy, with ``options`` (a plugin source's
+        options on this node) merged over its own."""
+        body = {"options": options} if options else {}
+        return await self._post(node, self._source_path(src_id, "test"), body)
+
     def _get_plugins_blocking(self, node):
         """GET ``/api/plugins`` on ``node``: ``(kind, result)`` as ``_post_blocking``."""
         info = self.paired().get(node)

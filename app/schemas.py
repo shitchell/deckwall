@@ -30,6 +30,7 @@ STRUCT_TYPES = ("object", "list", "map", "oneOf", "pluginOptions")
 WIDGET_TYPES = (
     "expr",
     "template",
+    "code",
     "mergeRule",
     "action",
     "sourceAction",
