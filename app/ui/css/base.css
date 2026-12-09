@@ -935,6 +935,71 @@ body[data-focus-mode] .card.focused.magnify {
   background: var(--status-stuck-bg);
 }
 
+/* A full context (status full): a small horizontal gauge, like a battery, completely
+   filled. It reads as "full" by shape (one solid bar), not by colour (Shaun
+   is colour blind): the outline is the card's text colour, so it contrasts on light and
+   dark cards, and the fill is the bright warn colour. Compacting (status compacting): the
+   same gauge with a grey fill squeezing to about a third and back (transform only:
+   compositor). Its resting fill is about half, which is what reduced motion (m3.css cuts
+   the animation short) leaves on screen, so it never reads as full. The gauge sits in the
+   same 1.35em box as the other badges; the terminal nub is a 2-stop gradient on the box. */
+.view-table .status.full,
+.view-table .status.compacting {
+  position: relative;
+  border-radius: 0;
+  background: linear-gradient(var(--card-fg), var(--card-fg)) no-repeat right center / 0.1em 0.32em;
+}
+
+.view-table .status.full::before,
+.view-table .status.compacting::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0.1em;
+  top: 0.3em;
+  bottom: 0.3em;
+  border: 0.1em solid var(--card-fg);
+  border-radius: 0.14em;
+  box-sizing: border-box;
+}
+
+.view-table .status.full::after,
+.view-table .status.compacting::after {
+  content: "";
+  position: absolute;
+  left: 0.18em;
+  right: 0.28em;
+  top: 0.48em;
+  bottom: 0.48em;
+  border-radius: 0.04em;
+  background: var(--warn);
+  transform-origin: left center;
+}
+
+/* Full: the fill meets the outline, one solid bar. Compacting keeps a gap between them,
+   so even at its widest it is an outline around a separate bar. */
+.view-table .status.full::after {
+  left: 0.1em;
+  right: 0.2em;
+  top: 0.4em;
+  bottom: 0.4em;
+}
+
+.view-table .status.compacting::after {
+  background: var(--muted);
+  transform: scaleX(0.55);
+  animation: table-squeeze var(--pulse-duration) ease-in-out infinite alternate;
+}
+
+@keyframes table-squeeze {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0.35);
+  }
+}
+
 @keyframes table-pulse {
   from {
     opacity: 1;

@@ -23,7 +23,7 @@ tablet (home, :8088) --POST /api/sources/{id}/run, Bearer node token--> laptop (
 | `plugins/ado_workitems.py` | `ado-workitems` | `[{id, title, state, type, url}]` |
 | `plugins/ado_pipelines.py` | `ado-pipelines` | `[{id, pipeline, result, status, branch, finished, url, state, when, reason, who}]`, plus `failure` on failed builds (see [below](#ado-build-failures)) |
 | `plugins/m365.py` | `m365-unread` | `{value, label, count, items, sources}` (`all`: `{teams, mail, value, label, sources}`); mail items `{from, address, subject, preview, at, url}`, teams items `{chat, from, preview, at, url}`; `sources` follows [the `sources` convention](#the-sources-convention). `what: calendar`: your Outlook meetings, `{value, label, range, today, start, end, count, items, days}` (see [below](#outlook-calendar)) |
-| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, needs_you, shells, stuck, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host, shells, shells_bg, shell_stuck, stuck_command, ...}` (see [below](#claude-sessions)) |
+| `plugins/claude_sessions.py` | `claude-sessions` | `{total, working, subagents, idle, needs_you, shells, stuck, context_full, errored, compacting, host, items}`; items `{id, session, project, cwd, state, agents, status, since, started, model, tmux, host, shells, shells_bg, shell_stuck, stuck_command, failure, compacting, ...}` (see [below](#claude-sessions)) |
 | `config/settings.json` | | `node.role = "satellite"`, `node.name = "libre"` |
 | `config/sources/*.json` | | `jira-mine`, `ado-items`, `ado-builds`, `m365` (`what: all`), `calendar` (`what: calendar`, today's meetings still to come) |
 
@@ -214,8 +214,8 @@ needs no secrets and makes no network calls.
 **What it reads.** The live markers that the dotfiles hook `session-live.sh` writes, one per
 session process: `~/.claude/live/<session>.<pid>.live`, holding `key=value` lines
 (`session_id`, `claude_pid`, `started`, `cwd`, `model`, `tmux`, ...). It also needs the
-`state=`, `state_at=`, `agents=` and `needs=` lines that the hook's `state` subcommand
-writes. `state` is one of three things the hooks can observe:
+`state=`, `state_at=`, `agents=`, `needs=`, `failure=`, `compacting=` and `shell=` lines that
+the hook's `state` subcommand writes. `state` is one of three things the hooks can observe:
 
 | `state` | meaning |
 |---|---|
@@ -304,17 +304,6 @@ inside a longer word or a flag such as `--read-only`). Both a foreground and a b
 shell can be stuck. An invalid regex or a non-numeric `shell_stuck_after` fails the source
 with a clear error.
 
-The shown `state`, highest first:
-
-| `state` | when | `status` | table badge |
-|---|---|---|---|
-| `needs-you` | `needs=` is set | `warn` | amber `!` |
-| `shell-stuck` | any shell is stuck | `stuck` | `>_` white on red |
-| `working` | the parent is mid-turn | `running` | spinner |
-| `subagents` | subagents still run | `background` | pulsing two squares |
-| `shell` | a shell runs, nothing else | `shell` | `>_` in the accent colour |
-| `idle` | nothing | `idle` | `–` |
-
 Each row also has `shells` (running `fg` + `bg` shells), `shells_bg`, `shell_stuck` (true
 while any shell is stuck, even under `needs-you`) and `stuck_command`: the first stuck
 command, whitespace collapsed, cut to 120 characters with `…` (`""` when none, or with
@@ -336,11 +325,70 @@ Known limits:
 - The pattern is a heuristic: a long `find` over a big tree is red after 5 minutes, and a
   loop in a script whose command line has none of the words is never red.
 
+**Context full, errors and compaction.** Since 2026-12-08 the marker has two more flags,
+both about the session itself (a hook payload with an `agent_id` is ignored: a subagent's
+failure or compaction is not the parent's):
+
+- `failure=<kind>`: the parent's last turn ended on an API error. The `StopFailure` hook
+  (`state stop-failure`) sets it and ends the turn as `Stop` does. `kind` is `context` when
+  the context is full, otherwise `StopFailure`'s `error` value (`rate_limit`,
+  `server_error`, `max_output_tokens`, …; `unknown` if missing), lower-cased, letters,
+  digits and `_` only. Context full means `error` is `invalid_request` (or missing) and
+  `last_assistant_message` or `error_details` says "prompt is too long", or says "context"
+  together with "limit" or "window" (any case). At the limit, Claude Code 2.1.319 fails the
+  turn with `error: "invalid_request"` and the text `Prompt is too long`.
+- `compacting=<trigger>`: a compaction runs, `manual` (`/compact`) or `auto`. Set by
+  `PreCompact` (`state compact-start`), cleared by `PostCompact` (`state compact-end`).
+  After a compaction `SessionStart` fires again with `source: "compact"`; the hook's `start`
+  treats that re-entry as `compact-end` too, in case `PostCompact` was missed.
+
+What clears them:
+
+| event | `failure=` | `compacting=` |
+|---|---|---|
+| `PreCompact` (`compact-start`) | cleared (you, or auto-compact, acted on it) | set |
+| `PostCompact` (`compact-end`), `SessionStart` `compact` | cleared (a compaction frees the context) | cleared |
+| `UserPromptSubmit`, the main session's `PostToolUse` (`working`) | cleared (the session runs again) | cleared (nothing runs mid-compaction) |
+| `Stop`, `Notification` `idle_prompt` (`stop`) | **kept** | cleared |
+| `StopFailure` (`stop-failure`) | set | cleared |
+| a subagent's events | kept | kept |
+
+`Stop` keeps the failure because an `idle_prompt` notification maps to `stop` and can land
+after the `StopFailure` of the same turn end; either order leaves the failure set.
+`PreCompact` clears it because context-full ranks above compacting: a kept failure would
+hide the compaction that fixes it.
+
+Known limits:
+- A `/compact` that fails fires no `PostCompact`, so the row shows `compacting` until your
+  next prompt, the session's next tool call or its next turn end.
+- The context-full test reads the error text. If a Claude Code version words it
+  differently, the row shows `errored` (with `failure` `invalid_request`) instead.
+
+**The shown state.** The plugin works it out from the marker, highest first:
+
+| `state` | when | `status` | table badge |
+|---|---|---|---|
+| `needs-you` | `needs=` is set | `warn` | amber `!` |
+| `context-full` | `failure=context` | `full` | a filled gauge |
+| `errored` | `failure=` is any other kind | `bad` | `✗` |
+| `shell-stuck` | any shell is stuck | `stuck` | `>_` white on red |
+| `compacting` | `compacting=` is set | `compacting` | the gauge, its fill squeezing |
+| `working` | the parent is mid-turn | `running` | spinner |
+| `subagents` | subagents still run | `background` | pulsing two squares |
+| `shell` | a shell runs, nothing else | `shell` | `>_` in the accent colour |
+| `idle` | nothing | `idle` | `–` |
+
+`context-full` and `errored` rank the same (a marker holds one failure kind). `state_at`
+(the row's `since`) is when this shown state last changed, by the same order without the
+shell states: the hook sets it whenever setting or clearing a flag, or a change of `state=`,
+changes the shown state; a change underneath a higher flag doesn't move it. Shell lines
+never move it, because they turn stuck on the plugin's clock.
+
 **Prerequisite:** the hook must have that `state` subcommand and those hook entries in
 `~/.claude/settings.json`. A marker with no `state=`, an unknown one, or `state=needs-you`
 (from the hook before 2026-12-07, where it only meant "stopped") counts as `idle`, with
 `since` = `started` when there is no `state_at=`. A marker with no `agents=` has `agents` 0;
-one with no `needs=` is not flagged.
+one with no `needs=`, `failure=` or `compacting=` is not flagged.
 
 **Liveness.** A marker counts only if all three checks pass:
 
@@ -374,16 +422,19 @@ it costs nothing extra. CLI sessions are always shown.
 **Read-only.** The plugin never deletes or edits markers. The markers left by crashed
 sessions are what session recovery (`session-live.sh list`) uses.
 
-**Output.** `working`, `subagents`, `idle`, `needs_you`, `shells` and `stuck` count the items
-in each shown state (`shells` the rows in state `shell`, `stuck` those in `shell-stuck`; a
-flagged row counts only in `needs_you`); `total` counts them all. The items are
+**Output.** `working`, `subagents`, `idle`, `needs_you`, `shells`, `stuck`, `context_full`,
+`errored` and `compacting` count the items in each shown state (`shells` the rows in state
+`shell`, `stuck` those in `shell-stuck`; a row counts once, in its shown state); `total`
+counts them all. Each row reports both flags as written, `failure` (the kind, or `""`) and
+`compacting` (the trigger, or `""`), whatever state it shows. The items are
 sorted most recent `since` first; `needs-you` rows are not pulled to the top. `since` is
 `state_at`, or `started` if there is none. `agents` is the number of running subagents.
 `project` is the last part of `cwd`, `~` for the home directory, or `?` if the marker has no
 `cwd`. `status` is `running` for `working`, `background` for `subagents`, `idle` for
-`idle`, `warn` for `needs-you`, `shell` for `shell` and `stuck` for `shell-stuck`, so a
-`table` column of type `status` shows a spinner, a pulsing two-squares mark, a quiet `–`, an
-amber `!`, an accent `>_` or a red `>_`. A missing markers dir gives zero counts, not an error.
+`idle`, `warn` for `needs-you`, `shell` for `shell`, `stuck` for `shell-stuck`, `full` for
+`context-full`, `bad` for `errored` and `compacting` for `compacting`, so a `table` column of
+type `status` shows a spinner, a pulsing two-squares mark, a quiet `–`, an amber `!`, an
+accent `>_`, a red `>_`, a filled gauge, a `✗` or a gauge whose fill squeezes. A missing markers dir gives zero counts, not an error.
 
 **Last message.** Each row also has `last_text`, Claude's most recent message in that
 session, and `last_at`, that message's ISO timestamp. The plugin reads the transcript JSONL

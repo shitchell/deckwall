@@ -8,7 +8,9 @@
 // Column types (default: plain text):
 //   status  a ✓ / ✗ / ! / – badge, a spinner while busy (--spin-duration), a pulsing
 //           two-squares mark while the work runs elsewhere, in the background, or an ASCII
-//           >_ while a shell command runs (accent) or looks stuck (red) (see statusKind)
+//           >_ while a shell command runs (accent) or looks stuck (red), a filled gauge
+//           when full (a Claude session's context), the gauge squeezing while it
+//           compacts (see statusKind)
 //   ago     a timestamp (ISO string or epoch seconds) as "1h13m ago"; ticks per minute
 //   avatar  {name, image?, initials?} or a name string: the image, else initials
 //   icon    an icon (icons.js) per value: {icons: {value: name}, colors?: {value: css},
@@ -61,7 +63,7 @@ export function columnsFor(rows, options) {
 // ---------------------------------------------------------------- status
 const KINDS = {
   ok: ['succeeded', 'success', 'successful', 'passed', 'pass', 'ok', 'done', 'true'],
-  bad: ['failed', 'failure', 'fail', 'error', 'errored', 'broken', 'false'],
+  bad: ['failed', 'failure', 'fail', 'error', 'errored', 'bad', 'broken', 'false'],
   warn: ['partiallysucceeded', 'partial', 'warning', 'warn', 'unstable'],
   off: ['canceled', 'cancelled', 'skipped', 'aborted', 'idle'],
   busy: ['inprogress', 'notstarted', 'running', 'queued', 'pending', 'started', 'waiting', 'cancelling', 'postponed', ''],
@@ -71,11 +73,14 @@ const KINDS = {
   // run too long for a loop-prone command (grep, while, ...): probably stuck
   shell: ['shell', 'background-shell'],
   stuck: ['stuck', 'shell-stuck', 'hung'],
+  // a Claude session's context is full; a compaction is shrinking it
+  full: ['full', 'context-full'],
+  compacting: ['compacting', 'compact'],
 };
 // >_ is ASCII on purpose: the K88's Android 6 fonts lack most terminal symbols
-const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', background: '', shell: '>_', stuck: '>_', unknown: '?' };
+const GLYPH = { ok: '✓', bad: '✗', warn: '!', off: '–', busy: '', background: '', shell: '>_', stuck: '>_', full: '', compacting: '', unknown: '?' };
 
-/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'background' | 'shell' | 'stuck' | 'unknown'. Missing counts as busy (no result yet). */
+/** -> 'ok' | 'bad' | 'warn' | 'off' | 'busy' | 'background' | 'shell' | 'stuck' | 'full' | 'compacting' | 'unknown'. Missing counts as busy (no result yet). */
 export function statusKind(v) {
   const s = v === null || v === undefined ? '' : String(v).toLowerCase();
   for (const [kind, words] of Object.entries(KINDS)) if (words.includes(s)) return kind;

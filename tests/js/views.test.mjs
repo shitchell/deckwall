@@ -249,7 +249,7 @@ test('agoText: compact relative time, dropping zero parts', () => {
 
 test('statusKind maps common build/check states', () => {
   for (const v of ['succeeded', 'success', 'passed', 'ok', true]) assert.equal(statusKind(v), 'ok', String(v));
-  for (const v of ['failed', 'failure', 'error', false]) assert.equal(statusKind(v), 'bad', String(v));
+  for (const v of ['failed', 'failure', 'error', 'bad', false]) assert.equal(statusKind(v), 'bad', String(v));
   for (const v of ['partiallySucceeded', 'warning']) assert.equal(statusKind(v), 'warn', v);
   for (const v of ['canceled', 'cancelled', 'skipped']) assert.equal(statusKind(v), 'off', v);
   for (const v of ['inProgress', 'notStarted', 'running', 'queued', 'pending', null, undefined, '']) {
@@ -289,6 +289,31 @@ test('table status cells: shell and stuck show an ASCII >_ in their own kinds', 
   assert.equal(badges[0].textContent, '>_');
   assert.equal(badges[1].textContent, '>_');
   assert.equal(badges[1].getAttribute('title'), 'stuck');
+});
+
+test('statusKind: a full context is full; a compaction is compacting', () => {
+  for (const v of ['full', 'Full', 'context-full']) assert.equal(statusKind(v), 'full', v);
+  for (const v of ['compacting', 'Compacting', 'compact']) assert.equal(statusKind(v), 'compacting', v);
+  // all nine claude-sessions status words (errored -> bad, the existing ✗)
+  assert.deepEqual(
+    ['warn', 'full', 'bad', 'stuck', 'compacting', 'running', 'background', 'shell', 'idle'].map(statusKind),
+    ['warn', 'full', 'bad', 'stuck', 'compacting', 'busy', 'background', 'shell', 'off'],
+  );
+  assert.equal(statusKind('errored'), 'bad');
+});
+
+test('table status cells: full and compacting are glyphless gauges of their own kinds', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const columns = [{ key: 'status', type: 'status', label: '' }];
+  views.table.render(el, [{ status: 'full' }, { status: 'compacting' }], card('table', { columns }), {});
+  const badges = el.querySelector('tbody').querySelectorAll('tr').map((r) => r.querySelector('.status'));
+  assert.ok(badges[0].classList.contains('full'));
+  assert.ok(badges[1].classList.contains('compacting'));
+  assert.equal(badges[0].textContent, '');
+  assert.equal(badges[1].textContent, '');
+  assert.equal(badges[0].getAttribute('title'), 'full');
+  assert.equal(badges[1].getAttribute('title'), 'compacting');
 });
 
 test('initialsOf: first and last word, or a given override', () => {

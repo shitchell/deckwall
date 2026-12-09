@@ -284,6 +284,9 @@ class TestShape(Base):
                 "needs_you",
                 "shells",
                 "stuck",
+                "context_full",
+                "errored",
+                "compacting",
                 "host",
                 "items",
             ],
@@ -334,6 +337,9 @@ class TestShape(Base):
                 "needs_you": 0,
                 "shells": 0,
                 "stuck": 0,
+                "context_full": 0,
+                "errored": 0,
+                "compacting": 0,
                 "host": "libre",
                 "items": [],
             },
@@ -1013,6 +1019,9 @@ class TestShells(Base):
                 "needs_you",
                 "shells",
                 "stuck",
+                "context_full",
+                "errored",
+                "compacting",
                 "host",
                 "items",
             ],
@@ -1092,4 +1101,91 @@ class TestShells(Base):
                 seen[1]["commands"],
             ),
             (60, r"\bmake\b", False),
+        )
+
+
+class TestFailureAndCompacting(Base):
+    """failure= (the last turn ended on an API error) and compacting= (a compaction
+    runs) from the hook; shown order: needs-you > context-full = errored >
+    shell-stuck > compacting > working > subagents > shell > idle."""
+
+    row = TestShells.row
+
+    def setUp(self):
+        super().setUp()
+        self.pid = 60
+
+    def flags(self, state="idle", failure=None, compacting=None, **kw):
+        extra = []
+        if failure is not None:
+            extra.append("failure=%s\n" % failure)
+        if compacting is not None:
+            extra.append("compacting=%s\n" % compacting)
+        return self.row(state, raw="".join(extra), **kw)
+
+    def test_context_full(self):
+        out, r = self.flags("idle", failure="context")
+        self.assertEqual((r["state"], r["status"]), ("context-full", "full"))
+        self.assertEqual((r["failure"], r["compacting"]), ("context", ""))
+        self.assertEqual((out["context_full"], out["errored"], out["idle"]), (1, 0, 0))
+        self.assertEqual(r["since"], "2026-12-06T10:30:00-05:00")  # state_at
+
+    def test_other_failures_are_errored(self):
+        for kind in ("rate_limit", "server_error", "invalid_request", "unknown"):
+            out, r = self.flags("idle", failure=kind)
+            self.assertEqual((r["state"], r["status"]), ("errored", "bad"), kind)
+            self.assertEqual(r["failure"], kind)
+            self.assertEqual((out["errored"], out["context_full"]), (1, 0))
+
+    def test_compacting(self):
+        for trigger in ("manual", "auto"):
+            out, r = self.flags("working", compacting=trigger)
+            self.assertEqual((r["state"], r["status"]), ("compacting", "compacting"))
+            self.assertEqual((r["compacting"], r["failure"]), (trigger, ""))
+            self.assertEqual((out["compacting"], out["working"]), (1, 0))
+
+    def test_empty_and_missing_flags_change_nothing(self):
+        _, r = self.flags("working", failure="", compacting="")
+        self.assertEqual(
+            (r["state"], r["failure"], r["compacting"]), ("working", "", "")
+        )
+        _, r = self.row("subagents")  # an older marker: neither line
+        self.assertEqual(
+            (r["state"], r["failure"], r["compacting"]), ("subagents", "", "")
+        )
+
+    def test_order(self):
+        loop = shell("t1", NOW - 600, "fg", "while :; do grep x y; done")
+        bg = shell("b1", NOW - 30, "bg", "npm test")
+        cases = [
+            # (state, needs, failure, compacting, shells) -> shown state
+            (("working", "main", "context", "auto", [loop]), "needs-you"),
+            (("working", "", "context", "auto", [loop]), "context-full"),
+            (("working", "", "rate_limit", "auto", [loop]), "errored"),
+            (("working", "", "", "auto", [loop]), "shell-stuck"),
+            (("working", "", "", "auto", [bg]), "compacting"),
+            (("subagents", "", "", "manual", []), "compacting"),
+            (("idle", "", "", "manual", [bg]), "compacting"),
+            (("working", "", "", "", [bg]), "working"),
+            (("subagents", "", "", "", [bg]), "subagents"),
+            (("idle", "", "", "", [bg]), "shell"),
+            (("idle", "", "", "", []), "idle"),
+        ]
+        for (state, needs, failure, compacting, shells), shown in cases:
+            _, r = self.flags(
+                state,
+                failure=failure,
+                compacting=compacting,
+                needs=needs,
+                shells=shells,
+            )
+            self.assertEqual(r["state"], shown, (state, needs, failure, compacting))
+            # the raw flags are reported whatever is shown
+            self.assertEqual((r["failure"], r["compacting"]), (failure, compacting))
+
+    def test_flag_values_are_reported_as_written(self):
+        _, r = self.flags("idle", failure="max_output_tokens", compacting="auto")
+        self.assertEqual(
+            (r["state"], r["failure"], r["compacting"]),
+            ("errored", "max_output_tokens", "auto"),
         )

@@ -2,7 +2,7 @@
 
 Reads the live markers that ~/.claude/hooks/session-live.sh writes
 (~/.claude/live/<session>.<pid>.live: key=value lines, plus state=, state_at=,
-agents= and needs= from its `state` subcommand). Read-only: never deletes markers (the crashed
+agents=, needs=, failure=, compacting= and shell= from its `state` subcommand). Read-only: never deletes markers (the crashed
 ones are what session recovery uses).
 
 state is one of three observable states: working (the parent session is mid-turn),
@@ -23,15 +23,27 @@ background shell; bgp: a background call not yet confirmed running, not counted)
 origin and the command as a JSON string, tab-separated. shells counts the fg and bg
 lines, shells_bg the bg ones. A shell is stuck when it has run longer than
 shell_stuck_after seconds AND its command matches shell_stuck_pattern (loop-prone
-words: grep, while, for, ...). The shown state, highest first: needs-you >
-shell-stuck > working > subagents > shell (a shell runs, nothing else) > idle.
+words: grep, while, for, ...).
+
+Two more flags (since 2026-12-08): failure=<kind> is set when the parent's last turn
+ended on an API error (the StopFailure hook): `context` when the context is full,
+else the error (rate_limit, server_error, ...). compacting=<trigger> (manual or
+auto) is set while a compaction runs. Empty or missing = not set. The row reports
+both as written (failure, compacting).
+
+The shown state, highest first (the hook's state_at follows the same order, without
+the shell states):
+  needs-you > context-full = errored (failure= set; context-full when it is
+  `context`) > shell-stuck > compacting > working > subagents > shell (a shell
+  runs, nothing else) > idle.
 stuck_command is the first stuck command, whitespace collapsed and clipped to
 STUCK_CHARS (commands=false leaves it "").
 
 status maps state to a word the table view's `status` column type understands:
 working -> running (spinner), subagents -> background (the dimmer spinner),
 idle -> idle (a quiet dash), needs-you -> warn (the amber !), shell -> shell (a
-calm >_), shell-stuck -> stuck (a red >_).
+calm >_), shell-stuck -> stuck (a red >_), context-full -> full (a filled gauge),
+errored -> bad (the ✗ badge), compacting -> compacting (the gauge, squeezing).
 
 A marker counts only while its process is alive and is the same process:
   1. /proc/<pid> exists;
@@ -125,7 +137,15 @@ STATUS = {"working": "running", "subagents": "background", "idle": "idle"}
 NEEDS = "needs-you"  # the shown state while needs= is non-empty
 NEEDS_STATUS = "warn"
 SHELL, STUCK = "shell", "shell-stuck"  # shown states computed from shell= lines
-SHOWN_STATUS = {NEEDS: NEEDS_STATUS, STUCK: "stuck", SHELL: "shell"}
+FULL, ERRORED, COMPACTING = "context-full", "errored", "compacting"  # from the flags
+SHOWN_STATUS = {
+    NEEDS: NEEDS_STATUS,
+    STUCK: "stuck",
+    SHELL: "shell",
+    FULL: "full",
+    ERRORED: "bad",
+    COMPACTING: "compacting",
+}
 SHELL_KINDS = ("fg", "bg")  # bgp (pending) lines are not counted
 STUCK_CHARS = 120
 WINDOWS = (256 * 1024, 2 * 1024 * 1024)  # tail bytes to scan, tried in order
@@ -503,10 +523,16 @@ def collect(
             for s in shells
             if now - s["first"] > stuck_after and rx.search(s["command"])
         ]
+        failure = m.get("failure") or ""
+        compacting = m.get("compacting") or ""
         if any(o for o in (m.get("needs") or "").split(",")):
             state = NEEDS
+        elif failure:
+            state = FULL if failure == "context" else ERRORED
         elif stuck:
             state = STUCK
+        elif compacting:
+            state = COMPACTING
         elif shells and state == "idle":
             state = SHELL
         stuck_command = ""
@@ -559,6 +585,8 @@ def collect(
                 "shells_bg": sum(1 for s in shells if s["kind"] == "bg"),
                 "shell_stuck": bool(stuck),
                 "stuck_command": stuck_command,
+                "failure": failure,
+                "compacting": compacting,
             }
         )
     for cache in (_CACHE, _HEAD):
@@ -571,6 +599,9 @@ def collect(
     out["needs_you"] = sum(1 for r in items if r["state"] == NEEDS)
     out["shells"] = sum(1 for r in items if r["state"] == SHELL)
     out["stuck"] = sum(1 for r in items if r["state"] == STUCK)
+    out["context_full"] = sum(1 for r in items if r["state"] == FULL)
+    out["errored"] = sum(1 for r in items if r["state"] == ERRORED)
+    out["compacting"] = sum(1 for r in items if r["state"] == COMPACTING)
     out.update(host=host, items=items)
     return out
 
