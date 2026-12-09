@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.0 (2026-12-09)
+
+### Features
+
+- **layout-edit:** place unplaced cards, grid size, remove from layout, automatic layout (08099bf)
+
+### Fixes
+
+- **layout-edit:** review findings (5d8c2de)
+
 ## v0.7.0 (2026-12-09)
 
 ### Features
