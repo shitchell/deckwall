@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.0 (2026-12-09)
+
+### Features
+
+- **settings:** shared editors (rule, mergeRule, expr, template, action, gesture, sort, pickers) (58d7d69)
+
+### Fixes
+
+- **settings:** phase 2 review findings (28fced4)
+
 ## v0.4.1 (2026-12-09)
 
 ### Fixes
