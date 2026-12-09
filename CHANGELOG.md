@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0 (2026-12-09)
+
+### Features
+
+- **settings:** edit satellites from the home's settings page (8c5c2a3)
+
+### Fixes
+
+- **settings:** satellite editor security review (2a7b93c)
+
 ## v0.8.0 (2026-12-09)
 
 ### Features
