@@ -430,7 +430,8 @@ test('sort: one key or a list round-trips; add keys', () => {
 
 test('editors.js uses no innerHTML and no Chromium>106 APIs', () => {
   const src = readFileSync(new URL('../../app/ui/js/editors.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|structuredClone|\.at\(|\.prepend\(/);
+  // APIs beyond Chromium 106 (structuredClone and .at() exist there, so they are allowed).
+  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|\.prepend\(/);
 });
 
 // ------------------------------------------------------------------ review fixes (Phase 2)

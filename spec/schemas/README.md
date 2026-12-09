@@ -24,13 +24,16 @@ Every node has a `type`. These keys work on any node:
 | `nullable` | `true`: `null` is a value; otherwise an emptied field removes its key (a string whose `default` is non-empty keeps `""`) |
 | `default` | the value shown while the key is unset (a select's must be one of its options) |
 | `readOnly` | `true`: shown but not editable (a card's `id`) |
+| `readOnlyIf` | an [`expr`](../expr.md) over the holding object, like `showIf`: read-only while it is true (a card's `view` when its id is `claude`, the reserved card) |
 | `$comment` | ignored |
 
 No other keys are allowed (a typo like `lable` or `showif` fails the checks), except
 each type's own: `options` (`select`, `font`), `min`/`max`/`step`/`unit` (`number`),
 `units`/`min`/`max`/`step` (`size`), `of`/`choices` (`rule`), `blank` (`string`: an
-emptied field stores `""` instead of removing its key, e.g. a nameless table header),
-`multiline` (`template`: always a text box), `numberLabel`/`min`/`max`/`step`
+emptied field stores `""` instead of removing its key, e.g. a nameless table header; while
+set, **Use the default** removes the key),
+`multiline` (`template`: always a text box; `refRoot`, `readOnly`, `blank` and
+`multiline` must be booleans), `numberLabel`/`min`/`max`/`step`
 (`boolOrNumber`) and the structural keys below. A file's root may also carry `defs`
 (below).
 A registry entry of type `rule` may carry a `schema` (one node of this format) naming the
@@ -95,7 +98,7 @@ row is `{value}` until a `when` is typed, and `when` is then its first key).
 | type | keys | value |
 |---|---|---|
 | `object` | `fields: {key: node}` (in display order) | an object; keys not in `fields` are kept and shown under "Other fields" as JSON |
-| `list` | `item: node`, `addLabel` | an array, with add, remove, up and down per row |
+| `list` | `item: node`, `addLabel`, `summary` | an array, with add, remove, up and down per row. With `summary` (a list of the item's field names), each object row is folded: a line of those fields' values (a select's label), and its form is built only when first opened (a table of many columns stays light on a slow device); open rows stay open across re-renders, a new row opens, and a server error for a field in a shut row shows on that line and opens it |
 | `map` | `value: node`, `keyLabel` | an object with free keys (e.g. headers) |
 | `oneOf` | `by` (the discriminator key), `byLabel`, `byHelp`, `variants: {value: {label, help, fields}}` (`fields` required), `fields` (common to every variant) | an object; the select for `by` comes first, then the variant's fields, then the common ones |
 | `pluginOptions` | `plugin` (a sibling key, which must exist, naming the plugin) | an object; the fields come from that plugin's `OPTIONS` (on the source's node), or JSON when the plugin is unknown or its node is offline |
@@ -123,7 +126,11 @@ card's options, its `focused` overlay and a `stack` section all use the per-view
 unset key is read from the root object instead (an overlay's view defaults to the
 card's). Until the key is set, the field says "Pick a view…"; a value with no def (an
 unknown view) is shown as JSON. Switching the key keeps the old value's keys: those the
-new def doesn't know show under "Other fields".
+new def doesn't know show under "Other fields". Inside an `overlay`, an unset `{key}` is
+read from the root object at the same path (a stack overlay's copied section uses the
+card's section view). A def must not contain itself except through a list item or a map
+value (the checks report "ref cycle"); refs nested more than 12 deep show as JSON, so a
+bad schema can't hang the page.
 
 ### Card widgets
 
@@ -131,8 +138,8 @@ new def doesn't know show under "Other fields".
 
 | type | value | the editor |
 |---|---|---|
-| `cues` | a card's `cues` ([update cues](../../docs/config.md#update-cues)) | a **Basic** / **Advanced** switch, then **Only these fields** (`watch`, both modes), then Basic's When (`on`), Sound (with a ▶ preview: `context.previewSound`), Highlight (style, then For) and Toast, or Advanced's rule rows (a `when` plus the same effects). Switching to Advanced fills in the compiled rule; back to Basic only when the rules are one rule Basic can show (otherwise a note says why). Each edit sets only its own key, so an untouched `cues` is kept exactly; a card's first cue edit makes a minimal object (`{"sound": "ping"}`). **Remove cues** takes the key out |
-| `overlay` | a sparse object (`fields`, like an `object`) | an object form whose unset fields show the root object's value at the same path (a switch shows the card's `header: false`; a select offers "Same as the card (Table)" as its empty choice), so only what you change is stored. Not through a list: lists replace on the deep merge. A hint says so, **Copy the card's columns** fills the overlay's column list (a table, or a stack's section table) to edit from, and **Remove the overlay** takes the key out |
+| `cues` | a card's `cues` ([update cues](../../docs/config.md#update-cues)) | a **Basic** / **Advanced** switch, then **Only these fields** (`watch`, both modes), then Basic's When (`on`), Sound (with a ▶ preview: `context.previewSound`), Highlight (style, then For) and Toast, or Advanced's rule rows (a `when` plus the same effects). Switching to Advanced fills in the compiled rule; back to Basic only when the rules are one rule Basic can show (otherwise a note says why). Each edit sets only its own key, so an untouched `cues` is kept exactly; a card's first cue edit makes a minimal object (`{"sound": "ping"}`), and the mode buttons of a card without cues only change what shows (Advanced's first **Add rule** makes `{"mode": "advanced", "rules": [{}]}`). Switching to Advanced keeps any `rules` already there (a Basic cues may carry them) instead of compiling Basic's; Basic's keys then stay under "Other fields", with a note. Cues an edit leaves empty are removed (unless loaded empty). **Remove cues** takes the key out |
+| `overlay` | a sparse object (`fields`, like an `object`) | an object form whose unset fields show the root object's value at the same path (a switch shows the card's `header: false`; a select offers "Same as the card (Table)" as its empty choice), so only what you change is stored; a set leaf has **Use the card's** to unset it again. Not through a list: lists replace on the deep merge. A hint says so, **Copy the card's columns** fills the overlay's column list (a table, or a stack's section table) to edit from, and **Remove the overlay** takes the key out. An edit that leaves the overlay (or an object in it) empty removes it, unless it was already empty when loaded |
 
 ## Rejected edits
 
@@ -154,10 +161,13 @@ uses only known types, levels and keys, every structural node (and variant) has 
 keys, every select has options holding its default, every `showIf` parses and names only
 keys of its object, every `pluginOptions.plugin` names a sibling, a `rule`'s `of` is
 a leaf, picker, `template`, `icon` or `expr`, a static `ref` names a def and a `{key}`
-in one names a sibling, a `shorthand` names a field, and `defs` (root only) are checked
-like any node. `tests/js/cardform.test.mjs` also checks that every view has an
+in one names a sibling, no def contains itself (outside a list item or map value), a
+`shorthand` names a field, `readOnlyIf` parses and names only keys of its object, the
+boolean keys are booleans, and `defs` (root only) are checked like any node. `tests/js/cardform.test.mjs` also checks that every view has an
 `options.<view>` def holding exactly its `OPTION_KEYS` (exported by each view module,
-and checked against the `o.X` the view's code reads and the `options.X` its header
-documents), and that every card in `examples/demo` and `tests/fixtures/cards.json`
+and checked against the `o.X` / destructured options the view's code reads and the
+`options.X` its header documents; nested lists such as `COLUMN_KEYS` must equal their
+schema's fields and cover the reads of the variables that hold them; `photo.js` may read
+only options both photo views list), and that every card in `examples/demo` and `tests/fixtures/cards.json`
 round-trips through the form untouched and with one field edited. `app/registry.py` `lint()` runs the same
 check on every registry entry's `schema`.

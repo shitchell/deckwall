@@ -84,9 +84,17 @@ export function cuesFromRules(rules) {
   return out;
 }
 
-/** `cues` switched to Advanced: Basic's keys become its one compiled rule. */
+/**
+ * `cues` switched to Advanced: Basic's keys become its one compiled rule. When `rules`
+ * are already there (left from an earlier Advanced, which a Basic cues keeps), they are
+ * kept as they are, and so are Basic's keys (Advanced ignores them): nothing is replaced.
+ */
 export function cuesToAdvanced(cues) {
   const c = isObj(cues) ? cues : {};
+  if (c.rules !== undefined) {
+    const { mode: _m, ...keep } = c;
+    return { mode: 'advanced', ...keep };
+  }
   const rest = {};
   for (const [k, v] of Object.entries(c)) if (k !== 'mode' && k !== 'rules' && !BASIC_KEYS.includes(k)) rest[k] = v;
   return { mode: 'advanced', ...rest, rules: compileBasic(c) };
@@ -146,11 +154,19 @@ const WATCH_SCHEMA = {
  * Advanced's rule rows; "Remove cues" takes the key out. context.previewSound(name), when
  * given, backs the ▶ button next to each sound.
  */
+// The mode shown for a card without cues (nothing is written until a cue is set): form
+// host -> {path: mode}.
+const shownModes = new WeakMap();
+
 export function cuesWidget(host, node, path, opt = {}) {
   const p = host.pathStr(path);
   const label = opt.label ?? node.label ?? 'Update cues';
   const c = host.get(path);
-  const mode = isObj(c) && c.mode === 'advanced' ? 'advanced' : 'basic';
+  host.prunable?.(path);
+  if (!shownModes.has(host)) shownModes.set(host, new Map());
+  const shown = shownModes.get(host);
+  if (isObj(c)) shown.delete(p);
+  const mode = isObj(c) ? (c.mode === 'advanced' ? 'advanced' : 'basic') : shown.get(p) || 'basic';
   const box = el('fieldset', { class: 'sf-cues', 'data-path': p }, el('legend', { class: 'sf-legend', text: label }));
   if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
   box.append(host.errorLine(path));
@@ -162,6 +178,12 @@ export function cuesWidget(host, node, path, opt = {}) {
   const setMode = (m) => {
     if (m === mode) return;
     const cur = host.get(path);
+    if (!isObj(cur)) {
+      // No cues yet: only what shows changes.
+      shown.set(p, m);
+      host.render();
+      return;
+    }
     const next = m === 'advanced' ? cuesToAdvanced(cur) : cuesToBasic(cur);
     if (!next) {
       warn('These rules are more than Basic can show (Basic is one rule with a When of new, changed or any rows), so they stay in Advanced. Change them here, or replace them with a single simple rule first.');
@@ -176,7 +198,21 @@ export function cuesWidget(host, node, path, opt = {}) {
       type: 'button', class: 'sf-btn cues-mode', 'data-mode': m, text: m === 'basic' ? 'Basic' : 'Advanced',
       'aria-pressed': String(m === mode), onclick: () => setMode(m),
     })));
-  box.append(modes, note, host.build(WATCH_SCHEMA, [...path, 'watch']));
+  box.append(modes, note);
+  if (mode === 'advanced' && isObj(c) && BASIC_KEYS.some((k) => has(c, k))) {
+    warn("Basic's settings (when, sound, highlight, toast) are kept under Other fields; Advanced uses only the rules below.");
+  }
+  // Advanced with no cues yet: "Add rule" makes them ({mode: advanced, rules: [{}]}).
+  if (mode === 'advanced' && !isObj(c)) {
+    box.append(el('div', { class: 'sf-note sf-empty', text: 'No update cues yet.' }),
+      el('div', { class: 'sf-rule-tools' }, btn('sf-add sf-add-cue-rule', 'Add rule', () => {
+        host.set(path, { mode: 'advanced', rules: [{}] });
+        host.render();
+        host.emit();
+      }, 'Add an Advanced cue rule')));
+    return box;
+  }
+  box.append(host.build(WATCH_SCHEMA, [...path, 'watch']));
   const preview = (field, soundPath) => {
     const play = host.context.previewSound;
     if (!field || typeof play !== 'function') return;

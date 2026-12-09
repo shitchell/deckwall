@@ -397,6 +397,7 @@ export function formContext(config, id, albums, kind = 'sources') {
 
 const editorTab = {}; // kind -> 'form' | 'json', the tab last used (kept across reloads)
 
+const JSON_SETTLE_MS = 300; // the JSON tab updates the form this long after typing stops
 let cuePlayer = null;
 /** Plays a cue sound at once (the card form's ▶), at the settings' cue volume. */
 function previewSound(name) {
@@ -438,8 +439,18 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     const ctx = { ...(context || {}) };
     if (kind === 'cards') {
       // The "now" marks and template previews see the edited card's context (its data).
-      ctx.whenContext = () => store.cardContext(latest);
-      ctx.templateSample = () => store.cardContext(latest);
+      // One context per edit, shared by every mark and preview (not one per widget).
+      let ctxOf = null;
+      let ctxVal = null;
+      const cardCtx = () => {
+        if (ctxOf !== latest) {
+          ctxOf = latest;
+          ctxVal = store.cardContext(latest);
+        }
+        return ctxVal;
+      };
+      ctx.whenContext = cardCtx;
+      ctx.templateSample = cardCtx;
       ctx.previewSound = previewSound;
     }
     form = schemaForm(schema, obj, {
@@ -537,20 +548,34 @@ function objEditor(kind, id, obj, sec, context = null, handle = {}) {
     const btns = { form: tabBtn('form', 'Form'), json: tabBtn('json', 'JSON') };
     // A valid JSON edit re-renders the (hidden) form at once; an invalid one is shown
     // and keeps the Form tab shut until fixed.
+    // The form follows a valid edit JSON_SETTLE_MS after the typing stops (a form
+    // re-render per keystroke is slow on the tablet); showing the form applies it at once.
     let jsonBad = null;
+    let pending = null;
+    const applyJson = () => {
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      const { parsed } = pending;
+      pending = null;
+      form.setValue(parsed);
+      changed(form.value());
+    };
     ta.addEventListener('input', () => {
       try {
         const parsed = JSON.parse(ta.value);
         if (!isObj(parsed)) throw new Error('the JSON must be an object');
         jsonBad = null;
-        form.setValue(parsed);
-        changed(form.value());
+        if (pending) clearTimeout(pending.timer);
+        pending = { parsed, timer: setTimeout(applyJson, JSON_SETTLE_MS) };
       } catch (e) {
         jsonBad = e.message;
+        if (pending) clearTimeout(pending.timer);
+        pending = null;
       }
       jsonError.replaceChildren(...(jsonBad ? [h('p', { text: `invalid JSON: ${jsonBad}` })] : []));
     });
     const show = (name) => {
+      if (name === 'form') applyJson();
       if (name === 'form' && jsonBad) {
         jsonError.replaceChildren(h('p', { text: `Fix the JSON before going back to the form: ${jsonBad}` }));
         return;

@@ -548,12 +548,13 @@ const schemaFiles = readdirSync(SCHEMA_DIR).filter((f) => f.endsWith('.json'));
 // The same checks as app/schemas.py check(): known types and levels; allowed keys
 // per type; every structure has its keys; select defaults among the options; showIf
 // parses and names only keys of its object; pluginOptions.plugin names a sibling.
-const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'default', 'readOnly', '$comment'];
+const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'default', 'readOnly', 'readOnlyIf', '$comment'];
+const FLAGS = ['refRoot', 'readOnly', 'blank', 'multiline'];
 const RULE_OF = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'json', 'string',
   'node', 'plugin', 'source', 'album', 'dashboard', 'theme', 'card', 'menu', 'template', 'icon', 'expr'];
 const TYPE_KEYS = {
   select: ['options'], font: ['options'], number: ['min', 'max', 'step', 'unit'], size: ['units', 'min', 'max', 'step'],
-  rule: ['of', 'choices'], object: ['fields', 'shorthand'], list: ['item', 'addLabel'], map: ['value', 'keyLabel'],
+  rule: ['of', 'choices'], object: ['fields', 'shorthand'], list: ['item', 'addLabel', 'summary'], map: ['value', 'keyLabel'],
   oneOf: ['by', 'byLabel', 'byHelp', 'variants', 'fields'], pluginOptions: ['plugin'], ref: ['ref', 'refRoot'],
   string: ['blank'], template: ['multiline'], boolOrNumber: ['numberLabel', 'min', 'max', 'step'], overlay: ['fields'],
 };
@@ -576,6 +577,34 @@ function problems(schema) {
   const D = defs && typeof defs === 'object' ? defs : {};
   nodeProblems(root, '$', new Set(), out, D);
   for (const [name, d] of Object.entries(D)) nodeProblems(d, `$defs.${name}`, new Set(), out, D);
+  out.push(...refCycles(D));
+  return out;
+}
+
+/** Static refs a node reaches without going through a list item or a map value. */
+function staticRefs(node, out = new Set()) {
+  if (!node || typeof node !== 'object') return out;
+  if (node.type === 'ref' && typeof node.ref === 'string' && !/\{/.test(node.ref)) out.add(node.ref);
+  for (const f of Object.values(node.fields || {})) staticRefs(f, out);
+  for (const v of Object.values(node.variants || {})) for (const f of Object.values(v?.fields || {})) staticRefs(f, out);
+  return out;
+}
+
+/** "ref cycle: a -> b -> a" for each cycle of defs (a form would recurse forever). */
+function refCycles(defs) {
+  const out = [];
+  const seen = new Set();
+  const visit = (name, stack) => {
+    if (stack.includes(name)) {
+      const cyc = [...stack.slice(stack.indexOf(name)), name];
+      const key = [...cyc].slice(0, -1).sort().join(',');
+      if (!seen.has(key)) { seen.add(key); out.push(`$defs.${name}: ref cycle: ${cyc.join(' -> ')}`); }
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(defs, name)) return;
+    for (const r of staticRefs(defs[name])) visit(r, [...stack, name]);
+  };
+  for (const name of Object.keys(defs)) visit(name, []);
   return out;
 }
 
@@ -586,11 +615,13 @@ function nodeProblems(node, where, siblings, out, defs) {
   const allowed = [...COMMON_KEYS, ...(TYPE_KEYS[t] || [])];
   for (const k of Object.keys(node)) if (!allowed.includes(k)) out.push(`${where}: unknown key '${k}'`);
   if (node.level !== undefined && !['basic', 'advanced'].includes(node.level)) out.push(`${where}: level`);
-  if (node.showIf !== undefined) {
+  for (const key of ['showIf', 'readOnlyIf']) {
+    if (node[key] === undefined) continue;
     try {
-      for (const name of exprRoots(parse(node.showIf))) if (!siblings.has(name)) out.push(`${where}: showIf names unknown key '${name}'`);
-    } catch (e) { out.push(`${where}: showIf: ${e.message}`); }
+      for (const name of exprRoots(parse(node[key]))) if (!siblings.has(name)) out.push(`${where}: ${key} names unknown key '${name}'`);
+    } catch (e) { out.push(`${where}: ${key}: ${e.message}`); }
   }
+  for (const f of FLAGS) if (node[f] !== undefined && typeof node[f] !== 'boolean') out.push(`${where}: ${f} must be true or false`);
   const fieldsOf = (fields, w, keys) => {
     if (!fields || typeof fields !== 'object') return out.push(`${w}: fields`);
     const sib = keys || new Set(Object.keys(fields));
@@ -604,6 +635,7 @@ function nodeProblems(node, where, siblings, out, defs) {
     if (!node.fields) out.push(`${where}: ${t} needs fields`); else fieldsOf(node.fields, where);
     if (node.shorthand !== undefined && !(node.fields && Object.prototype.hasOwnProperty.call(node.fields, node.shorthand))) out.push(`${where}: shorthand names no field '${node.shorthand}'`);
   } else if (t === 'list') {
+    if (node.summary !== undefined && !(Array.isArray(node.summary) && node.summary.every((x) => typeof x === 'string'))) out.push(`${where}: summary must be a list of field names`);
     if (!node.item) out.push(`${where}: list needs item`); else nodeProblems(node.item, `${where}<item>`, new Set(), out, defs);
   } else if (t === 'map') {
     if (!node.value) out.push(`${where}: map needs value`); else nodeProblems(node.value, `${where}<value>`, new Set(), out, defs);
@@ -681,7 +713,8 @@ test('the sources schema renders every kind, and an existing source round-trips 
 
 test('schemaform.js uses no innerHTML and no Chromium>106 APIs', () => {
   const src = readFileSync(new URL('../../app/ui/js/schemaform.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|structuredClone|\.at\(/);
+  // APIs beyond Chromium 106 (structuredClone and .at() exist there, so they are allowed).
+  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(/);
 });
 
 // ------------------------------------------------------------- Phase 3 additions
@@ -805,4 +838,32 @@ test('the Phase 3 schema checks: ref names, shorthand, defs', () => {
   ];
   for (const [schema, want] of cases) assert.match(problems(schema).join('; '), new RegExp(want.replace(/[()[\]{}$.]/g, '\\$&')), JSON.stringify(schema));
   assert.deepEqual(problems(obj({ v: { type: 'string' }, a: { type: 'ref', ref: 'x.{v}' }, b: { type: 'ref', ref: 'd' } }, { defs: { d: { type: 'string' } } })), []);
+});
+
+// ------------------------------------------------------------- Phase 3 review fixes
+
+test('a self-referencing def does not crash the form: past the depth limit it is JSON', () => {
+  const s1 = { type: 'object', fields: { a: { type: 'ref', ref: 'a' } }, defs: { a: { type: 'ref', ref: 'a' } } };
+  const f1 = schemaForm(s1, { a: 1 });
+  assert.deepEqual(f1.value(), { a: 1 });
+  const s2 = { type: 'object', fields: { n: { type: 'ref', ref: 'node' } }, defs: { node: { type: 'object', fields: { child: { type: 'ref', ref: 'node' } } } } };
+  const f2 = schemaForm(s2, {});
+  assert.ok(walk(f2.el, (e) => e.classList?.contains('sf-ref-deep')).length >= 1);
+});
+
+test('the checks catch static ref cycles (not through a list or map) and bad flag values', () => {
+  const obj = (fields, extra = {}) => ({ type: 'object', fields, ...extra });
+  const cases = [
+    [obj({ a: { type: 'ref', ref: 'a' } }, { defs: { a: { type: 'ref', ref: 'a' } } }), "ref cycle: a -> a"],
+    [obj({ n: { type: 'ref', ref: 'node' } }, { defs: { node: obj({ c: { type: 'ref', ref: 'node' } }) } }), 'ref cycle: node -> node'],
+    [obj({ a: { type: 'ref', ref: 'x', refRoot: 'yes' } }, { defs: { x: { type: 'string' } } }), 'refRoot must be true or false'],
+    [obj({ a: { type: 'string', readOnly: 1 } }), 'readOnly must be true or false'],
+    [obj({ a: { type: 'string', blank: 'y' } }), 'blank must be true or false'],
+    [obj({ a: { type: 'template', multiline: 0 } }), 'multiline must be true or false'],
+    [obj({ a: { type: 'string', readOnlyIf: 'b ==' } }), 'readOnlyIf'],
+    [obj({ a: { type: 'string', readOnlyIf: 'zz' } }), "readOnlyIf names unknown key 'zz'"],
+  ];
+  for (const [schema, want] of cases) assert.match(problems(schema).join('; '), new RegExp(want.replace(/[()[\]{}$.>-]/g, '\\$&')), JSON.stringify(schema));
+  // a tree through a list is fine (finite: rows exist only for values)
+  assert.deepEqual(problems(obj({ t: { type: 'ref', ref: 'tree' } }, { defs: { tree: obj({ kids: { type: 'list', item: { type: 'ref', ref: 'tree' } } }) } })), []);
 });

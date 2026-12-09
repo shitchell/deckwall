@@ -283,10 +283,6 @@ class SchemasApiTest(unittest.TestCase):
         self.assertEqual(srv.request("GET", "/api/registry")[0], 200)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Phase3CheckerTest(unittest.TestCase):
     """The keys and types the card schema added: ref/defs, shorthand, readOnly, blank,
     multiline, boolOrNumber, cues and overlay (twin: tests/js/schemaform.test.mjs)."""
@@ -329,3 +325,61 @@ class Phase3CheckerTest(unittest.TestCase):
         ]
         for schema, want in cases:
             self.assertIn(want, "; ".join(schemas.check(schema)), schema)
+
+    def test_review_cycles_and_flag_types(self):
+        obj = lambda fields, **extra: dict(type="object", fields=fields, **extra)
+        cases = [
+            (
+                obj(
+                    {"a": {"type": "ref", "ref": "a"}},
+                    defs={"a": {"type": "ref", "ref": "a"}},
+                ),
+                "ref cycle: a -> a",
+            ),
+            (
+                obj(
+                    {"n": {"type": "ref", "ref": "node"}},
+                    defs={"node": obj({"c": {"type": "ref", "ref": "node"}})},
+                ),
+                "ref cycle: node -> node",
+            ),
+            (
+                obj(
+                    {"a": {"type": "ref", "ref": "x", "refRoot": "yes"}},
+                    defs={"x": {"type": "string"}},
+                ),
+                "refRoot must be true or false",
+            ),
+            (
+                obj({"a": {"type": "string", "readOnly": 1}}),
+                "readOnly must be true or false",
+            ),
+            (
+                obj({"a": {"type": "string", "blank": "y"}}),
+                "blank must be true or false",
+            ),
+            (
+                obj({"a": {"type": "template", "multiline": 0}}),
+                "multiline must be true or false",
+            ),
+            (obj({"a": {"type": "string", "readOnlyIf": "b =="}}), "readOnlyIf"),
+            (
+                obj({"a": {"type": "string", "readOnlyIf": "zz"}}),
+                "readOnlyIf names unknown key 'zz'",
+            ),
+        ]
+        for schema, want in cases:
+            self.assertIn(want, "; ".join(schemas.check(schema)), schema)
+        tree = obj(
+            {"t": {"type": "ref", "ref": "tree"}},
+            defs={
+                "tree": obj(
+                    {"kids": {"type": "list", "item": {"type": "ref", "ref": "tree"}}}
+                )
+            },
+        )
+        self.assertEqual(schemas.check(tree), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

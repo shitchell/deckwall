@@ -106,16 +106,20 @@ are listed with a Remove button. Opening another object with unsaved edits asks 
   and **Do** (any action). Bold, One line, Fill and cut with …, **Drop when short of
   room** (a switch, plus an optional priority) and, under Advanced, Second line (`sub`)
   and At most lines. A column written as just its key (`"name"`) stays that way until
-  **More options…**.
+  **More options…**. Each column (like each chip, tile, zone and kv row) is a folded line
+  showing its key, header and type; tap it to edit. A header set to empty (no header text)
+  has **Use the default** to go back to the key.
 - **A stack's sections:** For each, Rule between sections and Each section: its Header,
   View, Data, the section view's own options (the same forms) and When empty.
 - **While focused** edits the `focused` overlay over the same forms. Only what you change
-  is stored; unset fields show the card's value ("Same as the card (Table)"). Lists
-  replace on the merge, so columns set here are the whole column list: **Copy the card's
-  columns** starts from the card's.
+  is stored; unset fields show the card's value ("Same as the card (Table)"), and a set
+  one has **Use the card's** to unset it. Lists replace on the merge, so columns set here
+  are the whole column list: **Copy the card's columns** starts from the card's. An
+  overlay left empty is removed.
 - **Update cues** has the Basic and Advanced modes it had before (Advanced's rules are
   rows of a When and the effects, not JSON). It is part of the card: the one Save stores
-  the cues with any other edit.
+  the cues with any other edit. On a card without cues the mode buttons only switch the
+  view; switching to Advanced keeps any rules the card already has.
 - The "Rules (as saved)" view under the form explains the saved card's `style` and
   `visible` in its context, as before.
 - Every edit of the card emits a `configchange` event (detail `{kind, id, value}`) from

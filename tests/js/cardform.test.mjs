@@ -52,9 +52,22 @@ const pick = (field, v) => {
 };
 const CONTEXT = { sources: [{ value: 'todo', label: 'todo' }], cards: [], menus: [], dashboards: [], themes: [] };
 
-function make(value, context = CONTEXT) {
+/** Open every folded list row (built lazily on first open), nested ones too. */
+function openAll(root) {
+  for (let n = 0; n < 20; n++) {
+    const shut = byClass(root, 'sf-fold-row').filter((d) => !d.open);
+    if (!shut.length) return;
+    for (const d of shut) {
+      d.open = true;
+      fire(d, 'toggle');
+    }
+  }
+}
+
+function make(value, context = CONTEXT, { open = true } = {}) {
   const changes = [];
   const form = schemaForm(SCHEMA, value, { onChange: (o) => changes.push(o), context });
+  if (open) openAll(form.el);
   return { form, root: form.el, changes, last: () => changes[changes.length - 1] };
 }
 
@@ -126,6 +139,24 @@ test('every registered view is in the View select and has an options def', () =>
   assert.deepEqual(SCHEMA.fields.focused.fields.view.options.map((o) => o.value).sort(), names);
 });
 
+// view -> [[variable names holding a nested spec, the list they must be in, DOM names to skip]]
+const NESTED_READS = {
+  table: [[['c', 'col'], 'COLUMN_KEYS', ['classList', 'dataset', 'charCodeAt']]],
+  stack: [[['sec'], 'SECTION_KEYS', []]],
+  counters: [[['it', 'tile'], 'ITEM_KEYS', ['appendChild', 'setAttribute', 'classList']]],
+  clock: [[['zone'], 'ZONE_KEYS', []]],
+  kv: [[['r'], 'ROW_KEYS', []]],
+};
+
+test("photo.js (the slideshow and image views' helper) reads only options both views list", () => {
+  const src = readFileSync(new URL('photo.js', VIEW_FILES), 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  const read = new Set([...src.matchAll(/\bo\.([A-Za-z_]\w*)/g)].map((m) => m[1]));
+  assert.ok(read.size >= 2);
+  for (const k of read) {
+    assert.ok(views.slideshow.OPTION_KEYS.includes(k) && views.image.OPTION_KEYS.includes(k), `photo.js reads options.${k}`);
+  }
+});
+
 test("every option a view reads (its OPTION_KEYS, and o.X / opts(card).X in its code) has a field", async () => {
   const nested = {
     table: [['COLUMN_KEYS', SCHEMA.defs.column.fields]],
@@ -143,7 +174,21 @@ test("every option a view reads (its OPTION_KEYS, and o.X / opts(card).X in its 
     for (const k of read) assert.ok(mod.OPTION_KEYS.includes(k), `${name}.js reads options.${k}, which OPTION_KEYS lacks`);
     for (const [exp, nf] of nested[name] || []) {
       assert.ok(Array.isArray(mod[exp]), `${name}.js exports ${exp}`);
-      for (const k of mod[exp]) assert.ok(k in nf, `${name}: ${exp} ${k} has a field`);
+      assert.deepEqual(Object.keys(nf).sort(), [...mod[exp]].sort(), `${name}: the form's fields are exactly ${exp}`);
+    }
+    // Destructured reads: const {a, b} = opts(card) / = o
+    for (const m of src.matchAll(/const\s*\{([^}]*)\}\s*=\s*(?:opts\(card\)|o)\b/g)) {
+      for (const k of m[1].split(',').map((x) => x.trim().split(/[:=\s]/)[0]).filter(Boolean)) {
+        assert.ok(mod.OPTION_KEYS.includes(k), `${name}.js destructures options.${k}, which OPTION_KEYS lacks`);
+      }
+    }
+    // Nested reads in the code: the variables that hold a column / section / tile / zone / row.
+    for (const [vars, exp, skip] of NESTED_READS[name] || []) {
+      const re = new RegExp(`\\b(?:${vars.join('|')})\\.([A-Za-z_]\\w*)`, 'g');
+      for (const m of src.matchAll(re)) {
+        if (skip.includes(m[1])) continue;
+        assert.ok(mod[exp].includes(m[1]), `${name}.js reads ${m[0]}, which ${exp} lacks`);
+      }
     }
   }
 });
@@ -233,6 +278,7 @@ test("focused: \"Copy the card's columns\" fills the overlay's column list (tabl
   const card = { id: 'f', view: 'table', options: { columns: ['a', { key: 'b', strong: true }], header: false } };
   let m = make(card);
   fire(q(byPath(m.root, 'focused'), '.sf-copy-columns'), 'click');
+  openAll(m.root);
   assert.deepEqual(m.last().focused, { options: { columns: ['a', { key: 'b', strong: true }] } });
   assert.equal(q(byPath(m.root, 'focused'), '.sf-copy-columns'), null, 'gone once the overlay has columns');
   setText(byPath(m.root, 'focused.options.columns[0]'), 'z');
@@ -338,7 +384,8 @@ test('cuesFromRules: one standard rule fits Basic; anything else does not', () =
 
 test('cardeditor.js uses no innerHTML and no Chromium>106 APIs', () => {
   const src = readFileSync(new URL('../../app/ui/js/cardeditor.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|structuredClone|\.at\(|\.after\(/);
+  // Beyond Chromium 106 (structuredClone and .at() are fine there; .after() is avoided only for fakedom).
+  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML|toSorted|toReversed|groupBy|\.with\(|\.after\(/);
 });
 
 test("focused: unset switches and selects show the card's value; setting one stores only it", () => {
@@ -350,4 +397,110 @@ test("focused: unset switches and selects show the card's value; setting one sto
   fire(sw, 'change');
   assert.deepEqual(last().focused, { options: { header: true } });
   assert.match(q(byPath(root, 'focused.view'), '.field-select').textContent, /Same as the card \(Table\)/);
+});
+
+// ------------------------------------------------------------------ Phase 3 review fixes
+
+const modeBtn = (root, m) => walk(byPath(root, 'cues'), (e) => e.getAttribute?.('data-mode') === m)[0];
+
+test('review 1: Basic -> Advanced keeps rules left over in a Basic cues (never replaced silently)', () => {
+  const card = { id: 'q', view: 'list', cues: { on: 'added', sound: 'ping', rules: [{ when: 'row.x == 1', sound: 'alert' }] } };
+  const { root, last } = make(card);
+  fire(modeBtn(root, 'advanced'), 'click');
+  assert.deepEqual(last().cues.rules, [{ when: 'row.x == 1', sound: 'alert' }], 'the hand-written rule is kept');
+  assert.equal(last().cues.mode, 'advanced');
+  assert.equal(last().cues.sound, 'ping', "Basic's keys are kept too");
+  assert.match(q(byPath(root, 'cues'), '.sf-cues-note').textContent, /kept/i);
+});
+
+test("review 2: a stack overlay's copied section options render as fields (the section view is the card's)", () => {
+  const week = FIXTURES.find((c) => c.id === 'week');
+  const { root } = make(week);
+  fire(q(byPath(root, 'focused'), '.sf-copy-columns'), 'click');
+  openAll(root);
+  assert.ok(byPath(root, 'focused.options.section.options.columns[0].key'), 'the copied column is a field');
+  assert.ok(!/Pick a view/.test(byPath(root, 'focused.options.section.options').textContent));
+});
+
+test('review 3: the mode buttons on a card without cues change only what shows', () => {
+  const { root, changes, last } = make({ id: 'q', view: 'list' });
+  fire(modeBtn(root, 'advanced'), 'click');
+  fire(modeBtn(root, 'basic'), 'click');
+  fire(modeBtn(root, 'advanced'), 'click');
+  assert.equal(changes.length, 0, 'nothing written');
+  assert.equal(modeBtn(root, 'advanced').getAttribute('aria-pressed'), 'true');
+  fire(q(byPath(root, 'cues'), '.sf-add-cue-rule'), 'click');
+  assert.deepEqual(last().cues, { mode: 'advanced', rules: [{}] }, 'the first rule makes Advanced cues');
+});
+
+test('review 4: an overlay or cues emptied again is removed (unless it was there at load)', () => {
+  let m = make({ id: 'f', view: 'table', options: { columns: ['a'] } });
+  pick(byPath(m.root, 'focused.view'), 'text');
+  pick(byPath(m.root, 'focused.view'), '');
+  assert.deepEqual(m.last(), { id: 'f', view: 'table', options: { columns: ['a'] } });
+  pick(byPath(m.root, 'cues.sound'), 'ping');
+  pick(byPath(m.root, 'cues.sound'), '');
+  assert.equal('cues' in m.last(), false);
+  m = make({ id: 'f', view: 'text', focused: {} });
+  setText(byPath(m.root, 'focused.title'), 'x');
+  setText(byPath(m.root, 'focused.title'), '');
+  assert.deepEqual(m.last().focused, {}, 'an empty overlay that was loaded stays');
+});
+
+test('review 7: "now" marks and template previews see the edit that triggered them', () => {
+  const seen = [];
+  const ctx = { ...CONTEXT, templateSample: () => ({ data: 'x' }), whenContext: () => ({}) };
+  let current = null;
+  const changes = [];
+  const form = schemaForm(SCHEMA, { id: 'p', view: 'text' }, {
+    context: { ...ctx, whenContext: () => { seen.push(current?.source); return {}; } },
+    onChange: (o) => { current = o; changes.push(o); },
+  });
+  pick(byPath(form.el, 'source'), 'todo');
+  assert.equal(seen[seen.length - 1], 'todo');
+});
+
+test('review 9: a set overlay leaf can be reset to the card\'s value', () => {
+  const { root, last } = make({ id: 'f', view: 'table', options: { header: false, columns: ['a'] }, focused: { options: { header: true } } });
+  fire(q(byPath(root, 'focused.options.header'), '.sf-inherit-reset'), 'click');
+  assert.equal('focused' in last(), false, 'the key (and the now empty overlay) is gone');
+  const m = make({ id: 'f', view: 'table', options: { columns: ['a'] } });
+  assert.equal(q(byPath(m.root, 'focused.options.header'), '.sf-inherit-reset'), null, 'no reset while unset');
+});
+
+test('review 10: a blank string (a column header) can be unset again', () => {
+  const { root, last } = make({ id: 'p', view: 'table', options: { columns: [{ key: 'a', label: '' }] } });
+  fire(q(byPath(root, 'options.columns[0].label'), '.sf-unset'), 'click');
+  assert.deepEqual(last().options.columns[0], { key: 'a' });
+});
+
+test('review 11: the reserved claude card\'s view is read-only', () => {
+  let m = make({ id: 'claude', source: 'claude', view: 'claude' });
+  assert.equal(q(byPath(m.root, 'view'), '.field-select').disabled, true);
+  m = make({ id: 'other', view: 'text' });
+  assert.notEqual(q(byPath(m.root, 'view'), '.field-select').disabled, true);
+});
+
+test('perf: object columns are folded rows, built on first open, with a summary', () => {
+  const card = FIXTURES.find((c) => c.id === 'builds');
+  const { root } = make(card, CONTEXT, { open: false });
+  const folds = byClass(byPath(root, 'options.columns'), 'sf-fold-row');
+  assert.equal(folds.length, 5);
+  assert.equal(byPath(root, 'options.columns[0].key'), undefined, 'not built while shut');
+  assert.match(q(folds[3], 'summary').textContent, /who.*Who.*Avatar/);
+  folds[0].open = true;
+  fire(folds[0], 'toggle');
+  assert.ok(byPath(root, 'options.columns[0].key'), 'built on open');
+  const count = (n) => 1 + (n.children || []).reduce((a, c) => a + count(c), 0);
+  assert.ok(count(root) < 1500, `the builds card is light (${count(root)} nodes)`);
+});
+
+test('perf: a new column opens at once; an error for a shut row opens it', () => {
+  const { root, form } = make({ id: 'p', view: 'table', options: { columns: [{ key: 'a' }] } }, CONTEXT, { open: false });
+  fire(byClass(byPath(root, 'options.columns'), 'sf-add').pop(), 'click');
+  assert.ok(byPath(root, 'options.columns[1].key'), 'the new row is open');
+  const rest = form.setErrors(['options.columns[0].key must be a string']);
+  assert.deepEqual(rest, []);
+  const fold = byClass(byPath(root, 'options.columns'), 'sf-fold-row')[0];
+  assert.equal(fold.open, true);
 });

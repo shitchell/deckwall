@@ -49,6 +49,10 @@
 //  21. the card renders on a dashboard: three rows in sort order, no header, the action
 //      buttons;
 //  22. a stack card's section table columns edited (a key changed, a column added), saved;
+//  22b. (review) on that stack card, "Copy the card's columns" gives the overlay's section
+//      columns as fields (the section view is the card's), edited and saved;
+//  22c. (review) a Basic cues with rules left over: switching to Advanced keeps those
+//      rules (and saves them), never the compiled Basic rule in their place;
 //  23. an invalid chip `when` blocks Save, naming the field; nothing is saved;
 //  screenshots: out/settings-cardform-table-{desktop,portrait}-<build>.png and
 //  out/settings-cardform-stack-{desktop,portrait}-<build>.png (601 px).
@@ -218,6 +222,10 @@ const STACK_CARD = {
     header: '**{{item.label}}**', view: 'table', data: 'item.items',
     options: { header: false, columns: [{ key: 'from', strong: true }, 'text'] } } },
 };
+const LEFTOVER_CARD = {
+  id: 'lefto', view: 'list', source: 'rows',
+  cues: { on: 'added', sound: 'ping', rules: [{ when: 'row.x == 1', sound: 'alert' }] },
+};
 const TABLE_CARD = {
   id: 'tbl', view: 'table', source: 'rows', title: 'Rows',
   options: {
@@ -245,6 +253,14 @@ async function cardForm(page, name, api, base, watch) {
     await page.press(`${CF(p)} input`, 'Tab');
   };
   const addTo = (listPath) => page.click(`${CED} .sf-list[data-path="${listPath}"] > button.sf-add`);
+  // A folded list row (columns, chips…) is built when first opened.
+  const openRow = async (p) => {
+    const d = `${CED} details.sf-fold-row[data-fold="${p}"]`;
+    await page.waitForSelector(d);
+    if (!(await page.$eval(d, (e) => e.open))) await page.click(`${d} > summary`);
+    // The row's form is built by the toggle event, which fires after the click.
+    await page.waitForFunction((sel) => document.querySelector(sel)?.children.length > 2, d);
+  };
 
   // 17. A new table card, through the form only.
   await page.goto(`${base}/settings#cards`);
@@ -289,6 +305,7 @@ async function cardForm(page, name, api, base, watch) {
   await page.click(`${CED} .sf-overlay .sf-copy-columns`);
   await page.waitForSelector(`${CED} .sf-list[data-path="focused.options.columns"]`);
   await page.click(`${CED} .sf-list[data-path="focused.options.columns"] > .sf-rows > .sf-row[data-index="2"] > .sf-row-tools .sf-remove`);
+  await openRow('focused.options.columns[0]');
   await fill('focused.options.columns[0].label', 'Name');
   await page.check(`${CF('focused.options.header')} input[type=checkbox]`);
 
@@ -307,7 +324,10 @@ async function cardForm(page, name, api, base, watch) {
     && same(events[events.length - 1].value, TABLE_CARD), `every edit fired configchange with the whole card (${events.length} events)`);
   await page.goto(`${base}/settings#cards/tbl`);
   await page.reload();
+  await openRow('options.columns[2]');
+  await openRow('focused.options.columns[0]');
   await page.waitForSelector(CF('options.columns[2].do.toast'));
+  check(/Column 2: host/.test(await page.textContent(`${CED} details.sf-fold-row[data-fold="options.columns[1]"] > summary`)), 'a shut column row sums up its key');
   check(await page.inputValue(`${CF('options.columns[2].do.toast')} input`) === 'done {{item.name}}'
     && await page.inputValue(`${CF('focused.options.columns[0].label')} input`) === 'Name'
     && await page.inputValue(`${CF('cues.sound')} select`) === 'ping', 'after a reload the form shows the saved card');
@@ -333,6 +353,7 @@ async function cardForm(page, name, api, base, watch) {
   // 22. A stack card's section table columns.
   await page.goto(`${base}/settings#cards/stk`);
   await page.reload();
+  await openRow('options.section.options.columns[1]');
   await page.waitForSelector(CF('options.section.options.columns[1]'));
   await fill('options.section.options.columns[1]', 'body');
   await addTo('options.section.options.columns');
@@ -345,6 +366,29 @@ async function cardForm(page, name, api, base, watch) {
   await waitFor('stk saved', async () => same(await api('GET', '/api/config/cards/stk'), wantStack)).catch(() => {});
   const savedStk = await api('GET', '/api/config/cards/stk');
   check(same(savedStk, wantStack), `a stack section's columns save, the string column kept a string (${JSON.stringify(savedStk.options.section.options.columns)})`);
+
+  // 22b. Review fix: on a stack card, the overlay's copied section columns are fields.
+  await page.click(`${CED} .sf-overlay .sf-copy-columns`);
+  await openRow('focused.options.section.options.columns[0]');
+  check(await page.isVisible(`${CF('focused.options.section.options.columns[0].key')} input`), "a stack overlay's copied section columns show as fields");
+  await fill('focused.options.section.options.columns[0].key', 'who');
+  await page.click(`${CED} button.save`);
+  await waitFor('stk overlay saved', async () => (await api('GET', '/api/config/cards/stk'))?.focused?.options?.section?.options?.columns?.[0]?.key === 'who').catch(() => {});
+  const stkF = (await api('GET', '/api/config/cards/stk')).focused;
+  check(same(stkF, { options: { section: { options: { columns: [{ key: 'who', strong: true }, 'body', { key: 'at', type: 'ago' }] } } } }), `the stack overlay saves its own section columns (${JSON.stringify(stkF)})`);
+
+  // 22c. Review fix: Basic -> Advanced keeps rules left in a Basic cues.
+  await api('PUT', '/api/config/cards/lefto', LEFTOVER_CARD);
+  await page.goto(`${base}/settings#cards/lefto`);
+  await page.reload();
+  await page.waitForSelector(`${CED} .sf-cues .cues-mode[data-mode="advanced"]`);
+  await page.click(`${CED} .sf-cues .cues-mode[data-mode="advanced"]`);
+  await page.waitForSelector(CF('cues.rules[0].when'));
+  check(await page.inputValue(`${CF('cues.rules[0].when')} input`) === 'row.x == 1', 'switching to Advanced shows the rule that was already there');
+  await page.click(`${CED} button.save`);
+  await waitFor('lefto saved', async () => (await api('GET', '/api/config/cards/lefto'))?.cues?.mode === 'advanced').catch(() => {});
+  const lefto = (await api('GET', '/api/config/cards/lefto')).cues;
+  check(same(lefto, { mode: 'advanced', ...LEFTOVER_CARD.cues }), `the hand-written rule is kept, not replaced (${JSON.stringify(lefto)})`);
 
   // 23. An invalid chip `when` blocks Save.
   await page.goto(`${base}/settings#cards/tbl`);
@@ -410,6 +454,7 @@ async function main() {
       // Each build starts from the same state.
       for (const id of ['weather2', 'keep', 'hop', 'fresh', 'rk']) await api('DELETE', `/api/config/sources/${id}`);
       await api('DELETE', '/api/config/cards/tbl');
+      await api('DELETE', '/api/config/cards/lefto');
       await api('PUT', '/api/config/cards/stk', STACK_CARD);
       await api('PUT', '/api/config/dashboards/main', { id: 'main', cards: ['num'] });
       await api('PUT', '/api/config/sources/rk', { id: 'rk', kind: 'static', value: 1, every: ['5m', { when: 'screen.on == false', slow: true }] });

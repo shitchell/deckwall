@@ -1297,6 +1297,25 @@ button.cues-preview {
   min-width: 0;
 }
 
+/* A folded list row (a table column, a chip…): a summary line, its form built on open. */
+.sf-fold-row > summary.sf-fold-summary {
+  cursor: pointer;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.sf-fold-row[open] > summary.sf-fold-summary {
+  color: var(--muted);
+}
+
+.sf-fold-error {
+  display: block;
+}
+
+.sf-fold-error[hidden] {
+  display: none;
+}
+
 .sf-readonly .field-text {
   opacity: 0.7;
 }

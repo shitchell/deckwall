@@ -68,6 +68,7 @@ const OPTION_TYPES = ['bool', 'number', 'string', 'select', 'duration', 'json', 
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const MAX_REF_DEPTH = 12; // refs nested deeper than this show as JSON (a def that contains itself)
 const isPromise = (v) => !!v && typeof v.then === 'function';
 const has = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
 
@@ -204,6 +205,9 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
   let checks = []; // [{node, path, label, problem()}]: inputs that can hold a rejected edit
   let watchers = []; // run after every edit (the widgets' "now" marks)
   let overlays = []; // paths of `overlay` nodes (their leaves show the base object's values)
+  let prunable = []; // paths of containers removed when an edit leaves them empty
+  let loaded = clone(state); // the object as loaded (a container empty at load stays)
+  let refDepth = 0; // refs being built, nested (a guard against a def that contains itself)
   let gen = 0; // render generation (a late plugin list re-renders only its own)
   const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
   const open = new Set(); // folds open across re-renders
@@ -239,10 +243,28 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     return false;
   };
 
+  /** Remove a registered container (an overlay, cues) an edit left empty, unless it was empty at load. */
+  function prune() {
+    const emptyObj = (x) => isObj(x) && !Object.keys(x).length;
+    // Bottom-up: an emptied object inside (focused.options) goes first, then the container.
+    const clean = (p, deep) => {
+      const v = getIn(state, p);
+      if (!isObj(v)) return;
+      if (deep) for (const k of Object.keys(v)) if (isObj(v[k])) clean([...p, k], true);
+      if (emptyObj(getIn(state, p)) && !emptyObj(getIn(loaded, p))) setIn(state, p, undefined);
+    };
+    // An overlay is pruned deep (an empty object in it overrides nothing); others (cues,
+    // where an empty highlight means a tint) only as a whole.
+    for (const { path: p, deep } of prunable) clean(p, deep);
+  }
+
+  // onChange first, so a context function the caller derives from the object (a card's
+  // "now" marks, template previews) sees this edit when the watchers run.
   const emit = () => {
     checkConds();
-    for (const w of watchers) w();
+    prune();
     onChange(clone(state));
+    for (const w of watchers) w();
   };
 
   function checkConds() {
@@ -273,6 +295,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     checks = [];
     watchers = [];
     overlays = [];
+    prunable = [];
     top.hidden = true;
     top.replaceChildren();
     body.replaceChildren(build(schema, [], { root: true }));
@@ -282,8 +305,21 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
   // ---------------------------------------------------------------- dispatch
 
   function build(node0, path, opt = {}) {
-    const node = deref(node0, path);
-    if (node.type === 'ref') return refMissing(node, path);
+    if (node0 && node0.type === 'ref') {
+      if (refDepth >= MAX_REF_DEPTH) return refDeep(node0, path);
+      refDepth += 1;
+      try {
+        const node = deref(node0, path);
+        if (node.type === 'ref') return node.missing ? refMissing(node, path) : build(node, path, opt);
+        return buildNode(node, path, opt);
+      } finally {
+        refDepth -= 1;
+      }
+    }
+    return buildNode(node0, path, opt);
+  }
+
+  function buildNode(node, path, opt) {
     const get = () => (path.length ? getIn(state, path) : state);
     const v = get();
     if (!fits(node, v)) return misfit(node, path, v);
@@ -308,6 +344,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       case 'cues': return cardEditors.cuesWidget(host, node, path, opt);
       case 'overlay':
         overlays.push(path);
+        prunable.push({ path, deep: true });
         return cardEditors.overlayWidget(host, node, path, opt);
       case 'cueHighlight': return cardEditors.cueHighlightWidget(host, node, path, opt);
       default: return leaf(node, path, opt);
@@ -326,6 +363,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     let missing = null;
     const name = String(node.ref ?? '').replace(/\{(\w+)\}/g, (_, k) => {
       let v = isObj(holder) ? holder[k] : undefined;
+      if (v === undefined || v === '') v = inherited([...parent, k]); // under an overlay: the card's
       if ((v === undefined || v === '') && node.refRoot) v = state[k];
       if (typeof v !== 'string' || v === '') {
         missing = missing || { key: k };
@@ -340,6 +378,14 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     }
     const { type: _t, ref: _r, refRoot: _rr, ...over } = node;
     return { ...defs[name], ...over };
+  }
+
+  /** A ref nested past MAX_REF_DEPTH (a def that contains itself): JSON, so the form still opens. */
+  function refDeep(node, path) {
+    const f = leaf({ type: 'json', label: node.label }, path, { label: node.label ?? String(path[path.length - 1] ?? '') });
+    f.classList.add('sf-ref-deep');
+    f.append(el('div', { class: 'sf-note', text: 'Nested too deep for the form. Edit it as JSON.' }));
+    return f;
   }
 
   /** A ref that can't be resolved (no key yet, no def): its value as JSON, with why. */
@@ -369,6 +415,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     context,
     get: (path) => (path.length ? getIn(state, path) : state),
     root: () => state,
+    prunable: (path) => prunable.push({ path, deep: false }),
     set: (path, v) => (path.length ? setIn(state, path, v) : (state = isObj(v) ? v : {})),
     emit: () => emit(),
     render: () => render(),
@@ -477,7 +524,8 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (final && node.rerender) render();
     }, opt.controlOpts);
     field.setAttribute('data-path', p);
-    if (node.readOnly) {
+    const holder = path.length > 1 ? getIn(state, path.slice(0, -1)) : state;
+    if (node.readOnly || (node.readOnlyIf && matches(node.readOnlyIf, isObj(holder) ? holder : {}))) {
       field.classList.add('sf-readonly');
       for (const tag of ['input', 'select', 'textarea']) for (const i of field.querySelectorAll(tag)) i.disabled = true;
     }
@@ -496,7 +544,26 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       const input = field.querySelector('.field-text') || field.querySelector('.field-number') || field.querySelector('textarea');
       if (input) input.placeholder = node.placeholder;
     }
-    const errLine = field.querySelector('.field-error');
+    // A set leaf in an overlay can go back to the card's value; a `blank` string to unset.
+    const raw = getIn(state, path);
+    const reset = (cls, text, title) => {
+      const bar = el('div', { class: 'sf-field-tools' }, el('button', {
+        type: 'button', class: `sf-btn ${cls}`, text, title, 'aria-label': `${entry.label}: ${title}`,
+        onclick: () => {
+          setIn(state, path, undefined);
+          render();
+          emit();
+        },
+      }));
+      const before = field.querySelector('.field-help') || errLineOf(field);
+      if (before && before.parentNode === field) field.insertBefore(bar, before);
+      else field.append(bar);
+    };
+    if (!opt.onValue && !Object.prototype.hasOwnProperty.call(opt, 'initial') && raw !== undefined) {
+      if (inheritable(path)) reset('sf-inherit-reset', "Use the card's", "use the card's value");
+      else if (node.blank) reset('sf-unset', 'Use the default', 'remove this key (use the default)');
+    }
+    const errLine = errLineOf(field);
     fields.set(p, {
       node: field,
       setError(msg) {
@@ -506,6 +573,14 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       },
     });
     return field;
+  }
+
+  const errLineOf = (field) => field.querySelector('.field-error');
+
+  /** Is `path` inside an overlay, not through a list (so it has a card value to fall back to)? */
+  function inheritable(path) {
+    return overlays.some((pre) => path.length > pre.length && pre.every((k, i) => path[i] === k)
+      && !path.slice(pre.length).some((k) => typeof k === 'number'));
   }
 
   /**
@@ -709,6 +784,26 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       b('sf-remove', '✕', 'Remove', onRemove, false));
   }
 
+  /** "Column 2: host · Host · Icon per value": a folded row's summary (`node.summary` fields). */
+  function summaryText(it, v, label) {
+    if (typeof v === 'string') return `${label}: ${v}`;
+    const parts = [];
+    for (const k of node2list(it)) {
+      const x = isObj(v) ? v[k] : undefined;
+      if (x === undefined || x === null || x === '' || typeof x === 'object') continue;
+      const f = it.fields && it.fields[k];
+      const o = f && Array.isArray(f.options) ? f.options.find((opt) => opt.value === x) : null;
+      parts.push(o ? o.label : String(x));
+    }
+    return parts.length ? `${label}: ${parts.join(' · ')}` : label;
+  }
+  const node2list = (it) => (Array.isArray(it.summary) ? it.summary : []);
+
+  /**
+   * A list. With `summary` (field names), each object (or shorthand string) row is a
+   * <details> whose summary shows those fields; its form is built on first open (a table
+   * of many columns stays light), and rows stay open across re-renders. New rows open.
+   */
   function list(node, path) {
     const items = getIn(state, path);
     const arr = Array.isArray(items) ? items : [];
@@ -717,31 +812,77 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     if (node.required) box.classList.add('required');
     if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
     box.append(errorLine(path));
-    const change = (fn) => () => {
+    const rowKey = (i) => `${pathStr([...path, i])}#row`;
+    // Open rows follow their item when rows move or go.
+    const moveOpen = (perm) => {
+      const was = arr.map((_, i) => open.has(rowKey(i)));
+      arr.forEach((_, i) => open.delete(rowKey(i)));
+      perm.forEach((from, to) => { if (from !== null && was[from]) open.add(rowKey(to)); });
+    };
+    const change = (fn, perm) => () => {
       const a = getIn(state, path);
       const next = Array.isArray(a) ? a : [];
+      if (perm) moveOpen(perm(next.length));
       fn(next);
       setIn(state, path, next);
       render();
       emit();
     };
+    const idx = (n) => Array.from({ length: n }, (_, k) => k);
+    const swap = (i, j) => (n) => { const p = idx(n); [p[i], p[j]] = [p[j], p[i]]; return p; };
     const rows = el('div', { class: 'sf-rows' });
-    arr.forEach((_, i) => {
-      const it = deref(node.item, [...path, i]);
-      const item = { ...it, label: `${it.label || 'Item'} ${i + 1}` };
+    const summary = node2list(node);
+    arr.forEach((v, i) => {
+      const it0 = deref(node.item, [...path, i]);
+      const it = { ...it0, label: `${it0.label || 'Item'} ${i + 1}` };
+      const make = () => build(it, [...path, i], { inContainer: true, label: it.label });
+      let content;
+      if (summary.length && (isObj(v) || typeof v === 'string')) {
+        const key = rowKey(i);
+        const isOpen = open.has(key);
+        const sumEl = el('summary', { class: 'sf-fold-summary', text: summaryText({ ...it0, summary }, v, it.label) });
+        const err = el('span', { class: 'field-error sf-fold-error', role: 'alert', hidden: true });
+        const d = el('details', { class: 'sf-fold-row', open: isOpen, 'data-fold': pathStr([...path, i]) }, sumEl, err);
+        // An error for a shut row shows on it (setErrors opens it).
+        fields.set(pathStr([...path, i]), { node: sumEl, setError(msg) { err.textContent = msg || ''; err.hidden = !msg; } });
+        let built = false;
+        const fill = () => {
+          if (built) return;
+          built = true;
+          d.append(make());
+          checkConds();
+        };
+        if (isOpen) fill();
+        d.addEventListener('toggle', () => {
+          if (d.open) {
+            open.add(key);
+            fill();
+          } else {
+            open.delete(key);
+          }
+        });
+        content = d;
+      } else {
+        content = make();
+      }
       rows.append(el('div', { class: 'sf-row', 'data-index': String(i) },
-        el('div', { class: 'sf-row-body' }, build(item, [...path, i], { inContainer: true, label: item.label })),
+        el('div', { class: 'sf-row-body' }, content),
         rowButtons(
-          change((a) => a.splice(i - 1, 2, a[i], a[i - 1])),
-          change((a) => a.splice(i, 2, a[i + 1], a[i])),
-          change((a) => a.splice(i, 1)), i, arr.length)));
+          change((a) => a.splice(i - 1, 2, a[i], a[i - 1]), swap(i - 1, i)),
+          change((a) => a.splice(i, 2, a[i + 1], a[i]), swap(i, i + 1)),
+          change((a) => a.splice(i, 1), (n) => idx(n - 1).map((k) => (k < i ? k : k + 1))), i, arr.length)));
     });
     if (!arr.length) rows.append(el('div', { class: 'sf-note sf-empty', text: 'None yet.' }));
     box.append(rows, el('button', {
-      type: 'button', class: 'sf-btn sf-add', text: node.addLabel || 'Add', onclick: change((a) => a.push(blank(deref(node.item, [...path, a.length])))),
+      type: 'button', class: 'sf-btn sf-add', text: node.addLabel || 'Add',
+      onclick: change((a) => {
+        open.add(rowKey(a.length));
+        a.push(blank(deref(node.item, [...path, a.length])));
+      }),
     }));
     return box;
   }
+
 
   function map(node, path) {
     const obj = getIn(state, path);
@@ -860,6 +1001,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     value: () => clone(state),
     setValue(v) {
       state = isObj(v) ? clone(v) : {};
+      loaded = clone(state);
       stash.clear();
       render();
     },

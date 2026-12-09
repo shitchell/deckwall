@@ -92,8 +92,11 @@ COMMON_KEYS = (
     "nullable",
     "default",
     "readOnly",
+    "readOnlyIf",
     "$comment",
 )
+# Keys whose value must be a boolean.
+FLAG_KEYS = ("refRoot", "readOnly", "blank", "multiline")
 TYPE_KEYS = {
     "select": ("options",),
     "font": ("options",),
@@ -106,7 +109,7 @@ TYPE_KEYS = {
     "string": ("blank",),
     "template": ("multiline",),
     "boolOrNumber": ("numberLabel", "min", "max", "step"),
-    "list": ("item", "addLabel"),
+    "list": ("item", "addLabel", "summary"),
     "map": ("value", "keyLabel"),
     "oneOf": ("by", "byLabel", "byHelp", "variants", "fields"),
     "pluginOptions": ("plugin",),
@@ -189,14 +192,19 @@ def _check(node, where, out, siblings=frozenset(), defs=None):
             out.append("%s: unknown key %r for type %s" % (where, key, t))
     if "level" in node and node["level"] not in LEVELS:
         out.append("%s: level must be one of %s" % (where, ", ".join(LEVELS)))
-    if "showIf" in node:
+    for key in ("showIf", "readOnlyIf"):
+        if key not in node:
+            continue
         try:
-            parsed = _expr.parse(node["showIf"])
+            parsed = _expr.parse(node[key])
         except (_expr.ExprError, TypeError) as e:
-            out.append("%s: showIf: %s" % (where, e))
+            out.append("%s: %s: %s" % (where, key, e))
         else:
             for name in sorted(_expr_roots(parsed) - set(siblings)):
-                out.append("%s: showIf names unknown key %r" % (where, name))
+                out.append("%s: %s names unknown key %r" % (where, key, name))
+    for key in FLAG_KEYS:
+        if key in node and not isinstance(node[key], bool):
+            out.append("%s: %s must be true or false" % (where, key))
     if t == "select":
         _check_options(node, where, out)
     elif t in ("object", "overlay"):
@@ -208,6 +216,11 @@ def _check(node, where, out, siblings=frozenset(), defs=None):
         if short is not None and short not in (node.get("fields") or {}):
             out.append("%s: shorthand names no field %r" % (where, short))
     elif t == "list":
+        summ = node.get("summary")
+        if summ is not None and not (
+            isinstance(summ, list) and all(isinstance(x, str) for x in summ)
+        ):
+            out.append("%s: summary must be a list of field names" % where)
         if "item" not in node:
             out.append("%s: list needs item" % where)
         else:
@@ -277,4 +290,45 @@ def check(schema):
     _check(root, "$", out, frozenset(), defs)
     for name, sub in defs.items():
         _check(sub, "$defs.%s" % name, out, frozenset(), defs)
+    out.extend(_ref_cycles(defs))
+    return out
+
+
+def _static_refs(node, out):
+    """The static refs ``node`` reaches without going through a list item or a map value
+    (rows exist only for values, so a tree through a list is finite)."""
+    if not isinstance(node, dict):
+        return out
+    ref = node.get("ref")
+    if node.get("type") == "ref" and isinstance(ref, str) and "{" not in ref:
+        out.append(ref)
+    for sub in (node.get("fields") or {}).values():
+        _static_refs(sub, out)
+    for var in (node.get("variants") or {}).values():
+        if isinstance(var, dict):
+            for sub in (var.get("fields") or {}).values():
+                _static_refs(sub, out)
+    return out
+
+
+def _ref_cycles(defs):
+    """``$defs.a: ref cycle: a -> b -> a`` for each cycle (a form would recurse forever)."""
+    out = []
+    seen = set()
+
+    def visit(name, stack):
+        if name in stack:
+            cyc = stack[stack.index(name) :] + [name]
+            key = ",".join(sorted(cyc[:-1]))
+            if key not in seen:
+                seen.add(key)
+                out.append("$defs.%s: ref cycle: %s" % (name, " -> ".join(cyc)))
+            return
+        if name not in defs:
+            return
+        for ref in _static_refs(defs[name], []):
+            visit(ref, stack + [name])
+
+    for name in defs:
+        visit(name, [])
     return out

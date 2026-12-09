@@ -81,6 +81,7 @@
           "label": "HTML"
         }
       ],
+      "readOnlyIf": "id == 'claude'",
       "help": "How the data shows. Switching keeps options the new view doesn't use (under Other fields)."
     },
     "source": {
@@ -556,6 +557,11 @@
           }
         }
       },
+      "summary": [
+        "text",
+        "corner",
+        "when"
+      ],
       "help": "Small labels in the card's corners; every chip whose When matches shows."
     },
     "items": {
@@ -598,6 +604,11 @@
             "type": "ref",
             "ref": "column"
           },
+          "summary": [
+            "key",
+            "label",
+            "type"
+          ],
           "help": "Unset: every key seen."
         },
         "header": {
@@ -714,6 +725,10 @@
           "label": "Rows",
           "addLabel": "Add row",
           "help": "Only these, in order (unset: every key).",
+          "summary": [
+            "label",
+            "key"
+          ],
           "item": {
             "type": "object",
             "label": "Row",
@@ -750,6 +765,11 @@
           "label": "Tiles",
           "addLabel": "Add tile",
           "help": "Fixed tiles (or use For each).",
+          "summary": [
+            "label",
+            "icon",
+            "value"
+          ],
           "item": {
             "type": "object",
             "label": "Tile",
@@ -870,6 +890,10 @@
           "type": "list",
           "label": "Zones",
           "addLabel": "Add zone",
+          "summary": [
+            "label",
+            "tz"
+          ],
           "item": {
             "type": "object",
             "label": "Zone",
