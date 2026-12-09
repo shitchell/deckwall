@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.1 (2026-12-09)
+
+### Fixes
+
+- **settings:** close the final audit's gaps (graphical config complete) (4063828)
+
 ## v0.9.0 (2026-12-09)
 
 ### Features
