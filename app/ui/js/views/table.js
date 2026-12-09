@@ -26,6 +26,12 @@
 // trails off with "…"), sub: "<key>" (that key's value as a muted second line under
 // the cell's own, e.g. a chat name under its sender; none when empty) and lines: n
 // (wraps, but at most n lines, then "…"; the full text is the tooltip).
+// Per column drop: true or a number (a priority; true = 1): the column is hidden whole
+// (header and cells, class col-dropped) while the table lacks room, i.e. it overflows
+// its container or an ellipsis cell is cut short. Lower numbers drop first, equal ones
+// rightmost first, one at a time until it fits (columnsToDrop). Re-measured after each
+// render, when the container's width changes (ResizeObserver) and when fonts load,
+// always from every column shown, so a dropped column comes back when there is room.
 import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 import { sortedIndices } from '../sorting.js';
 import { iconElement } from '../icons.js';
@@ -43,6 +49,8 @@ function column(c) {
   if (c.fallback !== undefined && c.fallback !== null && c.fallback !== '') col.fallback = toStr(c.fallback);
   if (typeof c.sub === 'string' && c.sub) col.sub = c.sub;
   if (Number.isInteger(c.lines) && c.lines > 0) col.lines = c.lines;
+  if (c.drop === true) col.drop = 1;
+  else if (typeof c.drop === 'number' && Number.isFinite(c.drop)) col.drop = c.drop;
   if (col.type === 'action') {
     col.label = toStr(c.label);
     if (typeof c.icon === 'string' && c.icon) col.icon = c.icon;
@@ -58,6 +66,95 @@ export function columnsFor(rows, options) {
     if (isObj(r)) for (const k of Object.keys(r)) if (!keys.includes(k)) keys.push(k);
   }
   return keys.map((k) => ({ key: k, label: k, type: '' }));
+}
+
+// ---------------------------------------------------------------- drop
+/**
+ * Which droppable columns to hide. cols: column specs (drop = priority, lower first;
+ * ties rightmost first); fits(hidden: Set<index>) -> whether the table fits with those
+ * hidden. Tries none hidden, then adds one column at a time until it fits or none are
+ * left. -> the Set of column indices to hide.
+ */
+export function columnsToDrop(cols, fits) {
+  const order = [];
+  cols.forEach((c, i) => {
+    if (c && typeof c.drop === 'number') order.push(i);
+  });
+  const hidden = new Set();
+  if (!order.length || fits(hidden)) return hidden;
+  order.sort((a, b) => cols[a].drop - cols[b].drop || b - a);
+  for (const i of order) {
+    hidden.add(i);
+    if (fits(hidden)) break;
+  }
+  return hidden;
+}
+
+const DROPPED = 'col-dropped';
+
+// Whether the table fits as laid out now: nothing wider than the container, and no
+// ellipsis cell cut short. Reads layout (a forced reflow per call).
+function tableFits(el, table) {
+  if (el.scrollWidth > el.clientWidth) return false;
+  if (table.scrollWidth > table.clientWidth) return false;
+  for (const td of table.querySelectorAll('td.cell-ellipsis')) {
+    if (td.scrollWidth > td.clientWidth) return false;
+  }
+  return true;
+}
+
+// Show every column, measure, then hide columns until it fits: all in one synchronous
+// pass, so nothing paints in between. Skipped while the container has no layout.
+function applyDrop(st) {
+  const { el, table, cols } = st;
+  if (!table || !table.isConnected || !(el.clientWidth > 0)) return;
+  const cells = table.__colCells || [];
+  const set = (hidden) => {
+    cells.forEach((list, ci) => {
+      const on = hidden.has(ci);
+      for (const c of list) if (c.classList.contains(DROPPED) !== on) c.classList.toggle(DROPPED, on);
+    });
+  };
+  columnsToDrop(cols, (hidden) => {
+    set(hidden);
+    return tableFits(el, table);
+  });
+  st.width = el.clientWidth;
+}
+
+// Keep a table's droppable columns in step with its container: one watcher per
+// container (el.__dwDrop), kept across updates; the ResizeObserver acts only when the
+// container's width changed since the last pass, so hiding columns (which may change
+// its height or scrollbars) can't feed back into an observer loop.
+function watchDrop(el, table, cols) {
+  let st = el.__dwDrop;
+  if (!st) {
+    st = { el, table: null, cols: [], width: -1, ro: null, alive: true };
+    if (typeof ResizeObserver === 'function') {
+      st.ro = new ResizeObserver(() => {
+        if (st.alive && el.clientWidth !== st.width) applyDrop(st);
+      });
+      st.ro.observe(el);
+    }
+    const fonts = typeof document !== 'undefined' ? document.fonts : null;
+    if (fonts && fonts.ready && typeof fonts.ready.then === 'function') {
+      fonts.ready.then(() => {
+        if (st.alive) applyDrop(st);
+      });
+    }
+    el.__dwDrop = st;
+  }
+  st.table = table;
+  st.cols = cols;
+  applyDrop(st);
+}
+
+function unwatchDrop(el) {
+  const st = el && el.__dwDrop;
+  if (!st) return;
+  st.alive = false;
+  if (st.ro) st.ro.disconnect();
+  el.__dwDrop = undefined;
 }
 
 // ---------------------------------------------------------------- status
@@ -275,6 +372,7 @@ function render(el, data, card, ctx) {
   const details = [];
   const o = opts(card);
   if (!rows.length && typeof o.empty === 'string' && o.empty) {
+    unwatchDrop(el);
     el.replaceChildren(h('div', 'table-empty', o.empty));
     el.__expanded = [];
     return;
@@ -282,11 +380,18 @@ function render(el, data, card, ctx) {
   const cols = columnsFor(rows, o);
   const table = h('table', 'view-table');
   if (cols.some((c) => c.ellipsis)) table.classList.add('has-ellipsis');
+  const droppable = cols.some((c) => c.drop !== undefined);
+  // Each column's header and body cells, by column index, for the drop pass.
+  const colCells = droppable ? cols.map(() => []) : null;
   let thead = null;
   if (o.header !== false) {
     thead = h('thead');
     const htr = h('tr');
-    for (const c of cols) htr.appendChild(h('th', colClass(c), c.type === 'action' ? '' : c.label));
+    cols.forEach((c, ci) => {
+      const th = h('th', colClass(c), c.type === 'action' ? '' : c.label);
+      if (colCells) colCells[ci].push(th);
+      htr.appendChild(th);
+    });
     thead.appendChild(htr);
   }
   const tbody = h('tbody');
@@ -300,6 +405,7 @@ function render(el, data, card, ctx) {
       // data-col: the column key, verbatim (dotted too), so a `field` cue can find the cell.
       const td = cell(c, r, ci);
       td.setAttribute('data-col', c.key);
+      if (colCells) colCells[ci].push(td);
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
@@ -320,10 +426,13 @@ function render(el, data, card, ctx) {
   }
   // The action columns' `do`, by column index, for gestures.js columnAction.
   if (cols.some((c) => c.do !== undefined)) table.__colActions = cols.map((c) => c.do);
+  if (colCells) table.__colCells = colCells;
   if (thead) table.appendChild(thead);
   table.appendChild(tbody);
   const top = el.scrollTop;
   el.replaceChildren(table);
+  if (droppable) watchDrop(el, table, cols);
+  else unwatchDrop(el);
   el.scrollTop = top;
   animateOpened(el, details, expanded);
 }
@@ -334,4 +443,4 @@ function tick(card) {
   return Array.isArray(cols) && cols.some((c) => isObj(c) && c.type === 'ago') ? 60000 : 0;
 }
 
-export default { render, update: render, tick };
+export default { render, update: render, tick, destroy: unwatchDrop };

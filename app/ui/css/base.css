@@ -767,6 +767,12 @@ body[data-focus-mode] .card.focused.magnify {
   white-space: nowrap;
 }
 
+/* A `drop` column hidden for lack of room (table.js columnsToDrop): header and cells go
+   entirely, so the other columns take its width. */
+.view-table .col-dropped {
+  display: none;
+}
+
 .view-table .row-detail > td {
   white-space: normal;
 }

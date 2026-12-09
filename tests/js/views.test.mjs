@@ -8,7 +8,7 @@ import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js
 import { tailLines } from '../../app/ui/js/views/logtail.js';
 import { buildSrcdoc, THEME_VARS, CSP } from '../../app/ui/js/views/html.js';
 import { normalizeItems } from '../../app/ui/js/views/list.js';
-import { columnsFor, agoText, statusKind, initialsOf } from '../../app/ui/js/views/table.js';
+import { columnsFor, agoText, statusKind, initialsOf, columnsToDrop } from '../../app/ui/js/views/table.js';
 import { entriesOf, rowsOf } from '../../app/ui/js/views/kv.js';
 import { parseBignum } from '../../app/ui/js/views/bignum.js';
 import { abbreviateCount, countText } from '../../app/ui/js/views/counters.js';
@@ -227,6 +227,61 @@ test('table body cells carry data-col = the column key (dotted keys verbatim)', 
   views.table.render(el, [{ p: 1, q: 2 }], card('table'), {});
   const auto = el.querySelector('tbody').querySelector('tr').querySelectorAll('td');
   assert.deepEqual(auto.map((td) => td.getAttribute('data-col')), ['p', 'q']);
+});
+
+test('table column option drop: true is priority 1, a number is its own priority', () => {
+  const cols = columnsFor([], { columns: [{ key: 'a', drop: true }, { key: 'b', drop: 3 }, { key: 'c', drop: 0 }, { key: 'd', drop: false }, { key: 'e', drop: 'x' }, 'f'] });
+  assert.deepEqual(cols.map((c) => c.drop), [1, 3, 0, undefined, undefined, undefined]);
+});
+
+test('columnsToDrop: nothing when it fits with every column shown', () => {
+  const cols = [{ key: 'a' }, { key: 'b', drop: 1 }];
+  const seen = [];
+  const out = columnsToDrop(cols, (hidden) => (seen.push([...hidden]), true));
+  assert.deepEqual([...out], []);
+  assert.deepEqual(seen, [[]]);
+});
+
+test('columnsToDrop: lowest priority first, one at a time, until it fits', () => {
+  // indices: 0 keeps, 1 drop 2, 2 drop 1 (true), 3 drop 5
+  const cols = [{ key: 'a' }, { key: 'b', drop: 2 }, { key: 'c', drop: 1 }, { key: 'd', drop: 5 }];
+  const seen = [];
+  const out = columnsToDrop(cols, (hidden) => (seen.push([...hidden].sort()), hidden.size >= 2));
+  assert.deepEqual([...out].sort(), [1, 2]);
+  assert.deepEqual(seen, [[], [2], [1, 2]]);
+});
+
+test('columnsToDrop: all droppable columns when it never fits; never a non-droppable one', () => {
+  const cols = [{ key: 'a' }, { key: 'b', drop: 1 }, { key: 'c' }, { key: 'd', drop: 1 }];
+  const out = columnsToDrop(cols, () => false);
+  assert.deepEqual([...out].sort(), [1, 3]);
+});
+
+test('columnsToDrop: equal priorities drop the rightmost column first', () => {
+  const cols = [{ key: 'a', drop: 1 }, { key: 'b', drop: 1 }, { key: 'c', drop: 1 }];
+  const out = columnsToDrop(cols, (hidden) => hidden.size === 1);
+  assert.deepEqual([...out], [2]);
+});
+
+test('columnsToDrop: no droppable columns never calls fits', () => {
+  let calls = 0;
+  const out = columnsToDrop([{ key: 'a' }, { key: 'b' }], () => (calls++, false));
+  assert.equal(out.size, 0);
+  assert.equal(calls, 0);
+});
+
+test('table with a drop column renders without layout (no ResizeObserver) and cleans up', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const columns = [{ key: 'name', ellipsis: true }, { key: 'host', drop: true }];
+  const c = card('table', { columns });
+  views.table.render(el, [{ name: 'x', host: 'h' }], c, {});
+  const tds = el.querySelector('tbody').querySelector('tr').querySelectorAll('td');
+  assert.deepEqual(tds.map((td) => td.classList.contains('col-dropped')), [false, false]);
+  views.table.update(el, [{ name: 'y', host: 'h' }], c, {});
+  assert.equal(typeof views.table.destroy, 'function');
+  views.table.destroy(el);
+  assert.equal(el.__dwDrop, undefined);
 });
 
 test('agoText: compact relative time, dropping zero parts', () => {

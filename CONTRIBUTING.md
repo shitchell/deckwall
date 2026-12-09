@@ -131,12 +131,12 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 12 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 13 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has twelve scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has thirteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -144,6 +144,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `cues.mjs` checks update cues: the highlight, the sound (a stubbed `AudioContext`), held highlights off-screen and with the screen off, and no cue on load or reload.
   - `counters.mjs` checks the counters view: tiles wrap with the card's size, stay equal, and no count overflows its tile.
   - `table-focus.mjs` checks the table options (`header: false`, `icon`, `strong`, `ellipsis`) at the K88's card sizes, and the card `focused` overlay: focusing changes the columns, title or whole view, and unfocusing restores them.
+  - `table-drop.mjs` checks the table column option `drop`: on a session-status-like card, the `drop: true` host column (header and cells) is gone at a narrow card width with the names uncut, back at a wide one, flips on each resize and data update, and the `focused` overlay's own Host column stays.
   - `unread.mjs` checks the generic `sources` shape: a `counters` card with `each` and a `stack` focused overlay, on a static source with 2 then 3 sources: one tile and one section per source, headers with counts, dividers between sections, rows newest first, a tap in section 2 resolving to that row, the ✓ `action` column marking that row (and only it) with the row dimmed while it runs and undimmed on failure, and no rule under each section's last row.
   - `calendar.mjs` checks the Outlook calendar cards on the plugin's `what: calendar` shape, at the K88's portrait and landscape sizes: a day `table` (time order, the in-progress meeting marked, a focused tap expanding the meeting's organizer, invitees and notes, the detail's link and a long-press opening it, no notes with previews off, the `empty` text), a week `stack` (one section per day, empty days with their text), and a month `calendar` (4–6 rows of 7, today ringed, `+2` over `maxPerDay`, a tap on a meeting line resolving to that meeting, nothing sticking out of a cell).
   - `overflow-fade.mjs` checks the overflow fade: a long card's body fades at the bottom until scrolled to the end, a short one never does, a `logtail` fades its own scroller, `--fade-size: 0` turns it off, and new short data removes it.
