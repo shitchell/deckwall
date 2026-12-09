@@ -216,10 +216,17 @@ def _headers(extra=None):
     return h
 
 
-def _split(url):
+def _split(url, query_escapes=False):
     """``urlsplit(url)`` for a clean absolute URL (no userinfo, backslashes, spaces,
-    ``%``-escapes or fragments), else None."""
-    if not isinstance(url, str) or re.search(r"[\s\\%#@]", url):
+    ``%``-escapes or fragments), else None. With ``query_escapes``, ``%``-escapes (and
+    ``@``) are allowed in the query only: GitHub's CDN redirects are signed URLs whose
+    query is percent-encoded, while scheme, host, port and path stay strict."""
+    if not isinstance(url, str):
+        return None
+    head, sep, query = url.partition("?")
+    if re.search(r"[\s\\%#@]", head if query_escapes else url):
+        return None
+    if query_escapes and re.search(r"[\s\\#]", query):
         return None
     try:
         parts = urllib.parse.urlsplit(url)
@@ -227,6 +234,8 @@ def _split(url):
     except ValueError:
         return None
     if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    if parts.username is not None or parts.password is not None:
         return None
     return parts
 
@@ -270,7 +279,7 @@ def tarball_allowed(url, repo, tag, api_base=API_BASE):
 def redirect_allowed(url, api_base=API_BASE):
     """True for a redirect target: https on port 443 on one of ``CDN_HOSTS``, or the
     overridden API base's own origin."""
-    parts = _split(url)
+    parts = _split(url, query_escapes=True)
     if parts is None:
         return False
     if (

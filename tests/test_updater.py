@@ -968,6 +968,27 @@ class TestUpdater(Tmp):
         u.state["last_check"] = (u.state.get("last_check") or 0) + 1  # a newer check
         self.assertTrue(u.auto_apply_due())
 
+    def test_real_github_cdn_redirects_are_allowed(self):
+        # GitHub's asset redirect is a signed URL whose query has %-escapes; the strict
+        # no-%% rule refused every real download (found live, v0.4.0, 2026-12-09).
+        real = (
+            "https://release-assets.githubusercontent.com/github-production-release-asset/"
+            "1489218606/4a6617cb-1062-4c2d-af81-71cb2067e718?sp=r&sv=2018-11-09&sr=b"
+            "&spr=https&se=2026-12-09T07%3A00%3A00Z&rscd=attachment%3B+filename%3D"
+            "deckwall-0.4.0.tar.gz&rsct=application%2Foctet-stream&sig=abc%2Bdef%3D"
+        )
+        self.assertTrue(updater.redirect_allowed(real))
+        for bad in (
+            "https://release-assets.githubusercontent.com%2e.evil.example/x?a=%3B",
+            "https://user@release-assets.githubusercontent.com/x?a=%3B",
+            "https://release-assets.githubusercontent.com/x?a=%3B#frag",
+            "http://release-assets.githubusercontent.com/x?a=%3B",
+            "https://release-assets.githubusercontent.com:8443/x?a=%3B",
+            "https://evil.example/x?h=release-assets.githubusercontent.com",
+            "https://release-assets.githubusercontent.com/x y?a=1",
+        ):
+            self.assertFalse(updater.redirect_allowed(bad), bad)
+
 
 # --------------------------------------------------------------------- rollback
 
