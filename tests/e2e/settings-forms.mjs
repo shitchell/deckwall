@@ -56,6 +56,20 @@
 //  23. an invalid chip `when` blocks Save, naming the field; nothing is saved;
 //  screenshots: out/settings-cardform-table-{desktop,portrait}-<build>.png and
 //  out/settings-cardform-stack-{desktop,portrait}-<build>.png (601 px).
+// Phase 4 (the other kinds and the json settings), with forms only (the JSON tab is never
+// opened, and no form field on these paths is a JSON box):
+//  24. a new dashboard: two cards (the second moved up), title, theme, bare; Save; the
+//      API has it. A dashboard with layouts shows them read-only (a map per orientation),
+//      and "Show it on the screen" puts it on the screen;
+//  25. a new menu: a title, a plain item, and an item built from a source action (`from`,
+//      with an argument) whose Do runs a source action; Save; the API has it;
+//  26. a new webhook: URL, a When from "Add a condition…", PUT, a header, a text body;
+//      Save; the API has it; a bad When blocks Save, naming the field;
+//  27. settings `server.allowedHosts` and `open.command` as lists, saved with their own
+//      Save; `nodes` shows the paired satellite read-only;
+//  28. a new theme: a variable, its css (a text box) and the picker tile's accent; Save;
+//  screenshots: out/settings-{dashboard,menu,webhook}-{desktop,portrait}-<build>.png
+//  (601 px: no horizontal scroll) and out/settings-theme-desktop-<build>.png.
 // Env: CHROMIUM_PATH (only that build), PLAYWRIGHT_CORE, PY.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -162,6 +176,10 @@ function makeData(deadPort) {
   c('sources/num.json', { id: 'num', kind: 'static', value: 42 });
   c('cards/num.json', { id: 'num', source: 'num', view: 'bignum', title: 'Answer' });
   c('dashboards/main.json', { id: 'main', cards: ['num'] });
+  c('cards/note.json', { id: 'note', view: 'text', title: 'Note', source: 'num' });
+  c('dashboards/lay.json', { id: 'lay', title: 'Laid out', cards: ['num', 'note'], layouts: {
+    landscape: { grid: [4, 3], place: { num: [0, 0, 2, 3], note: [2, 0, 2, 2] } },
+    portrait: { grid: [2, 6], place: { num: [0, 0, 2, 2] } } } });
   c('sources/rows.json', { id: 'rows', kind: 'static', value: [
     { id: 1, name: 'alpha', host: 'one', status: 'ok' },
     { id: 2, name: 'beta', host: 'two', status: 'running' },
@@ -415,6 +433,194 @@ async function cardForm(page, name, api, base, watch) {
   }
 }
 
+// ---------------------------------------------------------------- Phase 4: the other kinds
+
+/** Keys sorted, so objects built in a different key order still compare equal. */
+const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v);
+const sameAnyOrder = (a, b) => same(canon(a), canon(b));
+
+/** Phase 4: dashboards, menus, webhooks, themes and the json settings through forms (24-28). */
+async function kindForms(page, name, api, base) {
+  await page.setViewportSize({ width: 1280, height: 900 }); // cardForm ends at 601 px
+  const ED4 = (kind) => `[data-panel="${kind}"] .editor`;
+  const at = (kind, p) => `${ED4(kind)} .field[data-path="${p}"]`;
+  const hideFlash = () => page.evaluate(() => { const f = document.querySelector('.flash'); if (f) f.hidden = true; });
+  // A viewport tall enough for the whole editor, so the shot isn't stitched under the
+  // sticky app bar; the width (desktop or 601 px) is kept.
+  const shot = async (kind, file) => {
+    await hideFlash();
+    const vp = page.viewportSize();
+    const h = await page.$eval(ED4(kind), (e) => Math.ceil(e.getBoundingClientRect().height));
+    await page.setViewportSize({ width: vp.width, height: Math.max(vp.height, h + 400) });
+    await page.locator(ED4(kind)).screenshot({ path: path.join(OUT, file) });
+    await page.setViewportSize(vp);
+  };
+  const fillIn = async (sel, v) => {
+    await page.fill(sel, v);
+    await page.press(sel, 'Tab');
+  };
+  /** The kind's panel, opened (its section's Advanced fold), editing a new object `id`. */
+  const openNew = async (section, kind, id) => {
+    await page.goto(`${base}/settings#${section}`);
+    await page.reload();
+    await page.waitForSelector(`section[data-section="${section}"][data-state="ready"]`);
+    if (!(await page.$eval(`section[data-section="${section}"] details.advanced`, (d) => d.open))) {
+      await page.click(`section[data-section="${section}"] details.advanced > summary`);
+    }
+    await page.waitForSelector(`[data-panel="${kind}"] .new-id`);
+    await page.fill(`[data-panel="${kind}"] .new-id`, id);
+    await page.click(`[data-panel="${kind}"] .new-id + button`);
+    await page.waitForSelector(`${ED4(kind)} .form-pane`);
+    check(await page.isVisible(`${ED4(kind)} .form-pane`), `a new ${kind.replace(/s$/, '')} opens in the Form tab`);
+  };
+  /** Nothing on this path needed JSON: the form shows no JSON box and no misfit. */
+  const noJson = async (kind, what) => {
+    const n = await page.$$eval(`${ED4(kind)} .form-pane .field-json, ${ED4(kind)} .form-pane .sf-misfit`,
+      (els) => els.filter((e) => e.offsetParent !== null).length);
+    check(n === 0, `${what}: no JSON box in the form (${n})`);
+  };
+  const saveAndGet = async (kind, id, want) => {
+    await page.click(`${ED4(kind)} button.save`);
+    await waitFor(`${kind}/${id} saved`, async () => sameAnyOrder(await api('GET', `/api/config/${kind}/${id}`), want)).catch(() => {});
+    const got = await api('GET', `/api/config/${kind}/${id}`);
+    check(sameAnyOrder(got, want), `${kind}/${id} saves as built in the form (${JSON.stringify(got)})`);
+  };
+
+  // 24. A dashboard.
+  await openNew('dashboards', 'dashboards', 'wall');
+  const addCard = () => page.click(`${ED4('dashboards')} .sf-list[data-path="cards"] > button.sf-add`);
+  await addCard();
+  await page.selectOption(`${at('dashboards', 'cards[0]')} select`, 'num');
+  await addCard();
+  await page.selectOption(`${at('dashboards', 'cards[1]')} select`, 'note');
+  await page.click(`${ED4('dashboards')} .sf-list[data-path="cards"] > .sf-rows > .sf-row[data-index="1"] > .sf-row-tools .sf-up`);
+  await fillIn(`${at('dashboards', 'title')} input`, 'Wall');
+  await page.selectOption(`${at('dashboards', 'theme')} select`, 'glass');
+  await page.check(`${at('dashboards', 'bare')} input[type=checkbox]`);
+  await noJson('dashboards', 'the dashboard form');
+  await saveAndGet('dashboards', 'wall', { id: 'wall', cards: ['note', 'num'], title: 'Wall', theme: 'glass', bare: true });
+  await page.goto(`${base}/settings#dashboards/lay`);
+  await page.reload();
+  await page.waitForSelector(`${ED4('dashboards')} .sf-layouts .sf-layout-cell`);
+  const lay = await page.$$eval(`${ED4('dashboards')} .sf-layouts .sf-layout`, (rows) => rows.map((r) => ({
+    text: r.querySelector('.sf-layout-text').textContent,
+    cells: r.querySelectorAll('.sf-layout-cell').length,
+    missing: r.querySelector('.sf-layout-missing')?.textContent || '',
+    inputs: r.querySelectorAll('input, select, textarea').length,
+  })));
+  check(/4 × 3 grid, 2 cards placed/.test(lay[0]?.text) && lay[0].cells === 2 && /1 card placed/.test(lay[1]?.text)
+    && /Not placed: note/.test(lay[1].missing) && lay.every((r) => r.inputs === 0), `the layouts show read-only, per orientation (${JSON.stringify(lay)})`);
+  await shot('dashboards', `settings-dashboard-desktop-${name}.png`);
+  await page.click(`${ED4('dashboards')} .sf-show-dashboard`);
+  await waitFor('lay on the screen', async () => (await api('GET', '/api/screen'))?.dashboard === 'lay').catch(() => {});
+  check((await api('GET', '/api/screen')).dashboard === 'lay', '"Show it on the screen" shows the dashboard');
+  await api('POST', '/api/screen', { dashboard: 'auto' });
+
+  // 25. A menu with a dynamic `from` item.
+  await openNew('cards', 'menus', 'acts');
+  await fillIn(`${at('menus', 'title')} input`, '{{card.title}}');
+  const addItem = () => page.click(`${ED4('menus')} .sf-list[data-path="items"] > button.sf-add`);
+  await addItem();
+  await fillIn(`${at('menus', 'items[0].label')} input`, 'Refresh');
+  await addItem();
+  await fillIn(`${at('menus', 'items[1].label')} input`, '→ {{entry.name}}');
+  await page.selectOption(`${at('menus', 'items[1].do#kind')} select`, 'action');
+  await fillIn(`${at('menus', 'items[1].do.action')} input`, 'transition');
+  await page.click(`${ED4('menus')} fieldset[data-path="items[1]"] > details.sf-advanced > summary`);
+  await page.click(`${ED4('menus')} .sf-optional-unset[data-path="items[1].from"] .sf-add-object`);
+  await fillIn(`${at('menus', 'items[1].from.action')} input`, 'transitions');
+  await page.fill(`${ED4('menus')} .sf-map[data-path="items[1].from.args"] .sf-new-key`, 'key');
+  await page.click(`${ED4('menus')} .sf-map[data-path="items[1].from.args"] .sf-add-row .sf-add`);
+  await fillIn(`${at('menus', 'items[1].from.args.key')} input`, '{{item.key}}');
+  await noJson('menus', 'the menu form');
+  await shot('menus', `settings-menu-desktop-${name}.png`);
+  await saveAndGet('menus', 'acts', { id: 'acts', title: '{{card.title}}', items: [
+    { label: 'Refresh', do: 'refresh' },
+    { label: '→ {{entry.name}}', do: { action: 'transition' }, from: { action: 'transitions', args: { key: '{{item.key}}' } } }] });
+
+  // 26. A webhook.
+  await openNew('system', 'webhooks', 'notify');
+  await fillIn(`${at('webhooks', 'url')} input`, 'http://127.0.0.1:9/hook/{{event.type}}');
+  await page.selectOption(`${at('webhooks', 'when')} .sf-snippets`, "type == 'action.done'");
+  await page.selectOption(`${at('webhooks', 'method')} select`, 'PUT');
+  await page.fill(`${ED4('webhooks')} .sf-map[data-path="headers"] .sf-new-key`, 'X-Token');
+  await page.click(`${ED4('webhooks')} .sf-map[data-path="headers"] .sf-add-row .sf-add`);
+  await fillIn(`${at('webhooks', 'headers.X-Token')} input`, 'Bearer {{secret:tok}}');
+  await page.selectOption(`${at('webhooks', 'body#mode')} select`, 'text');
+  await page.fill(`${at('webhooks', 'body')} textarea`, 'done {{event.args.text}}');
+  await page.locator(`${at('webhooks', 'body')} textarea`).blur();
+  check(/→ done milk/.test(await page.textContent(`${at('webhooks', 'body')} .sf-preview`)), 'the body previews against a sample event');
+  await noJson('webhooks', 'the webhook form');
+  await shot('webhooks', `settings-webhook-desktop-${name}.png`);
+  const wantHook = { id: 'notify', url: 'http://127.0.0.1:9/hook/{{event.type}}', when: "type == 'action.done'", method: 'PUT',
+    headers: { 'X-Token': 'Bearer {{secret:tok}}' }, body: 'done {{event.args.text}}' };
+  await saveAndGet('webhooks', 'notify', wantHook);
+  await page.fill(`${at('webhooks', 'when')} input`, "type ==");
+  await page.click(`${ED4('webhooks')} button.save`);
+  await waitFor('bad when refused', async () => /Fix When first/.test(await page.textContent(`${ED4('webhooks')} > .errors`))).catch(() => {});
+  check(/Fix When first/.test(await page.textContent(`${ED4('webhooks')} > .errors`)), 'a bad webhook When blocks Save, naming the field');
+  check(sameAnyOrder(await api('GET', '/api/config/webhooks/notify'), wantHook), 'nothing was saved');
+
+  // 27. The json settings as forms.
+  const setting = (n) => `.field[data-name="${n}"]`;
+  const openSection = async (section) => {
+    await page.goto(`${base}/settings#${section}`);
+    await page.reload();
+    await page.waitForSelector(`section[data-section="${section}"][data-state="ready"]`);
+    if (!(await page.$eval(`section[data-section="${section}"] details.advanced`, (d) => d.open))) {
+      await page.click(`section[data-section="${section}"] details.advanced > summary`);
+    }
+  };
+  await openSection('system');
+  const AH = setting('server.allowedHosts');
+  await page.click(`${AH} .sf-list[data-path="value"] > button.sf-add`);
+  await fillIn(`${AH} .field[data-path="value[0]"] input`, 'kiosk.lan');
+  await page.click(`${AH} .setting-save`);
+  await waitFor('allowedHosts saved', async () => same((await api('GET', '/api/config/settings')).raw.server?.allowedHosts, ['kiosk.lan'])).catch(() => {});
+  check(same((await api('GET', '/api/config/settings')).raw.server?.allowedHosts, ['kiosk.lan']), 'server.allowedHosts saves from its list');
+  await openSection('nodes');
+  const OC = setting('open.command');
+  for (const [i, v] of [[0, 'xdg-open'], [1, '{url}']]) {
+    await page.click(`${OC} .sf-list[data-path="value"] > button.sf-add`);
+    await fillIn(`${OC} .field[data-path="value[${i}]"] input`, v);
+  }
+  await page.click(`${OC} .setting-save`);
+  await waitFor('open.command saved', async () => same((await api('GET', '/api/config/settings')).raw.open?.command, ['xdg-open', '{url}'])).catch(() => {});
+  check(same((await api('GET', '/api/config/settings')).raw.open?.command, ['xdg-open', '{url}']), 'open.command saves from its argument list');
+  const nodesRO = await page.$$eval(`${setting('nodes')} input, ${setting('nodes')} textarea`, (els) => ({ n: els.length, off: els.every((e) => e.disabled), sat: els.some((e) => e.value === 'sat') }));
+  check(nodesRO.n >= 2 && nodesRO.off && nodesRO.sat && !(await page.$(`${setting('nodes')} .sf-add`)), `nodes shows the paired satellite, read-only (${JSON.stringify(nodesRO)})`);
+
+  // 28. A theme's css and picker tile.
+  await openNew('appearance', 'themes', 'mytheme');
+  await page.fill(`${ED4('themes')} .sf-theme-vars .sf-new-prop`, '--accent');
+  await page.click(`${ED4('themes')} .sf-theme-vars .sf-add-prop`);
+  await fillIn(`${ED4('themes')} .sf-prop[data-key="--accent"] .sf-prop-value .field-text`, '#ff8800');
+  await page.click(`${ED4('themes')} .sf-body > .sf-object > details.sf-advanced > summary`);
+  const css = '.card-title {\n  text-transform: uppercase;\n}\n';
+  await page.fill(`${at('themes', 'css')} textarea`, css);
+  await page.locator(`${at('themes', 'css')} textarea`).blur();
+  await page.click(`${ED4('themes')} .sf-optional-unset[data-path="preview"] .sf-add-object`);
+  await fillIn(`${at('themes', 'preview.accent')} .field-text`, '#ff8800');
+  await noJson('themes', 'the theme form');
+  await shot('themes', `settings-theme-desktop-${name}.png`);
+  await saveAndGet('themes', 'mytheme', { id: 'mytheme', vars: { '--accent': '#ff8800' }, css, preview: { accent: '#ff8800' } });
+
+  // The K88's portrait width.
+  await page.setViewportSize({ width: 601, height: 962 });
+  for (const [kind, id, file] of [['dashboards', 'lay', 'dashboard'], ['menus', 'acts', 'menu'], ['webhooks', 'notify', 'webhook']]) {
+    await page.goto(`${base}/settings#${kind}/${id}`);
+    await page.reload();
+    if (await page.isVisible(`${ED4(kind)} .ask-bar:not([hidden])`)) await page.click(`${ED4(kind)} .ask-bar .ask-discard`);
+    await page.waitForSelector(`${ED4(kind)} .form-pane`);
+    if (kind === 'menus') await page.click(`${ED4(kind)} details.sf-fold-row[data-fold="items[1]"] > summary`);
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    check(over <= 0, `no horizontal scroll at 601 px in the ${file} form (${over})`);
+    await shot(kind, `settings-${file}-portrait-${name}.png`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const deadPort = await freePort();
@@ -460,7 +666,11 @@ async function main() {
       await api('PUT', '/api/config/sources/rk', { id: 'rk', kind: 'static', value: 1, every: ['5m', { when: 'screen.on == false', slow: true }] });
       await api('PUT', '/api/config/sources/keep', { id: 'keep', kind: 'static', value: 1, custom: { a: [1, 2] }, every: '5m' });
       await api('PUT', '/api/config/sources/hop', { id: 'hop', kind: 'http', request: { url: stubUrl }, node: 'sat' });
-      await api('PATCH', '/api/config/settings', { cues: { enabled: null }, gestures: null });
+      await api('PATCH', '/api/config/settings', { cues: { enabled: null }, gestures: null, server: { allowedHosts: null }, open: { command: null } });
+      await api('DELETE', '/api/config/dashboards/wall');
+      await api('DELETE', '/api/config/menus/acts');
+      await api('DELETE', '/api/config/webhooks/notify');
+      await api('DELETE', '/api/config/themes/mytheme');
 
       browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
       console.log(`\n# ${name}: Chromium ${browser.version()}`);
@@ -765,6 +975,7 @@ async function main() {
       await page.setViewportSize({ width: 1280, height: 900 });
 
       await cardForm(page, name, api, base, watch);
+      await kindForms(page, name, api, base);
 
       check(errors.length === 0, `${name}: no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
       await browser.close();

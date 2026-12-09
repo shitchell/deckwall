@@ -45,10 +45,11 @@
               }
             },
             "body": {
-              "type": "json",
+              "type": "textOrJson",
               "label": "Body",
               "level": "advanced",
-              "help": "An object or list is sent as JSON; a string as is."
+              "placeholder": "None",
+              "help": "Text is sent as is; JSON (an object or list) as JSON."
             },
             "timeout": {
               "type": "duration",
@@ -64,11 +65,11 @@
       "label": "Command",
       "fields": {
         "cmd": {
-          "type": "template",
+          "type": "textOrList",
           "label": "Command",
           "required": true,
           "placeholder": "cat /proc/loadavg",
-          "help": "Run by the shell in the data dir. Templates work. A list (run without a shell) shows as JSON here."
+          "help": "Run in the data dir: as text by the shell, or as a program and its arguments without one. Templates work."
         },
         "parse": {
           "type": "select",

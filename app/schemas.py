@@ -39,6 +39,10 @@ WIDGET_TYPES = (
     "icon",
     "sort",
     "boolOrNumber",
+    "textOrJson",
+    "textOrList",
+    "themeVars",
+    "layouts",
 )
 # The card form's own widgets (app/ui/js/cardeditor.js).
 CARD_WIDGET_TYPES = ("cues", "overlay")
@@ -96,21 +100,22 @@ COMMON_KEYS = (
     "$comment",
 )
 # Keys whose value must be a boolean.
-FLAG_KEYS = ("refRoot", "readOnly", "blank", "multiline")
+FLAG_KEYS = ("refRoot", "readOnly", "blank", "multiline", "optional", "now")
 TYPE_KEYS = {
     "select": ("options",),
     "font": ("options",),
     "number": ("min", "max", "step", "unit"),
     "size": ("units", "min", "max", "step"),
     "rule": ("of", "choices"),
-    "object": ("fields", "shorthand"),
+    "object": ("fields", "shorthand", "optional", "addLabel"),
     "overlay": ("fields",),
     "ref": ("ref", "refRoot"),
     "string": ("blank",),
     "template": ("multiline",),
     "boolOrNumber": ("numberLabel", "min", "max", "step"),
     "list": ("item", "addLabel", "summary"),
-    "map": ("value", "keyLabel"),
+    "map": ("value", "keyLabel", "keyOptions"),
+    "expr": ("now", "snippets"),
     "oneOf": ("by", "byLabel", "byHelp", "variants", "fields"),
     "pluginOptions": ("plugin",),
 }
@@ -205,6 +210,18 @@ def _check(node, where, out, siblings=frozenset(), defs=None):
     for key in FLAG_KEYS:
         if key in node and not isinstance(node[key], bool):
             out.append("%s: %s must be true or false" % (where, key))
+    if t == "expr" and "snippets" in node:
+        snip = node["snippets"]
+        if not (
+            isinstance(snip, list)
+            and all(
+                isinstance(x, list)
+                and len(x) == 2
+                and all(isinstance(y, str) for y in x)
+                for x in snip
+            )
+        ):
+            out.append("%s: snippets must be [[expression, label], ...]" % where)
     if t == "select":
         _check_options(node, where, out)
     elif t in ("object", "overlay"):
@@ -226,6 +243,8 @@ def _check(node, where, out, siblings=frozenset(), defs=None):
         else:
             _check(node["item"], where + "<item>", out, defs=defs)
     elif t == "map":
+        if "keyOptions" in node:
+            _check_options(dict(options=node["keyOptions"]), where + ".keyOptions", out)
         if "value" not in node:
             out.append("%s: map needs value" % where)
         else:

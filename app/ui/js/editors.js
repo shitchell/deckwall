@@ -1,7 +1,8 @@
 // Shared editors for schema forms (graphical config, Phase 2; design:
 // docs/plans/2026-12-08-graphical-config-design.md). schemaform.js dispatches these
 // schema types here: expr, template, rule, mergeRule, action, sourceAction, gesture,
-// icon, sort (and the internal gestureSpec). Each widget is a function
+// icon, sort, boolOrNumber, textOrJson, textOrList, themeVars, layouts (and the internal
+// gestureSpec). Each widget is a function
 // (host, node, path, opt) -> Element, where `host` is the form's toolkit (see
 // schemaform.js makeHost): get/set the value at a path, emit() after an edit, render()
 // after a structural one, build() a sub-schema, leaf() a registry.control() field,
@@ -25,6 +26,10 @@
 //                fingers?}
 //   sort         {by, desc?, as?} or a list of them
 //   boolOrNumber true, false or a number (a table column's `drop`: true or a priority)
+//   textOrJson   unset, a string (sent as text) or any other JSON value (a webhook's body)
+//   textOrList   a template string, or a list of template strings (a command's cmd)
+//   themeVars    {--name: value} (a theme's vars)
+//   layouts      a dashboard's layouts: shown, never edited (edit mode places the cards)
 import * as registry from './registry.js';
 import { parse, evaluate } from './expr.js';
 import { explain, matching } from './rules.js';
@@ -32,7 +37,8 @@ import { check as templateCheck, render as templateRender } from './template.js'
 import { ICON_NAMES, iconElement } from './icons.js';
 import { sortErrors } from './sorting.js';
 
-export const WIDGET_TYPES = ['expr', 'template', 'code', 'rule', 'mergeRule', 'action', 'sourceAction', 'gesture', 'icon', 'sort', 'boolOrNumber'];
+export const WIDGET_TYPES = ['expr', 'template', 'code', 'rule', 'mergeRule', 'action', 'sourceAction', 'gesture', 'icon', 'sort', 'boolOrNumber',
+  'textOrJson', 'textOrList', 'themeVars', 'layouts'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -154,8 +160,12 @@ function keysHint() {
  * opt.onValue (from rule rows) gets the value instead of the form's state.
  */
 export function exprWidget(host, node, path, opt = {}) {
+  // A boolean (a menu item's `when: true`) shows as its expression and stays a boolean
+  // until edited.
+  const cur0 = opt.onValue ? undefined : host.get(path);
+  const shownAs = typeof cur0 === 'boolean' ? { initial: String(cur0) } : {};
   const f = host.leaf({ ...node, type: 'string' }, path, {
-    ...opt, controlOpts: { validate: exprProblem, liveErrors: true },
+    ...opt, ...shownAs, controlOpts: { validate: exprProblem, liveErrors: true },
   });
   f.classList.add('sf-expr');
   const bar = toolsBar(f);
@@ -511,12 +521,17 @@ const themeVarNames = () => {
 
 let listSeq = 0;
 
-/** The property/value body of one merge row (`bodyPath` holds a plain object). */
-function propertyMap(host, bodyPath, label, skip) {
+/**
+ * The property/value body of one merge row (`bodyPath` holds a plain object). With
+ * `varsOnly` (a theme's vars), only --variables: the list offers the registry's, and a
+ * name without -- is refused.
+ */
+function propertyMap(host, bodyPath, label, skip, { varsOnly = false } = {}) {
   const box = el('div', { class: 'sf-props' });
   const obj = host.get(bodyPath);
   const listId = `sf-props-${++listSeq}`;
-  box.append(el('datalist', { id: listId }, [...themeVarNames(), ...CSS_PROPS].map((n) => el('option', { value: n }))));
+  const notVar = (k) => (varsOnly && !k.startsWith('--') ? `${k} is not a theme variable (they start with --)` : null);
+  box.append(el('datalist', { id: listId }, [...themeVarNames(), ...(varsOnly ? [] : CSS_PROPS)].map((n) => el('option', { value: n }))));
   const rebuild = (fn) => {
     const cur = host.get(bodyPath) || {};
     const next = Object.fromEntries(fn(Object.entries(cur)));
@@ -533,7 +548,7 @@ function propertyMap(host, bodyPath, label, skip) {
     keyInput.addEventListener('change', () => {
       const nk = keyInput.value.trim();
       const taken = nk !== k && has(host.get(bodyPath) || {}, nk);
-      keyProblem = !nk ? "a property can't be empty" : taken || skip.includes(nk) ? `${nk} is already used` : null;
+      keyProblem = !nk ? "a property can't be empty" : taken || skip.includes(nk) ? `${nk} is already used` : notVar(nk);
       keyErr.textContent = keyProblem || '';
       keyErr.hidden = !keyProblem;
       if (!keyProblem && nk !== k) rebuild((es) => es.map(([ek, ev]) => [ek === k ? nk : ek, ev]));
@@ -556,17 +571,17 @@ function propertyMap(host, bodyPath, label, skip) {
     }
     valueField.classList.add('sf-prop-value');
     box.append(el('div', { class: 'sf-prop', 'data-key': k },
-      el('label', { class: 'field sf-key-field' }, el('span', { class: 'field-label', text: 'Property' }), keyInput, keyErr),
+      el('label', { class: 'field sf-key-field' }, el('span', { class: 'field-label', text: varsOnly ? 'Variable' : 'Property' }), keyInput, keyErr),
       valueField,
       host.rowButtons(null, null, () => rebuild((es) => es.filter(([ek]) => ek !== k)), 0, 1)));
   }
-  const newKey = el('input', { type: 'text', class: 'sf-new-key sf-new-prop field-text', placeholder: 'property or --variable', list: listId, 'aria-label': `${label}: new property` });
+  const newKey = el('input', { type: 'text', class: 'sf-new-key sf-new-prop field-text', placeholder: varsOnly ? '--variable' : 'property or --variable', list: listId, 'aria-label': `${label}: new ${varsOnly ? 'variable' : 'property'}` });
   const addErr = el('div', { class: 'field-error', role: 'alert', hidden: true });
   const add = () => {
     const k = newKey.value.trim();
     const cur = host.get(bodyPath) || {};
-    if (!k || has(cur, k) || skip.includes(k)) {
-      addErr.textContent = !k ? 'Type a property first' : `${k} is already used`;
+    if (!k || has(cur, k) || skip.includes(k) || notVar(k)) {
+      addErr.textContent = !k ? 'Type a property first' : notVar(k) || `${k} is already used`;
       addErr.hidden = false;
       return;
     }
@@ -795,7 +810,7 @@ export const SOURCE_ACTIONS = {
       method: { type: 'select', label: 'Method', default: 'GET', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => ({ value: m, label: m })) },
       url: { type: 'template', label: 'URL', required: true, keep: true, placeholder: 'https://ci.example/{{args.id}}/approve' },
       headers: { type: 'map', label: 'Headers', keyLabel: 'Header', value: { type: 'template', label: 'Value', help: 'e.g. Bearer {{secret:ci}}' } },
-      body: { type: 'json', label: 'Body', level: 'advanced' },
+      body: { type: 'textOrJson', label: 'Body', level: 'advanced', placeholder: 'None', help: 'Text is sent as is; JSON (an object or list) as JSON.' },
     },
   },
   plugin: { label: "The plugin's action", blank: { plugin: '' }, fields: { plugin: { type: 'string', label: 'Plugin action', required: true, keep: true, help: "A name in the source plugin's ACTIONS." } } },
@@ -992,5 +1007,181 @@ export function boolOrNumberWidget(host, node, path, opt = {}) {
         },
       }));
   }
+  return box;
+}
+
+// ------------------------------------------------------------------ textOrJson
+
+/** The value a textOrJson field becomes when its mode select picks `mode` ('', 'text', 'json'). */
+export function switchTextOrJson(cur, mode) {
+  if (mode === '') return undefined;
+  if (mode === 'text') return typeof cur === 'string' ? cur : cur === undefined ? '' : JSON.stringify(cur);
+  if (typeof cur !== 'string') return cur === undefined ? {} : cur;
+  try {
+    const v = JSON.parse(cur);
+    return v !== null && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * A body (a webhook's, an HTTP request's): unset (node.placeholder names what is sent
+ * then), Text (a template, in a text box, sent as is) or JSON (an object or list, sent as
+ * JSON; its strings are templates too). Switching keeps what it can: text that is JSON
+ * becomes that JSON, JSON becomes its text.
+ */
+export function textOrJsonWidget(host, node, path, opt = {}) {
+  const p = host.pathStr(path);
+  const label = opt.label ?? node.label ?? String(path[path.length - 1] ?? '');
+  const v = host.get(path);
+  const mode = v === undefined ? '' : typeof v === 'string' ? 'text' : 'json';
+  const box = el('div', { class: 'sf-text-or-json', 'data-path': p });
+  const sel = registry.control({
+    kind: 'settings', name: `${p}#mode`, label, type: 'select', default: null, help: node.help, level: 'basic',
+    options: [{ value: '', label: node.placeholder || 'None' }, { value: 'text', label: 'Text' }, { value: 'json', label: 'JSON' }],
+  }, mode, (nv) => {
+    if (nv === mode) return;
+    host.set(path, switchTextOrJson(host.get(path), nv));
+    host.render();
+    host.emit();
+  });
+  sel.classList.add('sf-kind');
+  sel.setAttribute('data-path', `${p}#mode`);
+  box.append(sel);
+  if (mode === 'text') {
+    box.append(templateWidget(host, { type: 'template', label: 'Text', multiline: true }, path, { inContainer: true, problemLabel: label }));
+  } else if (mode === 'json') {
+    box.append(host.leaf({ type: 'json', label: 'JSON' }, path, { inContainer: true, problemLabel: label }));
+  }
+  return box;
+}
+
+// ------------------------------------------------------------------ textOrList
+
+/**
+ * The value a textOrList field becomes in mode 'text' or 'list'. Text to a list splits
+ * on spaces when the text has no quotes or backslashes (else it is one argument); a
+ * list to text joins with spaces.
+ */
+export function switchTextOrList(cur, mode) {
+  if (mode === 'list') {
+    if (Array.isArray(cur)) return cur;
+    const t = typeof cur === 'string' ? cur.trim() : '';
+    if (!t) return [''];
+    return /["'\\]/.test(t) ? [t] : t.split(/\s+/);
+  }
+  return Array.isArray(cur) ? cur.map(String).join(' ') : typeof cur === 'string' ? cur : '';
+}
+
+/**
+ * A command line (a command source's `cmd`): **Text**, run by the shell (one template
+ * field), or **List**, the program and its arguments run without a shell (one template
+ * per row, add / remove / reorder).
+ */
+export function textOrListWidget(host, node, path, opt = {}) {
+  const p = host.pathStr(path);
+  const label = opt.label ?? node.label ?? String(path[path.length - 1] ?? '');
+  const v = host.get(path);
+  const mode = Array.isArray(v) ? 'list' : 'text';
+  const box = el('div', { class: 'sf-text-or-list', 'data-path': p });
+  const sel = registry.control({
+    kind: 'settings', name: `${p}#mode`, label: `${label}: form`, type: 'select', default: null, level: 'basic',
+    options: [{ value: 'text', label: 'Text (run by the shell)' }, { value: 'list', label: 'Program and arguments (no shell)' }],
+  }, mode, (nv) => {
+    if (nv === mode) return;
+    host.set(path, switchTextOrList(host.get(path), nv));
+    host.render();
+    host.emit();
+  });
+  sel.classList.add('sf-kind');
+  sel.setAttribute('data-path', `${p}#mode`);
+  if (mode === 'list') {
+    box.append(sel, host.build({ type: 'list', label, help: node.help, required: node.required, addLabel: 'Add argument',
+      item: { type: 'template', label: 'Argument' } }, path, opt));
+  } else {
+    box.append(templateWidget(host, { ...node, type: 'template' }, path, opt), sel);
+  }
+  return box;
+}
+
+// ------------------------------------------------------------------ themeVars
+
+/**
+ * A theme's `vars`: rows of a --variable (the registry's, offered in a list, or any
+ * --name) and its value (a registry variable gets its own control: a colour picker, a
+ * size, a select…; an unknown one a text field). The theme editor (Appearance) shows
+ * every variable grouped; this edits exactly the ones the theme sets.
+ */
+export function themeVarsWidget(host, node, path, opt = {}) {
+  const label = opt.label ?? node.label ?? 'Variables';
+  const box = el('fieldset', { class: 'sf-theme-vars', 'data-path': host.pathStr(path) }, el('legend', { class: 'sf-legend', text: label }));
+  if (node.required) box.classList.add('required');
+  if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
+  box.append(host.errorLine(path), propertyMap(host, path, label, [], { varsOnly: true }));
+  return box;
+}
+
+// ------------------------------------------------------------------ layouts
+
+const ORIENTATIONS = [['landscape', 'Landscape'], ['portrait', 'Portrait']];
+const pct = (n) => `${Number((n * 100).toFixed(3))}%`;
+const isPlace = (p) => Array.isArray(p) && p.length === 4 && p.every((n) => Number.isInteger(n));
+
+/** {grid: [cols, rows], cells: [{card, col, row, cs, rs}], missing: [card ids not placed]} or null. */
+export function layoutSummary(lay, cards = []) {
+  const grid = isObj(lay) ? lay.grid : null;
+  if (!(Array.isArray(grid) && grid.length === 2 && grid.every((n) => Number.isInteger(n) && n > 0))) return null;
+  const place = isObj(lay.place) ? lay.place : {};
+  const cells = Object.entries(place).filter(([, p]) => isPlace(p)).map(([card, [col, row, cs, rs]]) => ({ card, col, row, cs, rs }));
+  return { grid, cells, missing: cards.filter((c) => typeof c === 'string' && !has(place, c)) };
+}
+
+/**
+ * A dashboard's `layouts`, read only: per orientation its grid, a small map of where
+ * each card sits and the cards not placed (or "the cards flow in order"). Layouts are
+ * edited on the dashboard itself (edit mode: long-press a card to move or resize it),
+ * so this only shows them and offers the way there: "Show it on the screen"
+ * (context.showDashboard(id)) and a link to the dashboard. The value is never written.
+ */
+export function layoutsWidget(host, node, path, opt = {}) {
+  const label = opt.label ?? node.label ?? 'Layouts';
+  const v = host.get(path);
+  const root = host.root() || {};
+  const cards = Array.isArray(root.cards) ? root.cards : [];
+  const box = el('fieldset', { class: 'sf-layouts', 'data-path': host.pathStr(path) }, el('legend', { class: 'sf-legend', text: label }));
+  if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
+  box.append(host.errorLine(path));
+  const names = [...ORIENTATIONS, ...Object.keys(isObj(v) ? v : {}).filter((k) => !ORIENTATIONS.some(([o]) => o === k)).map((k) => [k, k])];
+  for (const [o, name] of names) {
+    const lay = isObj(v) ? v[o] : undefined;
+    const row = el('div', { class: 'sf-layout', 'data-orientation': o });
+    const sum = lay === undefined ? null : layoutSummary(lay, cards);
+    if (lay === undefined) {
+      row.append(el('div', { class: 'sf-layout-text', text: `${name}: no layout, the cards flow in order` }));
+    } else if (!sum) {
+      row.append(el('div', { class: 'sf-layout-text', text: `${name}: this layout can't be shown here (see the JSON tab)` }));
+    } else {
+      const [cols, rows] = sum.grid;
+      const n = sum.cells.length;
+      row.append(el('div', { class: 'sf-layout-text', text: `${name}: ${cols} × ${rows} grid, ${n} card${n === 1 ? '' : 's'} placed` }));
+      const map = el('div', { class: `sf-layout-map sf-layout-${o === 'portrait' ? 'portrait' : 'landscape'}`, role: 'img', 'aria-label': `${name} layout` });
+      for (const c of sum.cells) {
+        const cell = el('div', { class: `sf-layout-cell${cards.includes(c.card) ? '' : ' sf-layout-stale'}`, 'data-card': c.card, title: c.card },
+          el('span', { text: c.card }));
+        Object.assign(cell.style, { left: pct(c.col / cols), top: pct(c.row / rows), width: pct(c.cs / cols), height: pct(c.rs / rows) });
+        map.append(cell);
+      }
+      row.append(map);
+      if (sum.missing.length) row.append(el('div', { class: 'sf-note sf-layout-missing', text: `Not placed: ${sum.missing.join(', ')} (not shown in ${name.toLowerCase()})` }));
+    }
+    box.append(row);
+  }
+  const id = typeof root.id === 'string' ? root.id : '';
+  const show = host.context.showDashboard;
+  box.append(el('div', { class: 'sf-rule-tools sf-layout-tools' },
+    show && id ? btn('sf-show-dashboard', 'Show it on the screen', () => show(id), `Show ${id} on the screen`) : null,
+    el('a', { class: 'button sf-open-dashboard', href: '/', text: 'Open the dashboard' })),
+  el('div', { class: 'sf-note', text: 'There, long-press a card to move or resize it; the layout of that orientation saves as you go.' }));
   return box;
 }

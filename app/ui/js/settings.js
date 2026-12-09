@@ -3,14 +3,15 @@
 // narrow). Each section shows its basic settings, generated from the registry with
 // registry.control(), then an Advanced fold per section with the advanced settings and
 // that section's v0 panels: per-kind editors (a schema form with Form / JSON tabs for
-// kinds with a spec/schemas file: sources, and cards with their update cues and focused
-// overlay in the one form; else JSON) with inline 422 details, the source
-// Test panel, secrets (write-only), PIN and tokens, nodes, webhooks, the stored-settings
-// JSON, backups and undo, logs and plugins. "why?" (rules.explain against the client
-// context from store.js) sits next to every rule-type setting. A rule-type setting whose
-// registry entry names a `schema` (cues.enabled, theme, dashboard, sourceEvery,
-// menuIcon.style, gestures) is edited with the shared editors (schemaField) and saved
-// with its own Save button; the others save on commit.
+// every kind: sources, cards with their update cues and focused overlay, dashboards with
+// their layouts shown read-only, menus, webhooks, themes; a kind without a schema file
+// opens as JSON) with inline 422 details, the source Test panel, secrets (write-only),
+// PIN and tokens, nodes, webhooks, "Edit as JSON: all settings", backups and undo, logs
+// and plugins. "why?" (rules.explain against the client context from store.js) sits next
+// to every rule-type setting. A rule- or json-type setting whose registry entry names a
+// `schema` (every one of them: cues.enabled, theme, dashboard, sourceEvery, menuIcon.style,
+// gestures, chrome, nodes (read-only), open.command, server.allowedHosts) is edited with
+// schemaField and saved with its own Save button; the others save on commit.
 // A setting saves on commit (change/blur) via PATCH /api/config/settings with the dotted
 // key expanded; a toast offers Undo (POST /api/config/undo).
 // Each section carries data-state: loading | ready | error.
@@ -259,7 +260,7 @@ export function ruleView({ path, spec, context = () => store.context() }) {
 // ---------------------------------------------------------------- panels (Advanced folds)
 
 const KINDS = ['sources', 'cards', 'dashboards', 'themes', 'webhooks', 'menus'];
-const KIND_TITLES = { sources: 'Sources', cards: 'Cards', dashboards: 'Dashboards (JSON)', themes: 'Themes (JSON)', webhooks: 'Webhooks (JSON)', menus: 'Menus (JSON)' };
+const KIND_TITLES = { sources: 'Sources', cards: 'Cards', dashboards: 'Dashboards', themes: 'Themes', webhooks: 'Webhooks', menus: 'Menus' };
 
 async function settingsPanel(sec) {
   const { s } = await data();
@@ -303,10 +304,10 @@ async function settingsPanel(sec) {
   const other = ruleSpecs(s.effective).filter((r) => !registry.get(r.path) && !registry.get(r.path.split('.')[0]));
   const ctxView = h('details', {}, h('summary', { text: 'client context' }), h('pre', { text: pretty(store.context()) }));
   sec.append(...[
-    h('h3', { text: 'Stored settings (JSON)' }),
-    h('p', { class: 'hint', text: 'Only what differs from the defaults. Save replaces the stored settings.' }),
+    h('h3', { text: 'Edit as JSON: all settings' }),
+    h('p', { class: 'hint', text: 'Advanced. Every setting has its own field in its group; this is the stored file itself (only what differs from the defaults). Save replaces the stored settings.' }),
     ta, h('div', { class: 'row' }, h('button', { class: 'save', type: 'button', text: 'Save', onclick: save })), errors, problems,
-    ...(other.length ? [h('h4', { text: 'Other rules' }), ...other.map(ruleView)] : []),
+    ...(other.length ? [h('h4', { text: 'Other rules' }), h('p', { class: 'hint', text: 'Rule lists under keys no setting owns (shown, with why?; edit them as JSON above).' }), ...other.map(ruleView)] : []),
     ctxView].filter(Boolean)); // Element.append would print a null
 }
 
@@ -372,7 +373,7 @@ const pluginLists = new Map();
 export function formContext(config, id, albums, kind = 'sources') {
   const paired = store.get('nodes')?.paired || [];
   const opts = (names) => names.map((n) => ({ value: n, label: n }));
-  return {
+  const base = {
     nodes: paired.map((n) => ({ value: n.name, label: n.online ? n.name : `${n.name} (offline)` })),
     sources: opts(Object.keys(config.sources || {}).filter((s) => kind !== 'sources' || s !== id).sort()),
     albums: Array.isArray(albums) ? opts(albums.map((a) => a.name)) : null,
@@ -393,7 +394,23 @@ export function formContext(config, id, albums, kind = 'sources') {
       return pluginLists.get(node);
     },
   };
+  return { ...base, ...KIND_CONTEXT[kind]?.(id) };
 }
+
+// What a kind's form needs beyond the pickers: the sample its template previews render
+// against (a menu's: this browser's context; a webhook's: an event), and the dashboard
+// form's way to its layouts (show the dashboard on the screen, where edit mode is).
+const KIND_CONTEXT = {
+  menus: () => ({ templateSample: () => store.context() }),
+  webhooks: () => ({
+    templateSample: () => ({ event: { type: 'action.done', id: 'todo', action: 'checklist.toggle', args: { text: 'milk' }, ts: Date.now() / 1000 } }),
+  }),
+  dashboards: () => ({
+    showDashboard: (dash) => apiSend('POST', '/api/screen', { dashboard: dash }).then(
+      () => flash(`${dash} is on the screen (held for a while); long-press a card there to move or resize it`),
+      (err) => flash(`Not shown: ${err.message || err}`, true)),
+  }),
+};
 
 const editorTab = {}; // kind -> 'form' | 'json', the tab last used (kept across reloads)
 

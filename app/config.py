@@ -553,6 +553,17 @@ def _validate_webhook(obj, errors):
     _opt_type(obj, "method", str, "a string", errors)
     _opt_type(obj, "headers", dict, "an object", errors)
     _opt_type(obj, "enabled", bool, "a boolean", errors)
+    # Parsed here (as cues rules are), so a bad `when` is refused on save, naming the
+    # field, instead of the webhook being skipped at start (webhooks.py).
+    when = obj.get("when")
+    if when is not None:
+        if not isinstance(when, str):
+            errors.append("when must be a string")
+        elif when:
+            try:
+                _expr.parse(when)
+            except _expr.ExprError as e:
+                errors.append("when: %s" % e)
 
 
 def _validate_menu_item(i, item, errors):

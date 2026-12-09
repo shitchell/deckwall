@@ -114,13 +114,24 @@ class StructureTest(unittest.TestCase):
         self.assertEqual(schema("sourceEvery")["of"]["type"], "duration")
         self.assertEqual(schema("menuIcon.style"), {"type": "mergeRule"})
         self.assertEqual(schema("gestures"), {"type": "gesture"})
+        # Phase 4: the json settings have forms too.
+        self.assertEqual(schema("chrome")["value"]["type"], "mergeRule")
+        self.assertEqual(schema("open.command")["item"]["type"], "string")
+        self.assertEqual(schema("server.allowedHosts")["item"]["type"], "string")
+        self.assertTrue(schema("nodes")["readOnly"])
         bad = json.loads(json.dumps(self.reg))
         bad["settings"]["gestures"]["schema"] = {"type": "gesture", "lable": "x"}
         bad["settings"]["longPressMs"]["schema"] = {"type": "rule"}
         msgs = " ".join(registry.lint(bad))
         self.assertIn("gestures: schema", msgs)
         self.assertIn("lable", msgs)
-        self.assertIn("longPressMs: schema is only for rule entries", msgs)
+        self.assertIn("longPressMs: schema is only for rule and json entries", msgs)
+
+    def test_no_setting_needs_json(self):
+        # Graphical config: every rule or json setting names the form that edits it.
+        for name, e in self.reg["settings"].items():
+            if e["type"] in ("rule", "json"):
+                self.assertIn("schema", e, name)
 
     def test_entries_carry_name_and_kind(self):
         e = self.reg["themeVars"]["--card-bg"]

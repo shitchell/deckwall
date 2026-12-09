@@ -302,8 +302,8 @@ def lint(reg):
             if "schema" in e:
                 from app import schemas  # schemas imports this module
 
-                if t != "rule":
-                    bad("schema is only for rule entries")
+                if t not in ("rule", "json"):
+                    bad("schema is only for rule and json entries")
                 for problem in schemas.check(e["schema"]):
                     bad("schema %s" % problem)
             if kind == "themeVars" and not name.startswith("--"):

@@ -925,6 +925,19 @@ class TestValidateThemeWebhook(unittest.TestCase):
         ]:
             self.assertNotEqual(errs("webhooks", o), [], o)
 
+    def test_webhook_when_is_parsed(self):
+        # As cues rules are: a bad `when` is refused on save, naming the field, instead
+        # of the webhook being silently disabled at start (webhooks.py logs and skips it).
+        ok = {"id": "w", "url": "u"}
+        for when in ("", "type == 'action.done'", None):
+            self.assertEqual(errs("webhooks", dict(ok, when=when)), [], when)
+        out = errs("webhooks", dict(ok, when="type =="))
+        self.assertEqual(len(out), 1, out)
+        self.assertTrue(out[0].startswith("when: "), out)
+        self.assertEqual(
+            errs("webhooks", dict(ok, when=True)), ["when must be a string"]
+        )
+
 
 class TestValidateMenu(unittest.TestCase):
     def test_good_menu(self):

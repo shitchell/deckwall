@@ -1,0 +1,197 @@
+# Graphical config: where everything is edited
+
+The inventory the graphical-config work ends with (Phase 4, 2026-12-09), for the Phase 5
+audit to check against. Design and definition of done:
+[`plans/2026-12-08-graphical-config-design.md`](plans/2026-12-08-graphical-config-design.md).
+Schema format: [`spec/schemas/README.md`](../spec/schemas/README.md). How each form
+behaves: [`config.md`](config.md#editing-in-settings).
+
+**The rule:** nothing that is configuration needs JSON. Every object kind has a form,
+with a **JSON** tab next to it as an "Edit as JSON" view. JSON remains only where the
+value *is* arbitrary data (the last section), and as fallbacks for shapes the schema
+doesn't describe, which are kept rather than lost.
+
+How the checks hold it in place:
+
+- Every config kind has a schema file (`tests/test_schemas.py`
+  `test_every_config_kind_has_a_schema`).
+- Every `rule` and `json` setting names a `schema` (`tests/test_registry.py`
+  `test_no_setting_needs_json`, `tests/js/registry.test.mjs`).
+- Every view has an options form holding exactly its `OPTION_KEYS`
+  (`tests/js/cardform.test.mjs`).
+- Fixtures shaped after the tablet's real objects (placeholder names) round-trip byte for
+  byte, untouched and with one field edited, and render no JSON box:
+  `tests/fixtures/{cards,dashboards,menus,webhooks,themes}.json` and the demo's
+  (`tests/js/cardform.test.mjs`, `tests/js/kindforms.test.mjs`).
+- The e2e (`tests/e2e/settings-forms.mjs`, both Chromium builds) builds a source, a card,
+  a dashboard, a menu with `from`, a webhook and a theme, and edits rule, list and
+  gesture settings, with forms only, checking that no JSON box shows on those paths.
+
+## Config kinds
+
+Panels sit in their section's **Advanced** fold. A card sheet's **Edit card** opens
+`/settings#cards/<id>`.
+
+| Kind | Panel | Schema | Form |
+|---|---|---|---|
+| sources | Data sources → Sources | `sources.json` | Kind (`oneOf`), then the kind's fields and the common ones; **Test** |
+| cards | Cards → Cards | `cards.json` | the whole card, options per view, focused overlay, update cues |
+| dashboards | Dashboards → Dashboards | `dashboards.json` | title, cards in order, theme, bare; layouts shown |
+| menus | Cards → Menus | `menus.json` | title, items (folded rows), `from` |
+| webhooks | System → Webhooks | `webhooks.json` | URL, when, method, headers, body, enabled |
+| themes | Appearance → Themes | `themes.json` | name, variables, extra CSS, picker tile |
+
+### Sources
+
+| Field | Edited as |
+|---|---|
+| `kind` | select (switching keeps what the new kind also uses) |
+| `every` | rule rows of durations (`when` + value) |
+| `timeout` | duration |
+| `pick` | text (a [`pick`](config.md#pick) path) |
+| `node` | node picker (paired satellites, "This node") |
+| `actions` | map: name → built-in / HTTP request / plugin action, each with `refresh` |
+| http `request` | URL (template), method, headers (map of templates), **body** (None / Text / JSON, see below), timeout |
+| command `cmd`, `parse` | **Text** (run by the shell, a template) or **Program and arguments** (a list of templates, no shell); parse select |
+| file `path`, `format` | template; select |
+| static `value` | **JSON** (by nature, below) |
+| album `albums`, `filter`, `recursive`, `order` | list of album pickers; text; switch; select |
+| plugin `plugin`, `options` | plugin picker (this node's or the satellite's); the plugin's `OPTIONS` as fields |
+| merge `inputs`, `dedupe`, `sort`, `limit` | rows of source picker + label + pick; text; sort keys; number |
+
+### Cards
+
+| Field | Edited as |
+|---|---|
+| `id` | shown, read-only |
+| `title` | template |
+| `view` | select (the reserved `claude` card's is read-only) |
+| `source` | source picker |
+| `options` | the view's own form (`options.<view>` defs): table `columns` (folded rows: key, header, type and its fields, `icons`/`colors` maps, `do` action, `drop`, `sub`, `lines`…), `header`, `empty`, `sort`; list; text; template; bignum; kv `rows`; counters `items`/`each`/`tile`; stack `section` (with its view's form); clock `zones` (with `extra` rules); calendar; sparkline; logtail; image; slideshow |
+| `size` | select |
+| `chips` | folded rows: text, corner, when, icon, name, style rules |
+| `style` | style rules (`when` + CSS properties / theme variables) |
+| `on` | gesture rules |
+| `items` | row gestures, row detail (template), several expanded rows |
+| `focused` | an overlay over the same forms (unset fields show the card's values; **Copy the card's columns**) |
+| `cues` | Basic (when, watch, sound, highlight, toast) or Advanced (rule rows) |
+| `focus` | select (`expand`, `magnify`, `false`) |
+| `visible` | rule rows of booleans |
+
+### Dashboards
+
+| Field | Edited as |
+|---|---|
+| `id` | shown, read-only |
+| `title` | text |
+| `cards` | ordered list of card pickers (add, remove, up, down) |
+| `theme` | theme picker (empty = the settings' theme) |
+| `bare` | switch |
+| `layouts` | **shown, not edited, in the form**: per orientation the grid, a map of where each card sits and the cards not placed; **Show it on the screen** and **Open the dashboard**, where edit mode (long-press a card) moves and resizes cards and saves the layout. The form keeps `layouts` as stored |
+
+### Menus
+
+| Field | Edited as |
+|---|---|
+| `id` | shown, read-only |
+| `title` | template |
+| `items` | folded rows (named by their label), add / remove / reorder |
+| `items[].label` | template |
+| `items[].do` | action (any action, or several in order) |
+| `items[].when` | expression, with **Add a condition…** (a boolean `when` shows as its text and stays a boolean until edited) |
+| `items[].confirm` | switch (Ask first) |
+| `items[].from` | optional (Advanced: **Build items from a source action…** / Remove): source action name, arguments (map of templates) |
+
+### Webhooks
+
+| Field | Edited as |
+|---|---|
+| `id` | shown, read-only |
+| `url` | template |
+| `when` | expression, checked as you type and on save (server), with the event types as **Add a condition…** |
+| `method` | select |
+| `headers` | map of templates |
+| `body` | None (the default `{"event": …}`) / **Text** (a template, previewed against a sample event) / **JSON** (by nature, below) |
+| `enabled` | switch |
+
+### Themes
+
+| Field | Edited as |
+|---|---|
+| `id` | shown, read-only |
+| `label` | text |
+| `vars` | rows of a `--variable` (the registry's offered) and its value (the registry control: colour picker, size, select…; text for a custom variable). Also, grouped with a live preview, in the theme editor (Appearance) |
+| `css` | a multi-line text box (Advanced: Extra CSS). It is CSS, so text is its graphical form |
+| `preview` | optional (Advanced: Picker tile): background, card and accent colours |
+| `builtin`, `base`, `preset` | not shown: GET adds them to presets and overlays, and the server drops them on a write |
+
+## Settings
+
+Every key of `DEFAULT_SETTINGS` has a registry entry and a control in its group (basic,
+or the group's Advanced fold). Settings with a `schema` save with their own **Save** and
+**Revert**; the rest save as you leave the field.
+
+| Setting | Where | Edited as |
+|---|---|---|
+| `theme` | Appearance → Advanced (and the theme picker above) | rule rows (of theme) |
+| `menuIcon.corner` | Appearance → Advanced | select |
+| `menuIcon.style` | Appearance → Advanced | style rules |
+| `chrome` | Appearance → Advanced | map: UI part (suggested: `menu-icon`, `drawer`, `sheet`, `scrim`, `show`, `countdown`, `show-close`, `toasts`, `toast`, `banner`) → style rules |
+| `dashboard` | Dashboards | rule rows (of dashboard) |
+| `screen.*`, `layoutEdit.*`, `show.*` | Dashboards → Advanced | select / switch / duration / number |
+| `cues.enabled` | Dashboards | rule rows (of bool) |
+| `cues.volume`, `cues.cooldown`, `cues.holdMax` | Dashboards | number / duration |
+| `focus.mode`, `focus.margin` | Cards | select / number |
+| `sourceTimeout` | Data sources → Advanced | duration |
+| `sourceEvery` | Data sources → Advanced | rule rows (of duration) |
+| `photos.*` | Photos | select |
+| `albums.*` | Photos → Advanced | text / number / duration |
+| `longPressMs`, `swipeMinPx` | Gestures | number |
+| `gestures` | Gestures → Advanced | gesture rules |
+| `node.role`, `node.name` | Nodes → Advanced | select / text |
+| `nodes` | Nodes → Advanced | **read-only** map of name → URL; paired and unpaired under Paired satellites (the token lives in secrets, so a form that added or removed entries would break or orphan it) |
+| `discovery.*` | Nodes → Advanced | switch / number / duration |
+| `links.openIn` | Nodes | text (`local`, or a paired node's name) |
+| `open.command` | Nodes → Advanced | list: the program, then its arguments, `{url}` where the link goes (plain strings: `{url}` is not a template) |
+| `auth.sessionDays` | Security → Advanced | number |
+| `server.port`, `server.maxBodyMB` | System → Advanced | number |
+| `server.allowedHosts` | System → Advanced | list of host names |
+| `update.*` | System | select / duration / switch |
+| `debug.fpsOverlay` | System → Advanced | switch |
+
+Other settings-page panels are forms or tables already: secrets (write-only), PIN,
+tokens, pairing, discovery, health, backups and undo, updates, logs, plugins. The albums
+page (`/albums`) has no JSON.
+
+## Advanced views kept on purpose
+
+| View | Why it stays |
+|---|---|
+| The **JSON** tab of every kind editor | "Edit as JSON": paste or bulk-edit an object. It stays in step with the form both ways |
+| **Edit as JSON: all settings** (System → Advanced) | the stored settings file itself; every key in it also has a field |
+| **Other rules** (under it) | explains (why?) rule lists under keys no setting owns; nothing to edit there that a field owns |
+
+## What stays JSON, and why
+
+**JSON by nature:** the value is arbitrary data, not configuration with a shape.
+
+| Where | Why |
+|---|---|
+| static source `value` | it is the data the source returns: any JSON |
+| http source and HTTP request action `body`, webhook `body`: the **JSON** mode | an object or list sent as JSON; its shape is the receiving API's. A string body has the **Text** mode (a template) |
+| `set` action: each key's value | a `ui.*` key can hold any JSON value (a string, a number, an object) |
+| a value rule row written as `{when, ...keys}` | its keys form the row's value, an object whose shape is the setting's; a row `{when, value}` is edited with the setting's own control |
+| a style rule row's `value` when it isn't an object, a style property whose value is neither text nor a number | not a CSS value; shown as it is so it isn't lost |
+| a plugin option of type `json` (or an unknown type) | the plugin declared it as JSON |
+
+**Fallbacks for shapes the form can't describe:** kept exactly, shown as JSON in place
+with a note, never dropped.
+
+| Fallback | When |
+|---|---|
+| **Other fields** | keys the schema doesn't know (a typo, a newer version's key); listed per object |
+| a misfit value | a value of the wrong shape for its field (a list where text is expected) |
+| an unknown action (**Other (JSON)**) or source action | a `do` or `actions` value no editor knows |
+| an unknown view's options, an unknown plugin's options, a plugin on an offline satellite | no options form to build |
+| a dashboard layout that doesn't parse | shown as "can't be shown here"; the JSON tab has it |
+| refs nested more than 12 deep | a schema that contains itself; the page still opens |

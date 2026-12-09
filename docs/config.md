@@ -52,9 +52,9 @@ dir. A file that isn't valid JSON is ignored and reported (`/settings`, `GET /ap
 
 ## Editing in settings
 
-`/settings` edits each object kind in an editor with **Form** and **JSON** tabs, for the
-kinds that have a schema in `spec/schemas/` (today: sources and cards; dashboards, menus,
-webhooks and themes still open as JSON). The form is generated from the schema, and the
+`/settings` edits each object kind (sources, cards, dashboards, menus, webhooks, themes)
+in an editor with **Form** and **JSON** tabs; each has a schema in `spec/schemas/`.
+Nothing needs the JSON tab: it is there as an "edit as JSON" view. The form is generated from the schema, and the
 JSON tab shows the same object; a valid JSON edit updates the form, and invalid JSON
 keeps you in the JSON tab until it parses. Save, Delete and (for sources) Test work from
 either tab. Keys the form doesn't know are kept and listed under "Other fields". While a
@@ -124,6 +124,50 @@ are listed with a Remove button. Opening another object with unsaved edits asks 
   `visible` in its context, as before.
 - Every edit of the card emits a `configchange` event (detail `{kind, id, value}`) from
   the editor, for a later live preview.
+
+**Sources:** a command's **Command** is **Text** (run by the shell) or **Program and
+arguments** (one template per row, run without a shell); an http source's (or a request
+action's) **Body** is None, **Text** (sent as is) or **JSON** (an object or list).
+
+**Dashboards** (Dashboards → Advanced → Dashboards): Title, **Cards** (card pickers in
+order, with add, remove, up and down), Theme (a picker; empty = the settings' theme) and
+Bare. **Layouts** are shown, not edited: per orientation the grid, a small map of where
+each card sits and the cards not placed (or "the cards flow in order"). They are edited
+on the dashboard itself: **Show it on the screen** (or **Open the dashboard**), then
+long-press a card to move or resize it. The form keeps the layouts exactly as stored.
+
+**Menus** (Cards → Advanced → Menus): Title (a template) and **Items**, folded rows named
+by their label: Label (a template), **Do** (any action), When (an expression, with
+**Add a condition…**; no "now" mark, since it is tested on the card the sheet opens on)
+and Ask first. Under the item's Advanced, **Build items from a source action…** adds a
+`from`: the Source action's name and its Arguments (templates); the item is repeated for
+each result, with `entry` in its Label and Do. **Remove** takes the `from` out. A boolean
+`when` (`true`) shows as its text and stays a boolean until edited.
+
+**Webhooks** (System → Advanced → Webhooks): URL (a template), **When** (checked as you
+type, with **Add a condition…** listing the event types; the server also refuses a bad
+`when` on save), Method, Headers (templates), **Body** (the default `{"event": …}`,
+**Text**: a template sent as text, previewed against a sample event, or **JSON**: an
+object or list sent as JSON, whose strings are templates) and Enabled.
+
+**Themes** (Appearance → Advanced → Themes): Name, **Variables** (the theme's
+`--variables`, each with its registry control; any `--name` can be added, a name
+without `--` is refused), and under Advanced, **Extra CSS** (a text box: it is CSS
+itself) and **Picker tile** (the tile's Background, Card and Accent colours). The theme
+editor above (Appearance) is the friendlier way to change variables; this form edits
+everything a theme file holds.
+
+**Settings with a form** (each with its own **Save** and **Revert**): `chrome` (Menu and
+overlay styles: a UI part, suggested from the list, and its style rules), `open.command`
+(Browser command: the program and its arguments, one per row, `{url}` where the link
+goes), `server.allowedHosts` (Extra host names, one per row) and `nodes` (Paired
+satellites: shown read-only; pairing and unpairing above own it, since each node's token
+lives in secrets). With these, every setting has a field; **Edit as JSON: all settings**
+(System → Advanced) is the stored file as an advanced view, and "Other rules" there only
+explains rule lists under keys no setting owns.
+
+The inventory of what is edited where, and what stays JSON because the value is
+data, is [`graphical-config-audit.md`](graphical-config-audit.md).
 
 Save refuses, naming the field, while anything is half-built: a field showing a rejected
 edit (a bad `when`, bad JSON), a required field left empty (an action's theme, URL or
@@ -1080,7 +1124,9 @@ of the wrong type (warnings, never errors).
 - `GET /api/registry` serves it (public, cacheable for 5 minutes), with each entry's
   missing `rule`/`json` default filled in from `DEFAULT_SETTINGS`.
 - Types: `color`, `size`, `font`, `image`, `blur`, `number`, `select`, `bool`,
-  `duration`, `rule`, `json`, `string` (details in the file's `$comment`).
+  `duration`, `rule`, `json`, `string` (details in the file's `$comment`). A `rule` or
+  `json` entry carries a `schema` (a [`spec/schemas`](../spec/schemas/README.md) node):
+  the form the settings page edits it with. Every one has one, so no setting needs JSON.
 - Code: `app/registry.py` (Python: `load`, `validate_theme_vars`, `validate_settings`),
   `app/ui/js/registry.js` (JS: `load`, `entries`, `label`, and `control`, the one form-control
   factory both pages use).
@@ -1116,7 +1162,8 @@ Forward matching bus events to HTTP endpoints:
 ```
 
 `url`, `headers` and `body` (default `{"event": event}`) are templates with `{event}`
-and secrets. Object bodies go as JSON, strings as `text/plain`. No retries; repeated
+and secrets. `when` is an [expression](#rules-and-when) over the event (empty or unset:
+every event); a save with a `when` that doesn't parse is refused (`when: …`). Object bodies go as JSON, strings as `text/plain`. No retries; repeated
 failures pause the webhook (1 s doubling to 10 min). Event types: `source.changed`,
 `source.error`, `action.done`, `action.failed`, `card.tap`, `screen.changed`,
 `show.dismissed`, `config.changed`, `album.added`, `album.removed`, `client.state`,

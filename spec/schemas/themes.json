@@ -1,0 +1,37 @@
+{
+  "$comment": "Schema for the `themes` config kind (graphical config, Phase 4). Format: spec/schemas/README.md. The rules a theme must pass live in app/config.py (_validate_theme). Appearance -> Themes (the theme editor) is the friendlier way to edit `vars`; this form edits a whole theme, `css` and `preview` included. `builtin`, `base` and `preset` are what GET /api/config adds to a preset or an overlay; the server drops them on a write.",
+  "type": "object",
+  "label": "Theme",
+  "fields": {
+    "id": {"type": "string", "label": "Id", "readOnly": true},
+    "label": {"type": "string", "label": "Name", "placeholder": "the id"},
+    "vars": {
+      "type": "themeVars",
+      "label": "Variables",
+      "required": true,
+      "help": "Theme variables (--bg, --accent, …), each with its own control. An overlay of a built-in lists only what it changes."
+    },
+    "css": {
+      "type": "code",
+      "label": "Extra CSS",
+      "level": "advanced",
+      "help": "Raw CSS added to the dashboard after the variables (an overlay's comes after the preset's). It is CSS itself, so it is edited as text."
+    },
+    "preview": {
+      "type": "object",
+      "label": "Picker tile",
+      "optional": true,
+      "addLabel": "Set the picker tile's colours…",
+      "level": "advanced",
+      "help": "The colours of this theme's tile in the theme picker. Unset, the tile uses --bg, --card-bg and --accent.",
+      "fields": {
+        "bg": {"type": "color", "label": "Background"},
+        "card": {"type": "color", "label": "Card"},
+        "accent": {"type": "color", "label": "Accent"}
+      }
+    },
+    "builtin": {"type": "bool", "hidden": true},
+    "base": {"type": "string", "hidden": true},
+    "preset": {"type": "json", "hidden": true}
+  }
+}

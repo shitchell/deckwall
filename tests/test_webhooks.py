@@ -3,12 +3,13 @@
 import asyncio
 import http.server
 import json
+import os
 import shutil
 import tempfile
 import threading
 import unittest
 
-from app.config import Store
+from app.config import Store, ValidationError
 from app.events import Bus
 from app.webhooks import Webhooks
 
@@ -175,9 +176,14 @@ class WebhooksTest(unittest.TestCase):
         self.assertEqual(self.sink.got[-1]["body"], "|fine")
 
     def test_bad_when_disables_hook(self):
-        self.store.put(
-            "webhooks", "bad", {"id": "bad", "url": self.sink.url, "when": "type =="}
-        )
+        # A save refuses a bad `when` (config._validate_webhook); a file edited by hand
+        # can still hold one, and then the webhook is skipped (logged), not crashed.
+        bad = {"id": "bad", "url": self.sink.url, "when": "type =="}
+        with self.assertRaises(ValidationError):
+            self.store.put("webhooks", "bad", bad)
+        os.makedirs(os.path.join(self.store.dir, "webhooks"), exist_ok=True)
+        with open(os.path.join(self.store.dir, "webhooks", "bad.json"), "w") as f:
+            json.dump(bad, f)
         hooks = Webhooks(self.store, Bus())
 
         async def go():

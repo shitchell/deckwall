@@ -549,12 +549,13 @@ const schemaFiles = readdirSync(SCHEMA_DIR).filter((f) => f.endsWith('.json'));
 // per type; every structure has its keys; select defaults among the options; showIf
 // parses and names only keys of its object; pluginOptions.plugin names a sibling.
 const COMMON_KEYS = ['type', 'label', 'help', 'level', 'required', 'showIf', 'hidden', 'rerender', 'placeholder', 'nullable', 'default', 'readOnly', 'readOnlyIf', '$comment'];
-const FLAGS = ['refRoot', 'readOnly', 'blank', 'multiline'];
+const FLAGS = ['refRoot', 'readOnly', 'blank', 'multiline', 'optional', 'now'];
 const RULE_OF = ['color', 'size', 'font', 'image', 'blur', 'number', 'select', 'bool', 'duration', 'json', 'string',
   'node', 'plugin', 'source', 'album', 'dashboard', 'theme', 'card', 'menu', 'template', 'icon', 'expr'];
 const TYPE_KEYS = {
   select: ['options'], font: ['options'], number: ['min', 'max', 'step', 'unit'], size: ['units', 'min', 'max', 'step'],
-  rule: ['of', 'choices'], object: ['fields', 'shorthand'], list: ['item', 'addLabel', 'summary'], map: ['value', 'keyLabel'],
+  rule: ['of', 'choices'], object: ['fields', 'shorthand', 'optional', 'addLabel'], list: ['item', 'addLabel', 'summary'], map: ['value', 'keyLabel', 'keyOptions'],
+  expr: ['now', 'snippets'],
   oneOf: ['by', 'byLabel', 'byHelp', 'variants', 'fields'], pluginOptions: ['plugin'], ref: ['ref', 'refRoot'],
   string: ['blank'], template: ['multiline'], boolOrNumber: ['numberLabel', 'min', 'max', 'step'], overlay: ['fields'],
 };
@@ -627,6 +628,8 @@ function nodeProblems(node, where, siblings, out, defs) {
     const sib = keys || new Set(Object.keys(fields));
     for (const [k, sub] of Object.entries(fields)) nodeProblems(sub, `${w}.${k}`, sib, out, defs);
   };
+  if (t === 'expr' && node.snippets !== undefined && !(Array.isArray(node.snippets)
+    && node.snippets.every((x) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === 'string')))) out.push(`${where}: snippets must be [[expression, label], ...]`);
   if (t === 'select') {
     const ok = Array.isArray(node.options) && node.options.length && node.options.every((o) => o && 'value' in o && typeof o.label === 'string');
     if (!ok) out.push(`${where}: options`);
@@ -638,6 +641,8 @@ function nodeProblems(node, where, siblings, out, defs) {
     if (node.summary !== undefined && !(Array.isArray(node.summary) && node.summary.every((x) => typeof x === 'string'))) out.push(`${where}: summary must be a list of field names`);
     if (!node.item) out.push(`${where}: list needs item`); else nodeProblems(node.item, `${where}<item>`, new Set(), out, defs);
   } else if (t === 'map') {
+    if (node.keyOptions !== undefined && !(Array.isArray(node.keyOptions) && node.keyOptions.length
+      && node.keyOptions.every((o) => o && typeof o === 'object' && 'value' in o && typeof o.label === 'string'))) out.push(`${where}.keyOptions: options`);
     if (!node.value) out.push(`${where}: map needs value`); else nodeProblems(node.value, `${where}<value>`, new Set(), out, defs);
   } else if (t === 'oneOf') {
     if (typeof node.by !== 'string') out.push(`${where}: by`);
@@ -689,6 +694,11 @@ test('the schema checks catch typos and dangling names', () => {
     [obj({ a: { type: 'nope' } }), 'unknown type'],
     [obj({ a: { type: 'string', todo: 'phase2' } }), "unknown key 'todo'"],
     [obj({ a: { type: 'rule', of: { type: 'list', item: { type: 'string' } } } }), 'of must be a leaf schema'],
+    [obj({ a: { type: 'object', fields: {}, optional: 'yes' } }), 'optional must be true or false'],
+    [obj({ a: { type: 'map', value: { type: 'string' }, keyOptions: ['x'] } }), 'keyOptions: options'],
+    [obj({ a: { type: 'expr', snippets: ['x'] } }), 'snippets must be'],
+    [obj({ a: { type: 'expr', now: 0 } }), 'now must be true or false'],
+    [obj({ a: { type: 'list', item: { type: 'string' }, optional: true } }), "unknown key 'optional'"],
   ];
   for (const [schema, want] of cases) assert.match(problems(schema).join('; '), new RegExp(want.replace(/[()[\]{}]/g, '\\$&')), JSON.stringify(schema));
 });

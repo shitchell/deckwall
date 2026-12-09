@@ -1,0 +1,359 @@
+{
+  "$comment": "Dashboards shaped after real ones (placeholder ids), for the dashboard form's round-trip tests (tests/js/kindforms.test.mjs, tests/test_schemas.py).",
+  "dashboards": [
+    {
+      "cards": [
+        "photos",
+        "btc",
+        "weather",
+        "todo",
+        "iss",
+        "hn",
+        "joke"
+      ],
+      "id": "main",
+      "layouts": {
+        "landscape": {
+          "grid": [
+            4,
+            3
+          ],
+          "place": {
+            "btc": [
+              2,
+              0,
+              1,
+              1
+            ],
+            "hn": [
+              0,
+              2,
+              2,
+              1
+            ],
+            "iss": [
+              3,
+              1,
+              1,
+              1
+            ],
+            "joke": [
+              3,
+              2,
+              1,
+              1
+            ],
+            "photos": [
+              0,
+              0,
+              2,
+              2
+            ],
+            "todo": [
+              2,
+              1,
+              1,
+              2
+            ],
+            "weather": [
+              3,
+              0,
+              1,
+              1
+            ]
+          }
+        },
+        "portrait": {
+          "grid": [
+            2,
+            6
+          ],
+          "place": {
+            "btc": [
+              0,
+              2,
+              1,
+              1
+            ],
+            "hn": [
+              0,
+              5,
+              2,
+              1
+            ],
+            "iss": [
+              1,
+              3,
+              1,
+              1
+            ],
+            "joke": [
+              1,
+              4,
+              1,
+              1
+            ],
+            "photos": [
+              0,
+              0,
+              2,
+              2
+            ],
+            "todo": [
+              0,
+              3,
+              1,
+              2
+            ],
+            "weather": [
+              1,
+              2,
+              1,
+              1
+            ]
+          }
+        }
+      },
+      "title": "Main"
+    },
+    {
+      "bare": true,
+      "cards": [
+        "photos"
+      ],
+      "id": "photos",
+      "layouts": {
+        "landscape": {
+          "grid": [
+            1,
+            1
+          ],
+          "place": {
+            "photos": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        },
+        "portrait": {
+          "grid": [
+            1,
+            1
+          ],
+          "place": {
+            "photos": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      },
+      "title": "Photos"
+    },
+    {
+      "bare": true,
+      "cards": [
+        "claude"
+      ],
+      "id": "claude",
+      "layouts": {
+        "landscape": {
+          "grid": [
+            1,
+            1
+          ],
+          "place": {
+            "claude": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        },
+        "portrait": {
+          "grid": [
+            1,
+            1
+          ],
+          "place": {
+            "claude": [
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "cards": [
+        "tickets",
+        "builds",
+        "inbox",
+        "world",
+        "today",
+        "agents",
+        "calendar"
+      ],
+      "id": "desk",
+      "layouts": {
+        "landscape": {
+          "grid": [
+            20,
+            12
+          ],
+          "place": {
+            "builds": [
+              9,
+              8,
+              11,
+              4
+            ],
+            "calendar": [
+              0,
+              9,
+              9,
+              3
+            ],
+            "agents": [
+              14,
+              2,
+              6,
+              6
+            ],
+            "tickets": [
+              0,
+              0,
+              14,
+              4
+            ],
+            "inbox": [
+              14,
+              0,
+              6,
+              2
+            ],
+            "today": [
+              0,
+              4,
+              9,
+              5
+            ],
+            "world": [
+              9,
+              4,
+              5,
+              4
+            ]
+          }
+        },
+        "portrait": {
+          "grid": [
+            32,
+            128
+          ],
+          "place": {
+            "builds": [
+              0,
+              0,
+              32,
+              30
+            ],
+            "calendar": [
+              0,
+              110,
+              32,
+              18
+            ],
+            "agents": [
+              17,
+              56,
+              15,
+              40
+            ],
+            "tickets": [
+              0,
+              30,
+              32,
+              26
+            ],
+            "inbox": [
+              17,
+              96,
+              15,
+              14
+            ],
+            "today": [
+              0,
+              83,
+              17,
+              27
+            ],
+            "world": [
+              0,
+              56,
+              17,
+              27
+            ]
+          }
+        }
+      },
+      "title": "Desk"
+    },
+    {
+      "id": "plain",
+      "cards": [
+        "clock",
+        "notes",
+        "load"
+      ],
+      "theme": "glass",
+      "title": "Plain"
+    },
+    {
+      "id": "odd",
+      "cards": [
+        "clock"
+      ],
+      "bare": false,
+      "layouts": {
+        "landscape": {
+          "grid": [
+            2,
+            1
+          ],
+          "place": {
+            "clock": [
+              0,
+              0,
+              1,
+              1
+            ],
+            "gone": [
+              1,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      },
+      "custom": {
+        "keep": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "blank",
+      "cards": []
+    }
+  ]
+}

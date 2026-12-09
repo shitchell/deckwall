@@ -1,0 +1,59 @@
+{
+  "$comment": "Schema for the `webhooks` config kind (graphical config, Phase 4): forward matching bus events to an HTTP endpoint. Format: spec/schemas/README.md. The rules a webhook must pass live in app/config.py (_validate_webhook); delivery is app/webhooks.py.",
+  "type": "object",
+  "label": "Webhook",
+  "fields": {
+    "id": {"type": "string", "label": "Id", "readOnly": true},
+    "url": {
+      "type": "template",
+      "label": "URL",
+      "required": true,
+      "placeholder": "https://notify.example/topic",
+      "help": "Templates work: {{event.type}}, {{secret:NAME}}."
+    },
+    "when": {
+      "type": "expr",
+      "label": "When",
+      "placeholder": "every event",
+      "now": false,
+      "help": "Which bus events to send, e.g. type == 'action.done' (fields: docs/api.md events).",
+      "snippets": [
+        ["type == 'action.done'", "an action ran"],
+        ["type == 'action.failed'", "an action failed"],
+        ["type == 'source.changed'", "a source's value changed"],
+        ["type == 'source.error'", "a source failed"],
+        ["type == 'card.tap'", "a card was tapped"],
+        ["type == 'screen.changed'", "the screen changed"],
+        ["type == 'config.changed'", "the config changed"],
+        ["type == 'album.added'", "an album appeared"],
+        ["type == 'node.offline'", "a satellite went offline"],
+        ["type == 'node.online'", "a satellite came back"]
+      ]
+    },
+    "method": {
+      "type": "select",
+      "label": "Method",
+      "default": "POST",
+      "options": [
+        {"value": "POST", "label": "POST"},
+        {"value": "PUT", "label": "PUT"},
+        {"value": "PATCH", "label": "PATCH"},
+        {"value": "GET", "label": "GET"},
+        {"value": "DELETE", "label": "DELETE"}
+      ]
+    },
+    "headers": {
+      "type": "map",
+      "label": "Headers",
+      "keyLabel": "Header",
+      "value": {"type": "template", "label": "Value", "help": "Templates work, e.g. Bearer {{secret:token}}."}
+    },
+    "body": {
+      "type": "textOrJson",
+      "label": "Body",
+      "placeholder": "The event as JSON ({\"event\": …})",
+      "help": "Text is sent as text/plain; JSON (an object or list) as JSON. Templates work in both."
+    },
+    "enabled": {"type": "bool", "label": "Enabled", "default": true}
+  }
+}

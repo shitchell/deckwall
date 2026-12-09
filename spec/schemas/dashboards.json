@@ -1,0 +1,39 @@
+{
+  "$comment": "Schema for the `dashboards` config kind (graphical config, Phase 4). Format: spec/schemas/README.md. The rules a dashboard must pass live in app/config.py (_validate_dashboard). `layouts` is shown, never edited here: edit mode on the dashboard places and sizes the cards (the graphical way), and the form keeps the layouts exactly as stored.",
+  "type": "object",
+  "label": "Dashboard",
+  "fields": {
+    "id": {"type": "string", "label": "Id", "readOnly": true},
+    "title": {
+      "type": "string",
+      "label": "Title",
+      "placeholder": "the id",
+      "help": "The name shown in the menu and in the switch toast."
+    },
+    "cards": {
+      "type": "list",
+      "label": "Cards",
+      "required": true,
+      "addLabel": "Add card",
+      "help": "In order: autoflow places them in this order; a card not placed in a layout is not shown in that orientation.",
+      "item": {"type": "card", "label": "Card", "required": true}
+    },
+    "theme": {
+      "type": "theme",
+      "label": "Theme",
+      "placeholder": "The settings' theme",
+      "help": "Overrides the settings' theme while this dashboard shows."
+    },
+    "bare": {
+      "type": "bool",
+      "label": "Bare",
+      "default": false,
+      "help": "No card frames (titles, chips), e.g. a full-screen photo dashboard."
+    },
+    "layouts": {
+      "type": "layouts",
+      "label": "Layouts",
+      "help": "Where each card sits, per orientation. Edit it on the dashboard: long-press a card there to move or resize it."
+    }
+  }
+}

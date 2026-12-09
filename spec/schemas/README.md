@@ -23,7 +23,7 @@ Every node has a `type`. These keys work on any node:
 | `placeholder` | the input's placeholder text |
 | `nullable` | `true`: `null` is a value; otherwise an emptied field removes its key (a string whose `default` is non-empty keeps `""`) |
 | `default` | the value shown while the key is unset (a select's must be one of its options) |
-| `readOnly` | `true`: shown but not editable (a card's `id`) |
+| `readOnly` | `true`: shown but not editable (a card's `id`). On an `object`, `list`, `map` or `oneOf` it covers everything inside: every leaf is disabled, and lists and maps have no add, remove or reorder (the settings `nodes`, which pairing owns) |
 | `readOnlyIf` | an [`expr`](../expr.md) over the holding object, like `showIf`: read-only while it is true (a card's `view` when its id is `claude`, the reserved card) |
 | `$comment` | ignored |
 
@@ -32,12 +32,15 @@ each type's own: `options` (`select`, `font`), `min`/`max`/`step`/`unit` (`numbe
 `units`/`min`/`max`/`step` (`size`), `of`/`choices` (`rule`), `blank` (`string`: an
 emptied field stores `""` instead of removing its key, e.g. a nameless table header; while
 set, **Use the default** removes the key),
-`multiline` (`template`: always a text box; `refRoot`, `readOnly`, `blank` and
-`multiline` must be booleans), `numberLabel`/`min`/`max`/`step`
-(`boolOrNumber`) and the structural keys below. A file's root may also carry `defs`
+`multiline` (`template`: always a text box), `now` (`expr`: `false` hides the "now"
+mark, for a `when` tested in another context: a menu's card, a webhook's event) and
+`snippets` (`expr`: `[[expression, label], ...]` offered as "Add a condition…"),
+`numberLabel`/`min`/`max`/`step` (`boolOrNumber`) and the structural keys below
+(`refRoot`, `readOnly`, `blank`, `multiline`, `optional` and `now` must be booleans). A file's root may also carry `defs`
 (below).
-A registry entry of type `rule` may carry a `schema` (one node of this format) naming the
-shared editor the settings page uses for it (`spec/registry.json`).
+A registry entry of type `rule` or `json` may carry a `schema` (one node of this format)
+naming the form the settings page uses for it (`spec/registry.json`); every `rule` and
+`json` setting has one (the tests check), so no setting needs JSON.
 
 ### Leaves
 
@@ -72,7 +75,7 @@ browser's `when` context; without one they don't show).
 
 | type | value | the editor |
 |---|---|---|
-| `expr` | a `when` string (`""`/unset = always) | a text field parsed with `expr.parse` on every keystroke (the error shows at once), a "now: true/false" mark, a "keys you can use" hint |
+| `expr` | a `when` string (`""`/unset = always), or a boolean (a menu item's `when: true`, shown as its text and kept a boolean until edited) | a text field parsed with `expr.parse` on every keystroke (the error shows at once), a "now: true/false" mark, a "keys you can use" hint |
 | `template` | a `{{…}}` string, never trimmed | a text field (a text box when the value has a newline, e.g. a heredoc `cmd`) checked with `template.check` (an unknown filter, a bad tag, an unclosed `{{`), and a preview line rendered against `context.templateSample` (secrets show as `‹secret:NAME›`) |
 | `rule` | a value rule spec: a plain value, a lone `{when, value}`, or a list of plain values, `{when?, value}` and `{when?, ...keys}` objects | a plain value is its `of` leaf's control plus "Add rule…"; a list is rows of a `when` (`expr`) and a value (`of`; `{when, ...keys}` rows as JSON), with add, remove, reorder, a "now" mark on the row that wins (`rules.explain`) and "Use a single value". `of` may be any leaf, picker, `template`, `icon` or `expr`; without it values are JSON |
 | `mergeRule` | a merge rule spec: an object, or a list of `{when?, prop: value, ...}` (or `{when?, value: {...}}`) | rows of a `when` and CSS properties / `--variables`: a property picker (the registry's theme variables plus common CSS properties, or any name) and a value (a theme variable gets its registry control, anything else text). Every matching row is marked "now" |
@@ -81,6 +84,10 @@ browser's `when` context; without one they don't show).
 | `gesture` | gesture rules: a list of `{gesture, when?, do}` | rows of the gesture (type; direction for swipe and circle; starting zone; fingers for swipe; `"tap"` stays a string when nothing else is set), a `when` with an "Add a condition…" list (on a card, nothing focused, from an edge, …) and the `do` (`action`) |
 | `code` | a string (e.g. the `js` action's code) | a multi-line text box: no trim, no template check, no preview |
 | `boolOrNumber` | `true`, or a number in its place (a table column's `drop`: `true` or a priority) | a switch; while on, an optional number (`numberLabel`); emptied, it is `true` again. Off removes the key; an untouched `false` stays |
+| `textOrJson` | unset, a string, or any other JSON value (a webhook's, an http source's or a request action's `body`) | a mode select: unset (labelled by `placeholder`, what is sent then), **Text** (a `template` text box, sent as is) or **JSON** (a JSON box: the body is data, and its strings are templates). Switching converts: text that parses as an object or list becomes it, JSON becomes its text |
+| `textOrList` | a template string, or a list of template strings (a command source's `cmd`) | a mode select: **Text** (run by the shell: a `template` field) or **Program and arguments** (a list of templates, run without a shell). Switching to a list splits text without quotes on spaces (quoted text stays one argument); back to text joins with spaces |
+| `themeVars` | a theme's `vars`: `{--name: value}` | rows of a variable and its value: the registry's variables are offered (and get their registry control: a colour picker, a size, a select…), any other `--name` is a text field, and a name without `--` is refused |
+| `layouts` | a dashboard's `layouts` | read only: per orientation, its grid, a small map of where each card sits, the cards not placed (or "the cards flow in order"); **Show it on the screen** (`context.showDashboard(id)`) and a link to the dashboard, where edit mode (long-press a card) moves and resizes cards. The value is never written |
 | `icon` | a string | a text field (any text works, e.g. an emoji) and a grid of the built-in icons |
 | `sort` | `{by, desc?, as?}` or a list of them (`spec/sort.md`) | one key's fields, or rows of them; "Add another key" makes a list |
 
@@ -97,9 +104,9 @@ row is `{value}` until a `when` is typed, and `when` is then its first key).
 
 | type | keys | value |
 |---|---|---|
-| `object` | `fields: {key: node}` (in display order) | an object; keys not in `fields` are kept and shown under "Other fields" as JSON |
+| `object` | `fields: {key: node}` (in display order), `optional`, `addLabel` | an object; keys not in `fields` are kept and shown under "Other fields" as JSON. With `optional: true`, an unset object is its legend and an `addLabel` button (a menu item's `from`, a theme's `preview`): adding it starts its required text fields as `""` (so Save names them), and a set one has **Remove** |
 | `list` | `item: node`, `addLabel`, `summary` | an array, with add, remove, up and down per row. With `summary` (a list of the item's field names), each object row is folded: a line of those fields' values (a select's label), and its form is built only when first opened (a table of many columns stays light on a slow device); open rows stay open across re-renders, a new row opens, and a server error for a field in a shut row shows on that line and opens it |
-| `map` | `value: node`, `keyLabel` | an object with free keys (e.g. headers) |
+| `map` | `value: node`, `keyLabel`, `keyOptions` | an object with free keys (e.g. headers); `keyOptions` (`[{value, label}]`) are suggested for the keys (the settings `chrome` parts), any key still works |
 | `oneOf` | `by` (the discriminator key), `byLabel`, `byHelp`, `variants: {value: {label, help, fields}}` (`fields` required), `fields` (common to every variant) | an object; the select for `by` comes first, then the variant's fields, then the common ones |
 | `pluginOptions` | `plugin` (a sibling key, which must exist, naming the plugin) | an object; the fields come from that plugin's `OPTIONS` (on the source's node), or JSON when the plugin is unknown or its node is offline |
 | `ref` | `ref` (a def name), `refRoot` | whatever the def edits; see [defs and refs](#defs-and-refs) |

@@ -1,0 +1,121 @@
+{
+  "$comment": "Menus shaped after real ones (placeholder names), for the menu form's round-trip tests (tests/js/kindforms.test.mjs, tests/test_schemas.py).",
+  "menus": [
+    {
+      "id": "card",
+      "title": "{{card.title}}",
+      "items": [
+        {
+          "label": "Refresh",
+          "when": "source.id",
+          "do": "refresh"
+        },
+        {
+          "label": "Unfocus",
+          "when": "card.focused",
+          "do": "unfocus"
+        },
+        {
+          "label": "Focus",
+          "when": "!card.focused",
+          "do": "focus"
+        },
+        {
+          "label": "Hide until tomorrow",
+          "do": "hide-until-tomorrow"
+        },
+        {
+          "label": "Edit card",
+          "do": {
+            "open": "/settings#cards/{{card.id|urlencode}}"
+          }
+        },
+        {
+          "label": "Menu…",
+          "do": {
+            "menu": "global"
+          }
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "items": [
+        {
+          "do": {
+            "open": "{{item.url}}"
+          },
+          "label": "Open"
+        }
+      ],
+      "title": "{{item.pipeline}} · {{item.branch}}"
+    },
+    {
+      "id": "ticket",
+      "items": [
+        {
+          "do": {
+            "open": "{{item.url}}"
+          },
+          "label": "Open"
+        },
+        {
+          "do": {
+            "action": "transition",
+            "args": {
+              "id": "{{entry.id}}",
+              "key": "{{item.key}}"
+            },
+            "toast": "{{item.key}} → {{entry.name}}"
+          },
+          "from": {
+            "action": "transitions",
+            "args": {
+              "key": "{{item.key}}"
+            }
+          },
+          "label": "→ {{entry.name}}"
+        }
+      ],
+      "title": "{{item.key}} {{item.title}}"
+    },
+    {
+      "id": "odd",
+      "items": [
+        {
+          "label": "Always",
+          "when": true,
+          "do": [
+            "refresh",
+            {
+              "toast": "refreshed"
+            }
+          ],
+          "confirm": true
+        },
+        {
+          "label": "Never",
+          "when": false,
+          "do": {
+            "weird": 1
+          }
+        },
+        {
+          "label": "Plain from",
+          "from": {
+            "action": "list"
+          },
+          "do": {
+            "toast": "{{entry}}"
+          },
+          "extra": "kept"
+        }
+      ],
+      "note": "unknown keys are kept"
+    },
+    {
+      "id": "bare",
+      "items": []
+    }
+  ]
+}

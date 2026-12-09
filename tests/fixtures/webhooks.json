@@ -1,0 +1,13 @@
+{
+  "$comment": "Webhooks in every shape docs/config.md allows (placeholder hosts), for the webhook form's round-trip tests (tests/js/kindforms.test.mjs, tests/test_schemas.py).",
+  "webhooks": [
+    {"id": "notify", "url": "https://notify.example/deckwall", "when": "type == 'action.done'", "method": "POST",
+     "headers": {"Authorization": "Bearer {{secret:notify_token}}"}, "body": "checked {{event.args.text}}", "enabled": true},
+    {"id": "minimal", "url": "http://127.0.0.1:9000/hook"},
+    {"id": "json-body", "url": "https://hooks.example/in", "when": "type == 'source.error' && event.id != 'claude'",
+     "body": {"text": "{{event.id}} failed: {{event.error}}", "tags": ["deckwall", "{{event.type}}"], "n": 3}},
+    {"enabled": false, "headers": {"X-One": "1", "X-Two": "{{event.type}}"}, "id": "off", "method": "PUT", "url": "https://hooks.example/{{event.type}}"},
+    {"id": "list-body", "url": "https://hooks.example/list", "body": [1, "two", {"three": 3}], "method": "GET", "custom": {"keep": true}},
+    {"id": "multiline", "url": "https://hooks.example/m", "body": "line one\n{{event.type}}\n", "when": ""}
+  ]
+}

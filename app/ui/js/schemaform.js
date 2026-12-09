@@ -27,6 +27,7 @@
 //                    expr / rule / mergeRule widgets test against for their "now" marks;
 //                    without it they show none
 //     templateSample the context (or a function) a template field previews against
+//     showDashboard(id)  the dashboard form's "Show it on the screen" (layouts widget)
 //     plugins(node)  the plugins of `node` ('' = this node): [{kind, options, error}], or a
 //                    Promise of that (the form re-renders when it settles), or
 //                    {error: message} / null when they can't be listed.
@@ -47,8 +48,11 @@
 // plugin list rebuilds only its placeholder; a map-key rename made by the blur of a
 // press inside the form re-renders after that press's click.
 // WIDGETS: the shared editors (expr, template, rule, mergeRule, action, sourceAction,
-// gesture, icon, sort, boolOrNumber) live in editors.js, the card form's (cues, overlay)
-// in cardeditor.js; build() hands them `host` (below).
+// gesture, icon, sort, boolOrNumber, textOrJson, textOrList, themeVars, layouts) live in editors.js,
+// the card form's (cues, overlay) in cardeditor.js; build() hands them `host` (below).
+// READ-ONLY: `readOnly` on an object/list/map/oneOf covers everything inside (leaves
+// disabled; no add, remove or reorder). An `optional` object that is unset is an "Add"
+// button; set, it has Remove. A map's `keyOptions` are suggested keys (a datalist).
 // REFS: a schema's root `defs` ({name: node}) are what `ref` nodes stand for; `{key}` in
 // a ref's name reads that key of the holding object (refRoot: else the root's), so a
 // card's options form follows its view. An object with `shorthand` keeps a string
@@ -70,6 +74,7 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const MAX_REF_DEPTH = 12; // refs nested deeper than this show as JSON (a def that contains itself)
 const isPromise = (v) => !!v && typeof v.then === 'function';
+let keyListSeq = 0; // ids of map keyOptions datalists
 const has = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
 
 function el(tag, props = {}, ...kids) {
@@ -79,7 +84,7 @@ function el(tag, props = {}, ...kids) {
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
     else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
-    else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'role' || k === 'title') node.setAttribute(k, v);
+    else if (k.startsWith('data-') || k.startsWith('aria-') || k === 'role' || k === 'title' || k === 'list') node.setAttribute(k, v);
     else node[k] = v;
   }
   for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) node.append(kid);
@@ -179,6 +184,10 @@ function fits(node, v) {
     case 'gestureSpec': return typeof v === 'string' || isObj(v);
     case 'gesture': return Array.isArray(v);
     case 'mergeRule': case 'sort': return isObj(v) || Array.isArray(v);
+    case 'expr': return typeof v === 'string' || typeof v === 'boolean'; // a menu item's `when: true`
+    case 'textOrJson': return true;
+    case 'textOrList': return typeof v === 'string' || Array.isArray(v);
+    case 'themeVars': case 'layouts': return isObj(v);
     default: return typeof v === 'string';
   }
 }
@@ -190,6 +199,7 @@ function blank(node) {
     case 'object': case 'map': case 'oneOf': case 'pluginOptions': case 'json': return {};
     case 'list': case 'gesture': return [];
     case 'action': return 'focus';
+    case 'mergeRule': return {};
     case 'sourceAction': return { builtin: 'checklist.toggle' };
     case 'bool': return false;
     case 'number': return node.min ?? 0;
@@ -208,6 +218,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
   let prunable = []; // paths of containers removed when an edit leaves them empty
   let loaded = clone(state); // the object as loaded (a container empty at load stays)
   let refDepth = 0; // refs being built, nested (a guard against a def that contains itself)
+  let roDepth = 0; // read-only structures being built, nested (their leaves are disabled)
   let gen = 0; // render generation (a late plugin list re-renders only its own)
   const stash = new Map(); // oneOf path -> {variant: {its fields}} (switching back restores)
   const open = new Set(); // folds open across re-renders
@@ -319,7 +330,25 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     return buildNode(node0, path, opt);
   }
 
+  /** fn() with the read-only depth at `depth` (a folded row built later keeps its own). */
+  function withRo(depth, fn) {
+    const was = roDepth;
+    roDepth = depth;
+    try {
+      return fn();
+    } finally {
+      roDepth = was;
+    }
+  }
+
   function buildNode(node, path, opt) {
+    // A read-only structure (settings `nodes`): every leaf in it is disabled, and its
+    // lists and maps have no add, remove or reorder.
+    if (node.readOnly === true && STRUCT_TYPES.includes(node.type)) return withRo(roDepth + 1, () => buildNode0(node, path, opt));
+    return buildNode0(node, path, opt);
+  }
+
+  function buildNode0(node, path, opt) {
     const get = () => (path.length ? getIn(state, path) : state);
     const v = get();
     if (!fits(node, v)) return misfit(node, path, v);
@@ -341,6 +370,10 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       case 'sort': return editors.sortWidget(host, node, path, opt);
       case 'code': return editors.codeWidget(host, node, path, opt);
       case 'boolOrNumber': return editors.boolOrNumberWidget(host, node, path, opt);
+      case 'textOrJson': return editors.textOrJsonWidget(host, node, path, opt);
+      case 'textOrList': return editors.textOrListWidget(host, node, path, opt);
+      case 'themeVars': return editors.themeVarsWidget(host, node, path, opt);
+      case 'layouts': return editors.layoutsWidget(host, node, path, opt);
       case 'cues': return cardEditors.cuesWidget(host, node, path, opt);
       case 'overlay':
         overlays.push(path);
@@ -427,6 +460,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     rowButtons: (...a) => rowButtons(...a),
     check: (node, path, label, problem) => checks.push({ node, path, label, problem }),
     shown: (n) => shown(n),
+    readOnly: () => roDepth > 0,
     watch: (fn) => watchers.push(fn),
     pathStr,
   };
@@ -525,7 +559,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     }, opt.controlOpts);
     field.setAttribute('data-path', p);
     const holder = path.length > 1 ? getIn(state, path.slice(0, -1)) : state;
-    if (node.readOnly || (node.readOnlyIf && matches(node.readOnlyIf, isObj(holder) ? holder : {}))) {
+    if (node.readOnly || roDepth > 0 || (node.readOnlyIf && matches(node.readOnlyIf, isObj(holder) ? holder : {}))) {
       field.classList.add('sf-readonly');
       for (const tag of ['input', 'select', 'textarea']) for (const i of field.querySelectorAll(tag)) i.disabled = true;
     }
@@ -559,7 +593,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (before && before.parentNode === field) field.insertBefore(bar, before);
       else field.append(bar);
     };
-    if (!opt.onValue && !Object.prototype.hasOwnProperty.call(opt, 'initial') && raw !== undefined) {
+    if (!opt.onValue && !Object.prototype.hasOwnProperty.call(opt, 'initial') && raw !== undefined && roDepth === 0) {
       if (inheritable(path)) reset('sf-inherit-reset', "Use the card's", "use the card's value");
       else if (node.blank) reset('sf-unset', 'Use the default', 'remove this key (use the default)');
     }
@@ -683,6 +717,7 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       if (final && current.some((k) => known.has(k))) render(); // a known key moved into the form
     });
     field.classList.add('sf-other-field');
+    if (roDepth > 0) for (const i of field.querySelectorAll('textarea')) i.disabled = true;
     checks.push({ node: field, path: `${pathStr(path) || '$'}#other`, label: 'Other fields', problem: () => field.problem });
     return fold(path, `Other fields (${keys.length})`, [field], 'sf-other');
   }
@@ -710,8 +745,11 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
 
   function object(node, path, opt) {
     if (node.shorthand && typeof getIn(state, path) === 'string') return shorthand(node, path, opt);
+    const label = legend(node, String(path[path.length - 1] ?? ''));
+    const optional = node.optional === true && !opt.root && roDepth === 0;
+    if (optional && getIn(state, path) === undefined) return optionalUnset(node, path, label);
     const box = el(opt.root ? 'div' : 'fieldset', { class: 'sf-object', 'data-path': pathStr(path) });
-    if (!opt.root) box.append(el('legend', { class: 'sf-legend', text: legend(node, String(path[path.length - 1] ?? '')) }));
+    if (!opt.root) box.append(el('legend', { class: 'sf-legend', text: label }));
     if (node.required && !opt.root) box.classList.add('required');
     if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
     if (!opt.root) box.append(errorLine(path));
@@ -719,6 +757,40 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     const parts = { basic: [], adv: [] };
     fieldsInto(parts, node.fields, path, known);
     box.append(...assemble(parts, path, known));
+    if (optional) {
+      box.append(el('div', { class: 'sf-rule-tools' }, el('button', {
+        type: 'button', class: 'sf-btn sf-remove-object', text: 'Remove', title: `${label}: remove`, 'aria-label': `${label}: remove`,
+        onclick: () => {
+          setIn(state, path, undefined);
+          render();
+          emit();
+        },
+      })));
+    }
+    return box;
+  }
+
+  /**
+   * An `optional` object that is unset (a menu item's `from`, a theme's `preview`): its
+   * legend and a button that adds it. A new one's required text fields start as "", so
+   * Save names them until they are filled in.
+   */
+  function optionalUnset(node, path, label) {
+    const box = el('fieldset', { class: 'sf-object sf-optional-unset', 'data-path': pathStr(path) },
+      el('legend', { class: 'sf-legend', text: label }));
+    if (node.help) box.append(el('div', { class: 'field-help', text: node.help }));
+    box.append(errorLine(path), el('button', {
+      type: 'button', class: 'sf-btn sf-add sf-add-object', text: node.addLabel || `Add ${label.toLowerCase()}`,
+      onclick: () => {
+        const v = isObj(node.default) ? clone(node.default) : {};
+        for (const [k, f] of Object.entries(node.fields || {})) {
+          if (f && f.required && ['string', 'template'].includes(f.type) && !has(v, k)) v[k] = '';
+        }
+        setIn(state, path, v);
+        render();
+        emit();
+      },
+    }));
     return box;
   }
 
@@ -832,10 +904,11 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
     const swap = (i, j) => (n) => { const p = idx(n); [p[i], p[j]] = [p[j], p[i]]; return p; };
     const rows = el('div', { class: 'sf-rows' });
     const summary = node2list(node);
+    const ro = roDepth;
     arr.forEach((v, i) => {
       const it0 = deref(node.item, [...path, i]);
       const it = { ...it0, label: `${it0.label || 'Item'} ${i + 1}` };
-      const make = () => build(it, [...path, i], { inContainer: true, label: it.label });
+      const make = () => withRo(ro, () => build(it, [...path, i], { inContainer: true, label: it.label }));
       let content;
       if (summary.length && (isObj(v) || typeof v === 'string')) {
         const key = rowKey(i);
@@ -867,12 +940,16 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       }
       rows.append(el('div', { class: 'sf-row', 'data-index': String(i) },
         el('div', { class: 'sf-row-body' }, content),
-        rowButtons(
+        ro ? null : rowButtons(
           change((a) => a.splice(i - 1, 2, a[i], a[i - 1]), swap(i - 1, i)),
           change((a) => a.splice(i, 2, a[i + 1], a[i]), swap(i, i + 1)),
           change((a) => a.splice(i, 1), (n) => idx(n - 1).map((k) => (k < i ? k : k + 1))), i, arr.length)));
     });
     if (!arr.length) rows.append(el('div', { class: 'sf-note sf-empty', text: 'None yet.' }));
+    if (ro) {
+      box.append(rows);
+      return box;
+    }
     box.append(rows, el('button', {
       type: 'button', class: 'sf-btn sf-add', text: node.addLabel || 'Add',
       onclick: change((a) => {
@@ -901,8 +978,15 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
       emit();
     };
     const rows = el('div', { class: 'sf-rows' });
+    const ro = roDepth > 0;
+    // keyOptions: the usual keys, suggested (any key still works).
+    let listId;
+    if (Array.isArray(node.keyOptions) && node.keyOptions.length && !ro) {
+      listId = `sf-keys-${++keyListSeq}`;
+      box.append(el('datalist', { id: listId }, node.keyOptions.map((o) => el('option', { value: String(o.value), label: o.label }))));
+    }
     for (const [k] of entries) {
-      const keyInput = el('input', { type: 'text', class: 'sf-key field-text', value: k, 'aria-label': `${keyLabel} (${k})` });
+      const keyInput = el('input', { type: 'text', class: 'sf-key field-text', value: k, list: listId, disabled: ro, 'aria-label': `${keyLabel} (${k})` });
       const keyErr = el('div', { class: 'field-error', role: 'alert', hidden: true });
       let keyProblem = null; // a rename that couldn't apply (the old key is kept)
       checks.push({ node: keyInput, path: `${pathStr([...path, k])}#key`, label: keyLabel, problem: () => keyProblem });
@@ -921,10 +1005,14 @@ export function schemaForm(schema, value, { onChange = () => {}, context = {} } 
         el('div', { class: 'sf-row-body' },
           el('label', { class: 'field sf-key-field' }, el('span', { class: 'field-label', text: keyLabel }), keyInput, keyErr),
           valueNode),
-        rowButtons(null, null, () => rebuild((es) => es.filter(([ek]) => ek !== k)), 0, 1)));
+        ro ? null : rowButtons(null, null, () => rebuild((es) => es.filter(([ek]) => ek !== k)), 0, 1)));
     }
     if (!entries.length) rows.append(el('div', { class: 'sf-note sf-empty', text: 'None yet.' }));
-    const newKey = el('input', { type: 'text', class: 'sf-new-key field-text', placeholder: keyLabel, 'aria-label': `New ${keyLabel.toLowerCase()}` });
+    if (ro) {
+      box.append(rows);
+      return box;
+    }
+    const newKey = el('input', { type: 'text', class: 'sf-new-key field-text', placeholder: keyLabel, list: listId, 'aria-label': `New ${keyLabel.toLowerCase()}` });
     const addErr = el('div', { class: 'field-error', role: 'alert', hidden: true });
     const add = () => {
       const k = newKey.value.trim();

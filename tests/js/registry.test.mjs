@@ -88,12 +88,14 @@ test('every entry has a label, a known group, type and level, and a valid defaul
   }
 });
 
-test('a rule entry\'s schema names a type the schema form renders (twin of app/registry.py lint)', async () => {
+test('a rule or json entry\'s schema names a type the schema form renders (twin of app/registry.py lint)', async () => {
   const { TYPES } = await import('../../app/ui/js/schemaform.js');
   const withSchema = R.entries('settings').filter((e) => e.schema);
-  assert.ok(withSchema.length >= 6);
+  assert.ok(withSchema.length >= 10);
+  // Graphical config: no rule or json setting is left without a form.
+  for (const e of R.entries('settings')) if (['rule', 'json'].includes(e.type)) assert.ok(e.schema, `${e.name} has no schema`);
   for (const e of withSchema) {
-    assert.equal(e.type, 'rule', e.name);
+    assert.ok(['rule', 'json'].includes(e.type), e.name);
     assert.ok(TYPES.includes(e.schema.type), `${e.name}: ${e.schema.type}`);
     if (e.schema.of) assert.ok(TYPES.includes(e.schema.of.type), `${e.name}: of ${e.schema.of.type}`);
   }

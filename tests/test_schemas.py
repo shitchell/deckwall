@@ -70,7 +70,7 @@ class SchemaFilesTest(unittest.TestCase):
         )
         headers = v["http"]["fields"]["request"]["fields"]["headers"]
         self.assertEqual(headers["value"]["type"], "template")
-        self.assertEqual(v["command"]["fields"]["cmd"]["type"], "template")
+        self.assertEqual(v["command"]["fields"]["cmd"]["type"], "textOrList")
         self.assertEqual(v["file"]["fields"]["path"]["type"], "template")
         self.assertEqual(v["merge"]["fields"]["sort"]["type"], "sort")
         self.assertEqual(src["fields"]["actions"]["value"]["type"], "sourceAction")
@@ -130,9 +130,118 @@ class CardsSchemaTest(unittest.TestCase):
             self.assertEqual(validate("cards", card), [], card["id"])
 
 
+def fixtures(kind):
+    with open(os.path.join(ROOT, "tests", "fixtures", kind + ".json")) as f:
+        return json.load(f)[kind]
+
+
+class KindSchemasTest(unittest.TestCase):
+    """Phase 4: dashboards, menus, webhooks and themes have a schema whose fields cover
+    what app/config.py checks, and the round-trip fixtures (tests/fixtures/<kind>.json)
+    are valid objects of that kind. The form side is tests/js/kindforms.test.mjs."""
+
+    def setUp(self):
+        self.all = schemas.load()
+
+    def test_every_config_kind_has_a_schema(self):
+        from app.config import KINDS
+
+        for kind in KINDS:
+            if kind != "settings":
+                self.assertIn(kind, self.all, kind)
+
+    def test_fixtures_are_valid(self):
+        from app.config import validate
+
+        for kind in ("dashboards", "menus", "webhooks", "themes"):
+            objs = fixtures(kind)
+            self.assertGreaterEqual(len(objs), 5, kind)
+            for obj in objs:
+                self.assertEqual(validate(kind, obj), [], "%s %s" % (kind, obj["id"]))
+
+    def test_dashboards(self):
+        f = self.all["dashboards"]["fields"]
+        self.assertEqual(f["theme"]["type"], "theme")
+        self.assertEqual(f["bare"]["type"], "bool")
+        self.assertEqual(f["cards"]["type"], "list")
+        self.assertEqual(f["cards"]["item"]["type"], "card")
+        self.assertEqual(f["layouts"]["type"], "layouts")
+
+    def test_menus(self):
+        item = self.all["menus"]["fields"]["items"]["item"]
+        self.assertEqual(item["fields"]["do"]["type"], "action")
+        self.assertEqual(item["fields"]["when"]["type"], "expr")
+        self.assertEqual(item["fields"]["label"]["type"], "template")
+        frm = item["fields"]["from"]
+        self.assertTrue(frm["optional"])
+        self.assertEqual(sorted(frm["fields"]), ["action", "args"])
+
+    def test_webhooks(self):
+        f = self.all["webhooks"]["fields"]
+        self.assertEqual(f["url"]["type"], "template")
+        self.assertEqual(f["when"]["type"], "expr")
+        self.assertEqual(f["body"]["type"], "textOrJson")
+        self.assertEqual(f["headers"]["value"]["type"], "template")
+        self.assertEqual(f["enabled"]["default"], True)
+
+    def test_themes(self):
+        f = self.all["themes"]["fields"]
+        self.assertEqual(f["vars"]["type"], "themeVars")
+        self.assertEqual(f["css"]["type"], "code")
+        self.assertEqual(sorted(f["preview"]["fields"]), ["accent", "bg", "card"])
+        for k in (
+            "builtin",
+            "base",
+            "preset",
+        ):  # served keys the server strips on a write
+            self.assertTrue(f[k]["hidden"], k)
+
+    def test_widget_types_match_the_renderer(self):
+        # The JS twin lists (editors.js WIDGET_TYPES, cardeditor.js CARD_WIDGET_TYPES).
+        def js_list(path, name):
+            with open(os.path.join(ROOT, path)) as f:
+                src = f.read()
+            body = re.search(r"export const %s = \[([^\]]*)\]" % name, src).group(1)
+            return tuple(re.findall(r"'([^']+)'", body))
+
+        # "rule" is a registry leaf type too, so app/schemas.py lists it with the leaves.
+        js_widgets = js_list("app/ui/js/editors.js", "WIDGET_TYPES")
+        self.assertEqual(
+            tuple(t for t in js_widgets if t != "rule"), schemas.WIDGET_TYPES
+        )
+        self.assertEqual(
+            js_list("app/ui/js/cardeditor.js", "CARD_WIDGET_TYPES"),
+            schemas.CARD_WIDGET_TYPES,
+        )
+
+
 class CheckerTest(unittest.TestCase):
     def problems(self, schema):
         return schemas.check(schema)
+
+    def test_phase4_keys(self):
+        obj = lambda **k: dict({"type": "object", "fields": {}}, **k)
+        self.assertEqual(self.problems(obj(optional=True, addLabel="Add it")), [])
+        self.assertIn(
+            "optional must be true or false",
+            " ".join(self.problems(obj(optional="yes"))),
+        )
+        ok_map = {
+            "type": "map",
+            "value": {"type": "string"},
+            "keyOptions": [{"value": "a", "label": "A"}],
+        }
+        self.assertEqual(self.problems(ok_map), [])
+        bad_map = dict(ok_map, keyOptions=["a"])
+        self.assertIn("keyOptions", " ".join(self.problems(bad_map)))
+        ex = {"type": "expr", "now": False, "snippets": [["a == 1", "A is one"]]}
+        self.assertEqual(self.problems(ex), [])
+        self.assertIn("snippets", " ".join(self.problems(dict(ex, snippets=["a"]))))
+        self.assertIn(
+            "now must be true or false", " ".join(self.problems(dict(ex, now=0)))
+        )
+        for t in ("layouts", "themeVars", "textOrJson"):
+            self.assertEqual(self.problems({"type": t, "label": "x"}), [], t)
 
     def test_good_nodes(self):
         self.assertEqual(

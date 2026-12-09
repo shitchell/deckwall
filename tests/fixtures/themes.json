@@ -1,0 +1,100 @@
+{
+  "$comment": "Themes in every shape the themes panel loads (a user theme, an overlay file, an overlay as GET /api/config serves it, a copy of a preset), for the theme form's round-trip tests (tests/js/kindforms.test.mjs, tests/test_schemas.py).",
+  "themes": [
+    {
+      "id": "sunset",
+      "label": "Sunset",
+      "vars": {
+        "--bg": "#2a1a1f",
+        "--accent": "#f08a5d",
+        "--card-bg": "#3a2530",
+        "--card-style": "tonal"
+      },
+      "css": ".card-title { letter-spacing: .05em }",
+      "preview": {
+        "bg": "#2a1a1f",
+        "card": "#3a2530",
+        "accent": "#f08a5d"
+      }
+    },
+    {
+      "id": "midnight",
+      "vars": {
+        "--accent": "#ffb454",
+        "--card-bg": "#1d2433"
+      }
+    },
+    {
+      "base": "midnight",
+      "builtin": false,
+      "id": "midnight",
+      "label": "Midnight",
+      "preset": {
+        "label": "Midnight",
+        "vars": {
+          "--accent": "#5aa9ff",
+          "--bg": "#0f1420",
+          "--card-bg": "#1a2130",
+          "--card-style": "solid",
+          "--chip-bg": "rgba(0, 0, 0, 0.35)",
+          "--fg": "#e6e9ef",
+          "--muted": "#8a93a6"
+        }
+      },
+      "preview": {
+        "accent": "#5aa9ff",
+        "bg": "#0f1420",
+        "card": "#1a2130"
+      },
+      "vars": {
+        "--accent": "#5aa9ff",
+        "--bg": "#0f1420",
+        "--card-bg": "#1a2130",
+        "--card-style": "solid",
+        "--chip-bg": "rgba(0, 0, 0, 0.35)",
+        "--fg": "#e6e9ef",
+        "--muted": "#8a93a6"
+      }
+    },
+    {
+      "label": "Glass (copy)",
+      "preview": {
+        "bg": "#3b3a7a",
+        "card": "rgba(20, 24, 38, 0.6)",
+        "accent": "#8fd3ff"
+      },
+      "vars": {
+        "--bg": "#1b1f3a",
+        "--bg-image": "radial-gradient(circle at 15% 20%, #f08a5d 0, rgba(240, 138, 93, 0.5) 22.5%, transparent 45%), radial-gradient(circle at 85% 30%, #6a2c70 0, rgba(106, 44, 112, 0.5) 25%, transparent 50%), radial-gradient(circle at 50% 95%, #2a9d8f 0, rgba(42, 157, 143, 0.5) 27.5%, transparent 55%), linear-gradient(135deg, #1b1f3a, #3b3a7a)",
+        "--bg-dim": "0.15",
+        "--fg": "#f4f6fb",
+        "--muted": "#c3c9d8",
+        "--accent": "#8fd3ff",
+        "--cue-tint": "rgba(143, 211, 255, 0.2)",
+        "--card-bg": "#1f2438",
+        "--chip-bg": "rgba(0, 0, 0, 0.25)",
+        "--card-style": "glass",
+        "--glass-blur": "16px",
+        "--glass-tint": "rgba(20, 24, 38, 0.6)",
+        "--glass-border": "rgba(255, 255, 255, 0.18)"
+      },
+      "id": "glass-copy"
+    },
+    {
+      "id": "custom-var",
+      "label": "Custom",
+      "vars": {
+        "--my-gap": "3px",
+        "--fg": "#fff"
+      },
+      "css": ".card { gap: var(--my-gap) }\n.chip {\n  font-weight: 600;\n}\n",
+      "extra": [
+        1
+      ]
+    },
+    {
+      "id": "empty",
+      "vars": {}
+    }
+  ]
+}

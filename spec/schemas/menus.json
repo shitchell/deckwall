@@ -1,0 +1,72 @@
+{
+  "$comment": "Schema for the `menus` config kind (graphical config, Phase 4): a panel of buttons, each running an action. Format: spec/schemas/README.md. The rules a menu must pass live in app/config.py (_validate_menu); how one is drawn is app/ui/js/menus.js.",
+  "type": "object",
+  "label": "Menu",
+  "fields": {
+    "id": {"type": "string", "label": "Id", "readOnly": true},
+    "title": {
+      "type": "template",
+      "label": "Title",
+      "placeholder": "none",
+      "help": "The panel heading, e.g. {{card.title}}."
+    },
+    "items": {
+      "type": "list",
+      "label": "Items",
+      "required": true,
+      "addLabel": "Add item",
+      "summary": ["label"],
+      "help": "The buttons, in order.",
+      "item": {
+        "type": "object",
+        "label": "Item",
+        "default": {"label": "", "do": "refresh"},
+        "fields": {
+          "label": {
+            "type": "template",
+            "label": "Label",
+            "required": true,
+            "help": "The button text; a template ({{card.title}}, or {{entry.name}} in a list from a source action)."
+          },
+          "do": {"type": "action", "label": "Do", "required": true},
+          "when": {
+            "type": "expr",
+            "label": "When",
+            "placeholder": "always",
+            "now": false,
+            "help": "Show the item only when this holds, in the panel's context (the card, its source, the row).",
+            "snippets": [
+              ["source.id", "the card has a source"],
+              ["card.focused", "the card is focused"],
+              ["!card.focused", "the card is not focused"],
+              ["item", "opened on a row"]
+            ]
+          },
+          "confirm": {"type": "bool", "label": "Ask first", "default": false},
+          "from": {
+            "type": "object",
+            "label": "One item per result of a source action",
+            "optional": true,
+            "addLabel": "Build items from a source action…",
+            "level": "advanced",
+            "help": "When the panel opens, the card source's action runs and this item is repeated for each result, with `entry` in its label and Do.",
+            "fields": {
+              "action": {
+                "type": "string",
+                "label": "Source action",
+                "required": true,
+                "help": "A name in the card source's actions (or its plugin's ACTIONS)."
+              },
+              "args": {
+                "type": "map",
+                "label": "Arguments",
+                "keyLabel": "Argument",
+                "value": {"type": "template", "label": "Value", "help": "A template, e.g. {{item.key}}."}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
