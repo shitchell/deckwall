@@ -546,7 +546,10 @@ test('registry.js uses no innerHTML and no Chromium>106 APIs', () => {
 });
 
 // Theme vars that no stylesheet reads with var(): the JS file that consumes each one.
-const JS_CONSUMED = { '--card-style': '../../app/ui/js/card.js' };
+const JS_CONSUMED = {
+  '--card-style': '../../app/ui/js/card.js',
+  '--todo-indent': '../../app/ui/js/views/todo.js', // a row's padding-left, set inline per depth
+};
 
 test('every theme var is consumed by var() in the CSS or by its JS consumer', () => {
   const used = new Set();

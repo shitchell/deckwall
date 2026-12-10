@@ -334,7 +334,7 @@ async function main() {
     await st.goto(base + '/settings');
     await ready(st, 'appearance');
     const rail = await st.$$eval('nav.rail a', (as) => as.map((a) => a.textContent));
-    check(rail.join(',') === 'Appearance,Dashboards,Cards,Data sources,Photos,Gestures,Nodes,Security,System',
+    check(rail.join(',') === 'Appearance,Dashboards,Cards,Data sources,Todo,Photos,Gestures,Nodes,Security,System',
       `the rail lists the registry's settings groups (${rail.join(', ')})`);
     check(!!(await st.$('section[data-section="appearance"] #appearance-themes')), 'Appearance exposes the #appearance-themes mount');
     const pageTheme = await st.evaluate(() => ({ id: document.documentElement.dataset.theme, m3: [...document.styleSheets].some((x) => /m3\.css$/.test(x.href || '')) }));

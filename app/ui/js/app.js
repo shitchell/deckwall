@@ -492,6 +492,17 @@ const actions = createActions({
   },
 });
 chrome = createChrome({ store, run: actions.run });
+// A view's own controls (the todo view's ➕ row) ask for an action with a bubbling
+// `card-action` event {do, extra?, done(ok)}: it runs in the card's context, and done()
+// hears whether it worked (failFast: a failure is toasted and rejects).
+grid.addEventListener('card-action', (e) => {
+  const d = e.detail || {};
+  const el = e.target && e.target.closest ? e.target.closest('.card[data-card]') : null;
+  const done = typeof d.done === 'function' ? d.done : () => {};
+  if (!el || d.do == null) return done(false);
+  const extra = d.extra && typeof d.extra === 'object' ? d.extra : {};
+  actions.run(d.do, cardContext(el.dataset.card, extra), { failFast: true }).then(() => done(true), () => done(false));
+});
 editMode = createEditMode({
   store,
   send: (method, path, body) => api.send(method, path, body),

@@ -58,6 +58,10 @@
   --bg-image: none;
   /* counters view: the narrowest a tile gets before the tiles wrap into another row. */
   --counter-min: 5.5em;
+  /* todo view: indent per nesting level, the provider tag's and offline rows' opacity. */
+  --todo-indent: 1.1em;
+  --todo-tag-opacity: 0.55;
+  --todo-offline-opacity: 0.45;
   --bg-size: cover;
   --bg-repeat: no-repeat;
   --bg-position: center;
@@ -642,8 +646,137 @@ body[data-focus-mode] .card.focused.magnify {
 }
 
 .view-list .empty,
+.view-todo .empty,
 .table-empty {
   color: var(--muted);
+}
+
+/* todo view (js/views/todo.js): nested rows (padding-left = --todo-indent per level, set
+   inline), done rows struck through and muted, offline rows dimmed, and the ➕ row with a
+   real <input> while the card is focused. */
+.view-todo {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.view-todo .item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  padding-top: 0.3em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.15);
+}
+
+.view-todo .text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.view-todo .done .text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.view-todo .done .check,
+.view-todo .count {
+  color: var(--muted);
+}
+
+.view-todo .count {
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.view-todo .tag {
+  font-size: 0.75em;
+  color: var(--muted);
+  opacity: var(--todo-tag-opacity);
+  white-space: nowrap;
+}
+
+.view-todo .item.offline {
+  opacity: var(--todo-offline-opacity);
+}
+
+.view-todo .add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2em 0 0.4em;
+}
+
+/* The ➕ row stays at the top of a scrolled list. It needs an opaque fill so rows don't
+   show through: the card's own fill per style; glass (see-through) gets the solid card
+   colour, its fallback. */
+.view-todo .add-row {
+  position: -webkit-sticky;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card-bg);
+}
+
+.card[data-card-style="tonal"] .view-todo .add-row {
+  background: var(--surface-2);
+}
+
+.card[data-card-style="outlined"] .view-todo .add-row {
+  background: var(--surface-1);
+}
+
+.view-todo .loading {
+  color: var(--muted);
+}
+
+.view-todo .add-input {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 2.2em;
+  padding: 0.25em 0.5em;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--card-fg);
+  font: inherit;
+}
+
+.view-todo .add-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.view-todo .add-btn {
+  flex: 0 0 auto;
+  min-width: 2.2em;
+  min-height: 2.2em;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: var(--card-fg);
+  font: inherit;
+}
+
+.view-todo .add-row.busy .add-btn,
+.view-todo .add-row.blocked .add-btn,
+.view-todo .add-row.blocked .add-input {
+  opacity: 0.5;
+}
+
+.view-todo .add-hint {
+  flex-basis: 100%;
+  font-size: 0.8em;
+  color: var(--warn);
+}
+
+.view-todo .add-hint:empty {
+  display: none;
 }
 
 .view-table,

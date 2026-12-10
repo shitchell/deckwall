@@ -561,7 +561,10 @@ class ApiTest(unittest.TestCase):
 
 
 # Theme vars that no stylesheet reads with var(): the JS file that consumes each one.
-JS_CONSUMED = {"--card-style": os.path.join("app", "ui", "js", "card.js")}
+JS_CONSUMED = {
+    "--card-style": os.path.join("app", "ui", "js", "card.js"),
+    "--todo-indent": os.path.join("app", "ui", "js", "views", "todo.js"),
+}
 
 
 class ReverseCompletenessTest(unittest.TestCase):

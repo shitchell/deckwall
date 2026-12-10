@@ -29,6 +29,10 @@
           "label": "List"
         },
         {
+          "value": "todo",
+          "label": "Todo list"
+        },
+        {
           "value": "text",
           "label": "Text"
         },
@@ -153,6 +157,10 @@
             {
               "value": "list",
               "label": "List"
+            },
+            {
+              "value": "todo",
+              "label": "Todo list"
             },
             {
               "value": "text",
@@ -475,6 +483,10 @@
               "label": "List"
             },
             {
+              "value": "todo",
+              "label": "Todo list"
+            },
+            {
               "value": "text",
               "label": "Text"
             },
@@ -750,6 +762,46 @@
           "type": "sort",
           "label": "Sort",
           "help": "Display order only; each row keeps its identity (spec/sort.md)."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
+        }
+      }
+    },
+    "options.todo": {
+      "type": "object",
+      "label": "Options",
+      "fields": {
+        "empty": {
+          "type": "string",
+          "label": "When empty",
+          "placeholder": "Nothing to do",
+          "help": "Text shown instead when there are no items."
+        },
+        "tags": {
+          "type": "select",
+          "label": "Provider tags",
+          "default": "auto",
+          "options": [
+            {
+              "value": "auto",
+              "label": "When the list merges providers"
+            },
+            {
+              "value": true,
+              "label": "Always"
+            },
+            {
+              "value": false,
+              "label": "Never"
+            }
+          ],
+          "help": "A faint tag on each row naming the node (or provider) the item lives on."
         },
         "clock": {
           "type": "ref",
