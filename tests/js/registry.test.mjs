@@ -107,7 +107,7 @@ test('a rule or json entry\'s schema names a type the schema form renders (twin 
 
 test('roles: what a satellite uses (twin of app/registry.py lint and roles())', () => {
   const sat = R.entries('settings', { role: 'satellite' }).map((e) => e.name);
-  assert.deepEqual(sat, ['sourceTimeout', 'node.name', 'discovery.enabled', 'discovery.port', 'discovery.every',
+  assert.deepEqual(sat, ['sourceTimeout', 'todo.providers', 'todo.archiveAfter', 'node.name', 'discovery.enabled', 'discovery.port', 'discovery.every',
     'open.command', 'server.port', 'server.maxBodyMB', 'server.allowedHosts', 'update.mode', 'update.every', 'update.prerelease']);
   assert.deepEqual(R.roles(R.get('theme')), ['home']);
   assert.equal(R.entries('settings', { role: 'home' }).length, R.entries('settings').length);

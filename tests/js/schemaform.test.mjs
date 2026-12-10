@@ -256,6 +256,20 @@ test('unknown keys survive edits and are editable under "Other fields"', () => {
   assert.deepEqual(form.value(), { kind: 'http', request: { url: 'v', proxy: 'p' }, extra: { a: 2 } });
 });
 
+test('todo.providers: a plugin provider\'s own keys survive in a map value', () => {
+  // The registry's todo.providers schema (a map of {kind, path}); a plugin provider
+  // takes keys the form doesn't know (plan 2026-12-09-todo, Task 11).
+  const reg = JSON.parse(readFileSync(new URL('../../spec/registry.json', import.meta.url), 'utf8'));
+  const schema = reg.settings['todo.providers'].schema;
+  const value = { text: { kind: 'text', path: '~/todo.md' }, jira: { kind: 'jira-todo', jql: 'assignee = me' } };
+  const { root, form } = make(schema, value);
+  setText(byPath(root, 'text.path'), 'todo.md');
+  assert.deepEqual(form.value(), { text: { kind: 'text', path: 'todo.md' }, jira: { kind: 'jira-todo', jql: 'assignee = me' } });
+  const others = walk(root, (e) => e.classList?.contains('sf-other'));
+  assert.equal(others.length, 1); // only the jira row has unknown keys
+  assert.deepEqual(JSON.parse(q(others[0], 'textarea').value), { jql: 'assignee = me' });
+});
+
 test('a value that does not fit its leaf is shown as JSON and kept', () => {
   const schema = { type: 'object', fields: { cmd: { type: 'string', label: 'Command' } } };
   const { root, form, last } = make(schema, { cmd: ['ls', '-l'] });
@@ -281,6 +295,13 @@ const PLUGINS = [
   { kind: 'echo', options: { q: { type: 'string', label: 'Query', default: 'all' }, n: { type: 'number', label: 'Max', min: 1, max: 10, default: 5 }, on: { type: 'bool', label: 'On' }, what: { type: 'select', label: 'What', default: 'a', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] }, tags: { type: 'list', label: 'Tags' }, deep: { type: 'string', label: 'Deep', level: 'advanced' } }, error: null },
   { kind: 'bare', options: {}, error: null },
 ];
+
+test('plugin source: a provider-only plugin (kind null, a todo PROVIDER) is not a source plugin choice', () => {
+  const withProvider = [...PLUGINS, { kind: null, provider: 'jira-todo', options: {}, actions: [], file: '/p/jira.py', error: null }];
+  const { root } = make(SRC, { kind: 'plugin' }, { nodes: [], plugins: () => withProvider });
+  const pick = q(byPath(root, 'plugin'), '.field-select');
+  assert.deepEqual([...pick.childNodes].map((o) => o.value), ['', 'echo', 'bare']);
+});
 
 test('plugin source: the picked plugin\'s OPTIONS become fields; the node picker lists paired nodes', () => {
   const calls = [];

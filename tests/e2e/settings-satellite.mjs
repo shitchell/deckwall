@@ -19,6 +19,8 @@
 //   4. a satellite setting (server.allowedHosts, a list) saved with its own Save: the
 //      satellite's settings have it, the home's don't; home-only settings aren't shown;
 //      its recent changes list it;
+//   4b. a satellite todo provider added in its Todo group (the map form), saved: the
+//      satellite's settings and GET /api/todo/providers have it, the home's don't;
 //   5. a satellite secret set: the satellite has it (names only), the home doesn't;
 //   5b. a satellite webhook built with the form (System -> Advanced -> Webhooks: the
 //      satellite's own schema, its `when` snippets), saved: the satellite's file has it,
@@ -230,6 +232,7 @@ async function main() {
       // Each build starts from the same satellite state.
       await satApi('DELETE', '/api/config/sources/jobs');
       await satApi('PATCH', '/api/config/settings', { server: { allowedHosts: null } });
+      await satApi('PATCH', '/api/config/settings', { todo: { providers: null } });
       await satApi('DELETE', '/api/secrets/sat_tok');
       await satApi('DELETE', '/api/config/webhooks/notify');
 
@@ -266,7 +269,7 @@ async function main() {
       check(/Editing satellite sat/.test(banner) && /deckwall \d/.test(banner), `the banner names the satellite and its version (${banner.slice(0, 80)})`);
       check(/^#node=sat/.test(await page.evaluate(() => location.hash)), 'the selection is in the URL hash');
       const groups = await visibleGroups();
-      check(same(groups, ['Data sources', 'Nodes', 'Security', 'System']), `only the satellite's groups show (${groups})`);
+      check(same(groups, ['Data sources', 'Todo', 'Nodes', 'Security', 'System']), `only the satellite's groups show (${groups})`);
       await hideFlash();
       await page.screenshot({ path: path.join(OUT, `settings-satellite-desktop-${name}.png`) });
 
@@ -333,6 +336,24 @@ async function main() {
       await waitFor('the change listed', async () => /a settings change/.test(await page.textContent('[data-panel="backups"]'))).catch(() => {});
       check(/a settings change/.test(await page.textContent('[data-panel="backups"]')), "the satellite's recent changes list it");
 
+      // 4b. The satellite's todo providers (its own Todo group), built with the map form.
+      await page.goto(`${base}/settings#node=sat/todo`);
+      await page.reload();
+      const TP = setting('todo.providers');
+      await page.waitForSelector(TP);
+      check((await visibleGroups()).includes('Todo'), 'the satellite shows its Todo group');
+      await page.fill(`${TP} input.sf-new-key`, 'text');
+      await page.click(`${TP} button.sf-add`);
+      await page.fill(`${TP} .field[data-path="value.text.kind"] input`, 'text');
+      await page.fill(`${TP} .field[data-path="value.text.path"] input`, '~/todo.md');
+      await page.press(`${TP} .field[data-path="value.text.path"] input`, 'Tab');
+      await page.click(`${TP} .setting-save`);
+      const satTodo = () => readJSON(satFile('settings.json'))?.todo?.providers;
+      await waitFor('todo.providers saved', async () => same(satTodo(), { text: { kind: 'text', path: '~/todo.md' } })).catch(() => {});
+      check(same(satTodo(), { text: { kind: 'text', path: '~/todo.md' } }), `todo.providers saves in the satellite's settings (${JSON.stringify(satTodo())})`);
+      check(same((await api('GET', '/api/config/settings')).body.effective.todo.providers, {}), "the home's todo providers don't change");
+      check(same((await satApi('GET', '/api/todo/providers')).body?.providers?.map?.((p) => p.name), ['text']), 'the satellite serves the new provider');
+
       // 5. A satellite secret.
       await page.goto(`${base}/settings#node=sat/secrets`);
       await page.reload();
@@ -385,8 +406,8 @@ async function main() {
       await page.click('.node-ask .ask-discard');
       await page.waitForSelector('.node-banner[hidden]', { state: 'attached' });
       check(readJSON(satFile('sources', 'jobs.json'))?.options?.q === 'edited', 'the discarded edit was not saved');
-      await waitFor('all groups', async () => (await visibleGroups()).length === 9).catch(() => {});
-      check((await visibleGroups()).length === 9 && await page.inputValue('.node-select') === '', 'back on this node, every group shows');
+      await waitFor('all groups', async () => (await visibleGroups()).length === 10).catch(() => {});
+      check((await visibleGroups()).length === 10 && await page.inputValue('.node-select') === '', 'back on this node, every group shows');
 
       // 7. The K88's portrait width.
       await page.setViewportSize({ width: 601, height: 962 });

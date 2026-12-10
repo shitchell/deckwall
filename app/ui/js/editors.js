@@ -675,7 +675,7 @@ export const STRING_ACTIONS = [
 const DASHBOARD_MORE = [{ value: 'next', label: 'Next' }, { value: 'prev', label: 'Previous' }, { value: 'auto', label: 'Back to the rules (auto)' }];
 
 export const OBJECT_ACTIONS = {
-  menu: { label: 'Open a menu', blank: { menu: 'global' }, fields: { menu: { type: 'menu', label: 'Menu', required: true, keep: true, more: [{ value: 'global', label: 'The drawer (global)' }, { value: 'card', label: 'The card sheet (card)' }] } } },
+  menu: { label: 'Open a menu', blank: { menu: 'global' }, fields: { menu: { type: 'menu', label: 'Menu', required: true, keep: true, more: [{ value: 'global', label: 'The drawer (global)' }, { value: 'card', label: 'The card sheet (card)' }, { value: 'todo-item', label: 'A todo row (todo-item)' }] } } },
   edit: { label: 'Edit mode (a card or the layout)', blank: { edit: 'card' }, fields: { edit: { type: 'select', label: 'Edit', default: 'card', options: [{ value: 'card', label: "The card's place" }, { value: 'layout', label: 'The dashboard layout' }] } } },
   dashboard: { label: 'Switch dashboard', blank: { dashboard: 'next' }, fields: { dashboard: { type: 'dashboard', label: 'Dashboard', required: true, keep: true, more: DASHBOARD_MORE } } },
   theme: { label: 'Apply a theme', blank: { theme: '' }, fields: { theme: { type: 'theme', label: 'Theme', required: true, keep: true } } },
@@ -703,6 +703,13 @@ export const OBJECT_ACTIONS = {
   },
   toggle: { label: 'Flip a ui key', blank: { toggle: '' }, fields: { toggle: { type: 'string', label: 'ui key', required: true, keep: true } } },
   toast: { label: 'Show a toast', blank: { toast: '' }, fields: { toast: { type: 'template', label: 'Text', required: true, keep: true } } },
+  input: {
+    label: 'Ask for text, then…', blank: { input: '', then: { toast: '{{input}}' } },
+    fields: {
+      input: { type: 'template', label: 'Question', required: true, keep: true, placeholder: 'Add an item', help: 'Shown above a text field. Or an object {label, placeholder, value} (edit as JSON).' },
+      then: { type: 'action', label: 'Then', required: true, help: 'Runs with the typed text as {{input}}. Cancel or empty text runs nothing.' },
+    },
+  },
   js: { label: 'Run JavaScript (settings gestures only)', blank: { js: '' }, fields: { js: { type: 'code', label: 'Code', required: true, keep: true, help: 'Gets app (get, set, run, api) and ctx. Runs only from settings.gestures.' } } },
 };
 

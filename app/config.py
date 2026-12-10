@@ -178,6 +178,10 @@ DEFAULT_SETTINGS = {
         "every": "6h",
         "prerelease": False,
     },
+    # This node's todo providers (app/todo/service.py): name -> {"kind": ..., ...}; a
+    # text provider's relative "path" is under the data dir. archiveAfter: how long a
+    # finished top-level tree stays before it is archived (or hidden).
+    "todo": {"providers": {}, "archiveAfter": "24h"},
 }
 
 

@@ -469,6 +469,24 @@ test('cardRulesFor: card and row rules from the effective card (focused overlay)
   assert.deepEqual(cardRulesFor(undefined, true, true), { cardRules: [], itemRules: [] });
 });
 
+test('cardRulesFor: a view\'s default row rules (ITEM_ON) come first, so a card\'s items.on wins', () => {
+  const viewRules = [
+    { gesture: 'tap', when: 'card.focused && item', do: { action: 'toggle' } },
+    { gesture: 'longpress', when: 'card.focused && item', do: { menu: 'todo-item' } },
+  ];
+  const card = { id: 't', view: 'todo', items: { on: [{ gesture: 'tap', do: 'expand' }] } };
+  assert.deepEqual(cardRulesFor(card, true, true, viewRules).itemRules, [...viewRules, ...card.items.on]);
+  assert.deepEqual(cardRulesFor(card, true, false, viewRules).itemRules, [], 'no row: no view row rules either');
+  assert.deepEqual(cardRulesFor({ id: 'u', view: 'todo' }, true, true, viewRules).itemRules, viewRules);
+  const g = { type: 'tap', zones: ['card'] };
+  const ctx = { card: { id: 't', focused: true }, item: { id: 'a' } };
+  const pick = (c) => dispatch(g, { ...cardRulesFor(c, true, true, viewRules), globalRules: [], ctx });
+  assert.deepEqual(pick(card), { do: 'expand', trusted: false }, "the card's rule wins (last match)");
+  assert.deepEqual(pick({ id: 'u', view: 'todo' }), { do: { action: 'toggle' }, trusted: false }, "else the view's");
+  const lp = dispatch({ type: 'longpress', zones: ['card'] }, { ...cardRulesFor(card, true, true, viewRules), globalRules: [], ctx });
+  assert.deepEqual(lp, { do: { menu: 'todo-item' }, trusted: false }, 'other gestures still reach the view rules');
+});
+
 test('columnAction: a tap on a row\'s action button -> that column\'s `do`; elsewhere undefined', () => {
   const doc = installFakeDOM();
   const table = doc.createElement('table');

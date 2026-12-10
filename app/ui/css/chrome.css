@@ -177,6 +177,28 @@ body.chrome-focused .chrome-edge {
   margin-top: 8px;
 }
 
+/* The `input` action: a line of text in the sheet (chrome.ask). */
+.chrome-ask {
+  padding: 4px 16px 12px;
+}
+
+.chrome-ask-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--outline);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+}
+
+.chrome-ask-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .chrome-drawer-head {
   padding: 12px 16px 8px;
 }

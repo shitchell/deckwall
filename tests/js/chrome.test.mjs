@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   showDeadline, formatCountdown, menuItems, toastText, msUntilMidnight, drawerModel, themeSwatch,
-  focusCss, createMenuState, themePickNeedsConfirm,
+  focusCss, createMenuState, themePickNeedsConfirm, createChrome, builtinMenu,
 } from '../../app/ui/js/chrome.js';
+import { expandMenu } from '../../app/ui/js/menus.js';
+import { installFakeDOM } from './fakedom.mjs';
 
 test('showDeadline: pinned, expires, at+ttl, receive time + ttl, default ttl', () => {
   assert.equal(showDeadline({ pin: true, ttl: '5m' }, 1000, '15m'), null);
@@ -276,4 +278,118 @@ test('dashboardSwitchToast: per settings.screen.dashboardSwitchToast (all / manu
   assert.equal(t('all', null, 'work', true), null, 'not on first load');
   assert.equal(t('all', 'work', 'work', true), null, 'not when unchanged');
   assert.equal(t(undefined, 'main', 'work', false), 'Work', 'default all');
+});
+
+// ------------------------------------------------------------------ ask (the input action)
+
+/** createChrome on the fake DOM, with working events, focus and a fake history. */
+function mountChrome(config = { settings: {} }) {
+  const doc = installFakeDOM();
+  doc.head = doc.createElement('head');
+  doc.addEventListener = () => {};
+  doc.activeElement = null;
+  globalThis.requestAnimationFrame = (f) => setTimeout(f, 0);
+  const proto = Object.getPrototypeOf(doc.createElement('div'));
+  proto.addEventListener = function (type, fn) { ((this._listeners ??= {})[type] ??= []).push(fn); };
+  proto.dispatchEvent = function (ev) { for (const fn of this._listeners?.[ev.type] || []) fn(ev); return true; };
+  proto.focus = function () { doc.activeElement = this; };
+  proto.blur = function () { if (doc.activeElement === this) doc.activeElement = null; };
+  proto.contains = function (n) { for (let e = n; e; e = e.parentNode) if (e === this) return true; return false; };
+  const history = fakeHistory();
+  const state = { config };
+  const store = { get: (p) => p.split('.').reduce((o, k) => o?.[k], state), context: () => ({}), subscribe: () => {}, set: () => {} };
+  const chrome = createChrome({ store, run: () => {}, win: { history, location: {} } });
+  history.onpop = () => chrome.closeMenu();
+  const sheet = doc.body.children.find((e) => e.dataset.chrome === 'sheet');
+  return { doc, chrome, history, sheet };
+}
+const ev = (type, extra = {}) => ({ type, preventDefault() {}, stopPropagation() {}, ...extra });
+
+test('ask: a sheet with a real input (label as text, focused); Enter resolves the text', async () => {
+  const { doc, chrome, history, sheet } = mountChrome();
+  const p = chrome.ask({ label: '<b>Add</b> a sub-item', placeholder: 'milk', value: 'pre' });
+  const input = sheet.querySelector('.chrome-ask-input');
+  assert.ok(input && input.tagName === 'INPUT' && input.type === 'text');
+  assert.equal(sheet.querySelector('.chrome-sheet-title').textContent, '<b>Add</b> a sub-item');
+  assert.equal(sheet.querySelectorAll('b').length, 0, 'the label is text, not markup');
+  assert.equal(input.placeholder, 'milk');
+  assert.equal(input.value, 'pre');
+  assert.equal(doc.activeElement, input, 'focused, so the keyboard opens');
+  assert.ok(sheet.classList.contains('open'));
+  assert.deepEqual(history.state, { menu: 'ask' }, 'its own history entry: Back cancels');
+  input.value = 'eggs';
+  input.dispatchEvent(ev('keydown', { key: 'Enter' }));
+  assert.equal(await p, 'eggs');
+  assert.ok(!sheet.classList.contains('open'));
+});
+
+test('ask: OK resolves the text; Cancel and Back resolve null', async () => {
+  const { chrome, history, sheet } = mountChrome();
+  let p = chrome.ask({ label: 'Add' });
+  sheet.querySelector('.chrome-ask-input').value = 'bread';
+  sheet.querySelector('.chrome-ask-ok').dispatchEvent(ev('click'));
+  assert.equal(await p, 'bread');
+  history.deliver();
+
+  p = chrome.ask({ label: 'Add' });
+  sheet.querySelector('.chrome-ask-input').value = 'typed';
+  sheet.querySelector('.chrome-ask-cancel').dispatchEvent(ev('click'));
+  assert.equal(await p, null);
+  history.deliver();
+
+  p = chrome.ask({ label: 'Add' });
+  history.userBack();
+  assert.equal(await p, null);
+  assert.ok(!sheet.classList.contains('open'));
+});
+
+test('ask: a second ask (or another menu) cancels the open one', async () => {
+  const { chrome, sheet } = mountChrome();
+  const first = chrome.ask({ label: 'one' });
+  const second = chrome.ask({ label: 'two' });
+  assert.equal(await first, null);
+  assert.equal(sheet.querySelector('.chrome-sheet-title').textContent, 'two');
+  sheet.querySelector('.chrome-ask-input').value = 'x';
+  sheet.querySelector('.chrome-ask-ok').dispatchEvent(ev('click'));
+  assert.equal(await second, 'x');
+});
+
+// ------------------------------------------------------------------ built-in todo-item menu
+
+const todoItem = (over = {}) => ({ id: 'a1', text: 'Move house', provider: 'libre:text', can_add: true, can_remove: true, offline: false, url: null, ...over });
+const labels = (item) => expandMenu(builtinMenu('todo-item'), { card: { id: 't', focused: true }, item }).entries.map((e) => e.label);
+
+test('builtinMenu: todo-item offers Add sub-item / Remove by capability, Open with a url', () => {
+  assert.deepEqual(labels(todoItem()), ['Add sub-item', 'Remove']);
+  assert.deepEqual(labels(todoItem({ url: 'https://x.test/1' })), ['Add sub-item', 'Open', 'Remove']);
+  assert.deepEqual(labels(todoItem({ can_add: false })), ['Remove']);
+  assert.deepEqual(labels(todoItem({ can_remove: false })), ['Add sub-item']);
+  assert.deepEqual(labels(todoItem({ offline: true, url: 'https://x.test/1' })), ['Open'], 'offline: nothing that writes');
+  assert.equal(builtinMenu('nope'), null);
+  assert.equal(builtinMenu('card'), null, 'the card sheet has its own built-in (menuItems)');
+});
+
+test('builtinMenu: todo-item entries route to the item\'s provider; Remove confirms; Add asks', () => {
+  const { entries } = expandMenu(builtinMenu('todo-item'), { item: todoItem({ url: 'https://x.test/1' }) });
+  const by = Object.fromEntries(entries.map((e) => [e.label, e]));
+  assert.deepEqual(by.Remove.do, { action: 'remove', args: { provider: '{{item.provider}}', id: '{{item.id}}' } });
+  assert.equal(by.Remove.confirm, true);
+  assert.ok(!by['Add sub-item'].confirm);
+  assert.deepEqual(by['Add sub-item'].do.then, { action: 'add', args: { provider: '{{item.provider}}', parent: '{{item.id}}', text: '{{input}}' } });
+  assert.equal(typeof by['Add sub-item'].do.input, 'string');
+  assert.deepEqual(by.Open.do, { open: '{{item.url}}' });
+});
+
+test('openMenu("todo-item") without a menus/todo-item config shows the built-in; a config wins', () => {
+  const { chrome, sheet, doc } = mountChrome();
+  const ctx = { card: { id: 't', focused: true }, item: todoItem() };
+  chrome.openMenu('todo-item', ctx);
+  assert.ok(sheet.classList.contains('open'));
+  const texts = () => sheet.querySelectorAll('button').map((b) => b.textContent);
+  assert.deepEqual(texts(), ['Add sub-item', 'Remove']);
+  assert.equal(sheet.querySelector('.chrome-sheet-title').textContent, 'Move house');
+  assert.ok(doc.body.children.length > 0);
+  const own = mountChrome({ settings: {}, menus: { 'todo-item': { items: [{ label: 'Mine', do: 'refresh' }] } } });
+  own.chrome.openMenu('todo-item', ctx);
+  assert.deepEqual(own.sheet.querySelectorAll('button').map((b) => b.textContent), ['Mine']);
 });

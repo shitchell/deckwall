@@ -77,6 +77,38 @@ export function menuItems(kind, ctx, config = {}, now = new Date()) {
   return items;
 }
 
+// Built-in menu definitions (config kind `menus` shape; menus.js expandMenu), used when
+// config.menus has no entry of that id. The card sheet's built-in is menuItems above.
+const BUILTIN_MENUS = {
+  // A todo row's long-press (views/todo.js ITEM_ON): what its provider supports, never
+  // a write while its node is offline. Each action names the row's provider.
+  'todo-item': {
+    title: '{{item.text}}',
+    items: [
+      {
+        label: 'Add sub-item',
+        when: 'item.can_add && !item.offline',
+        do: {
+          input: 'Add a sub-item to {{item.text}}',
+          then: { action: 'add', args: { provider: '{{item.provider}}', parent: '{{item.id}}', text: '{{input}}' } },
+        },
+      },
+      { label: 'Open', when: 'item.url', do: { open: '{{item.url}}' } },
+      {
+        label: 'Remove',
+        when: 'item.can_remove && !item.offline',
+        confirm: true,
+        do: { action: 'remove', args: { provider: '{{item.provider}}', id: '{{item.id}}' } },
+      },
+    ],
+  },
+};
+
+/** A built-in menu definition by id (a fresh copy), or null. */
+export function builtinMenu(id) {
+  return Object.prototype.hasOwnProperty.call(BUILTIN_MENUS, id) ? JSON.parse(JSON.stringify(BUILTIN_MENUS[id])) : null;
+}
+
 const SWATCH_DEFAULT = { bg: '#0f1420', card: '#1a2130', accent: '#5aa9ff' };
 // Only plain colour values reach a swatch (no url(), var() or expressions).
 const COLORISH = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d\s.,%/]+\)|[a-z]+)$/i;
@@ -322,8 +354,8 @@ function dragToClose(sources, panel, axis, sign, onClose) {
 const SHOW_CARD = { id: 'show', view: 'text', options: {} };
 
 /**
- * createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), closeMenu() -> consumed Back,
- *   openPage(url), closePage() -> consumed Back}.
+ * createChrome({store, run}) -> {toast(text, {key}?), openMenu(kind, ctx), ask(spec) -> text | null,
+ *   closeMenu() -> consumed Back, openPage(url), closePage() -> consumed Back}.
  * openMenu kind: 'global' = the drawer; anything else is a menu id (config.menus) shown
  * in the bottom sheet ('card' = the card sheet, built in when there is no menus/card).
  */
@@ -438,7 +470,8 @@ export function createChrome({ store, run, win = window }) {
 
   // ---- drawer + sheet ----
 
-  const panels = { global: drawer, card: sheet };
+  // 'ask' (the `input` action's text field) shares the sheet with the card menus.
+  const panels = { global: drawer, card: sheet, ask: sheet };
   let drawerKey = '';
   let statusKey = '';
   let pendingTheme = null; // a quick-pick waiting for "replace your theme rules?"
@@ -453,10 +486,12 @@ export function createChrome({ store, run, win = window }) {
       scrim.classList.add('open');
       const active = document.activeElement;
       if (active && !drawer.contains(active) && !sheet.contains(active)) lastFocus = active;
-      p.focus({ preventScroll: true });
+      // An ask focuses its text field (the keyboard opens), even when the open waited for a pop.
+      ((kind === 'ask' && sheet.querySelector('.chrome-ask-input')) || p).focus({ preventScroll: true });
     },
     hide(kind) {
       const p = panels[kind];
+      if (kind === 'ask') settleAsk(null); // Back, the scrim, Escape or another menu: Cancel
       p.classList.remove('open');
       p.setAttribute('aria-hidden', 'true');
       if (kind === 'global' && pendingTheme !== null) {
@@ -508,6 +543,60 @@ export function createChrome({ store, run, win = window }) {
       return;
     }
     run({ theme: id }, store.context());
+  }
+
+  // ---- ask: a line of text in the sheet (the `input` action; actions.js) ----
+
+  let asking = null; // the open ask's resolve
+
+  function settleAsk(value) {
+    const resolve = asking;
+    asking = null;
+    if (resolve) resolve(value);
+  }
+
+  /**
+   * ask({label, placeholder, value}) -> Promise<string | null>: the sheet with a real
+   * <input> (so the on-screen keyboard opens), OK and Cancel. Enter or OK resolves the
+   * text as typed; Cancel, Back, the scrim, Escape or another menu (or ask) resolves null.
+   */
+  function ask(spec = {}) {
+    const s = spec && typeof spec === 'object' ? spec : { label: spec };
+    settleAsk(null);
+    sheetSeq += 1; // a pending `from` list must not redraw over it
+    const label = String(s.label ?? '');
+    sheetTitle.textContent = label;
+    const input = el('input', 'chrome-ask-input shape-s');
+    input.type = 'text';
+    input.setAttribute('enterkeyhint', 'done');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('aria-label', label || 'Text');
+    if (s.placeholder) input.placeholder = String(s.placeholder);
+    input.value = s.value == null ? '' : String(s.value);
+    const cancel = button('btn chrome-ask-cancel', 'Cancel');
+    const ok = button('btn btn-filled chrome-ask-ok', 'OK');
+    const row = el('div', 'chrome-confirm-actions');
+    row.append(cancel, ok);
+    const box = el('div', 'chrome-ask');
+    box.append(input, row);
+    sheetItems.replaceChildren(box);
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        if (asking !== resolve) return;
+        settleAsk(value);
+        menus.close();
+      };
+      ok.addEventListener('click', () => finish(input.value));
+      cancel.addEventListener('click', () => finish(null));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(input.value);
+        }
+      });
+      menus.open('ask', store.context());
+      asking = resolve; // after open: replacing a sheet menu must not cancel this ask
+    });
   }
 
   /** Choose an item: close the menu, then run its action once Back history settles. */
@@ -695,6 +784,8 @@ export function createChrome({ store, run, win = window }) {
       renderMenuSheet(id, def, c);
     } else if (id === 'card') {
       renderBuiltinSheet(c);
+    } else if (builtinMenu(id)) {
+      renderMenuSheet(id, builtinMenu(id), c);
     } else {
       toast(`no menu "${id}"`);
       return;
@@ -880,6 +971,7 @@ export function createChrome({ store, run, win = window }) {
   return {
     toast,
     openMenu,
+    ask,
     /** Back (popstate): true when chrome consumed it (closed a menu, or our own pop). */
     closeMenu: () => menus.back(),
     /** Show `url` (http(s), already checked by actions.open) in the page overlay. */

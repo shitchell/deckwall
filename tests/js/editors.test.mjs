@@ -286,7 +286,9 @@ test('action: every form in docs/config.md round-trips untouched', () => {
     { menu: 'global' }, { edit: 'card' }, { dashboard: 'next' }, { theme: 'day' },
     { action: 'toggle', args: { id: '{{item.id}}' }, toast: 'Done {{item.text}}' },
     { open: 'https://x.test/{{item.key}}', in: 'local' }, { set: { quiet: true }, for: '5s' }, { toggle: 'celsius' },
-    { toast: 'hi' }, { js: 'app.set("ui.x", 1)' }, ['refresh', { toast: 'refreshed' }], { weird: 1 }];
+    { toast: 'hi' }, { js: 'app.set("ui.x", 1)' }, ['refresh', { toast: 'refreshed' }], { weird: 1 },
+    { input: 'Add', then: { action: 'add', args: { text: '{{input}}' } } },
+    { input: { label: 'Add', placeholder: 'milk' }, then: { toast: '{{input}}' } }];
   for (const v of shapes) {
     const { form, root } = make(ACTION, { do: v }, { menus: [], dashboards: [], themes: [] });
     assert.deepEqual(form.value(), { do: v }, JSON.stringify(v));
@@ -334,6 +336,21 @@ test('action: actionKind / switchAction', () => {
   assert.deepEqual(E.switchAction('focus', '__list__'), ['focus']);
   assert.deepEqual(E.switchAction('focus', 'set'), { set: {} });
   assert.equal(E.switchAction({ menu: 'x' }, 'reload'), 'reload');
+});
+
+test('action: the menu picker offers the built-in menus (global, card, todo-item)', () => {
+  assert.deepEqual(E.OBJECT_ACTIONS.menu.fields.menu.more.map((o) => o.value), ['global', 'card', 'todo-item']);
+});
+
+test('action: input asks, then runs a nested action', () => {
+  assert.equal(E.actionKind({ input: 'Add', then: 'refresh' }), 'input');
+  const { root, last } = make(ACTION, { do: 'focus' }, { menus: [], dashboards: [], themes: [] });
+  pick(all(root, 'sf-kind')[0], 'input');
+  assert.deepEqual(last().do, { input: '', then: { toast: '{{input}}' } });
+  type(field(root, 'do.input'), 'Add an item');
+  assert.deepEqual(last().do, { input: 'Add an item', then: { toast: '{{input}}' } });
+  pick(all(root, 'sf-kind')[1], 'action');
+  assert.deepEqual(last().do.then, { action: '' });
 });
 
 test('action: the editor knows every action actions.js runs', () => {

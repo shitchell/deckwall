@@ -963,6 +963,20 @@ async function backupsPanel(sec) {
       : h('p', { class: 'hint', text: 'No changes to undo.' }));
 }
 
+/**
+ * A plugin's heading in the plugins panel (pure): its source KIND, its todo PROVIDER
+ * kind (a provider-only plugin lists with `kind: null`), both, or, for one that failed
+ * to load, its file name.
+ */
+export function pluginTitle(p) {
+  const kind = p?.kind || null;
+  const provider = p?.provider || null;
+  if (kind && provider) return `${kind}, todo provider ${provider}`;
+  if (kind) return kind;
+  if (provider) return `${provider} (todo provider)`;
+  return String(p?.file || '?').split('/').pop();
+}
+
 async function pluginsPanel(sec) {
   const plugins = await apiGet(at('/api/plugins'));
   sec.append(h('h3', { text: 'Plugins' }));
@@ -970,7 +984,7 @@ async function pluginsPanel(sec) {
   for (const p of plugins) {
     const opts = Object.entries(p.options || {});
     sec.append(h('div', { class: 'plugin' },
-      h('h4', {}, h('code', { text: p.kind }), p.file ? h('span', { class: 'hint', text: `  ${p.file}` }) : null),
+      h('h4', {}, h('code', { text: pluginTitle(p) }), p.file ? h('span', { class: 'hint', text: `  ${p.file}` }) : null),
       p.error ? h('div', { class: 'errors' }, h('pre', { text: p.error })) : null,
       opts.length
         ? table(['option', 'type', 'default', 'label'], opts.map(([k, o]) => [k, o?.type ?? '', JSON.stringify(o?.default ?? null), o?.label ?? '']))
@@ -1075,6 +1089,7 @@ export const PANELS = {
   Dashboards: { basic: [], advanced: ['dashboards'] },
   Cards: { basic: [], advanced: ['cards', 'menus'] },
   'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
+  Todo: { basic: [], advanced: [] },
   Nodes: { basic: ['paired'], advanced: ['discovery'] },
   Security: { basic: ['pin'], advanced: ['tokens', 'secrets'] },
   System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'webhooks', 'logs', 'plugins'] },
@@ -1090,6 +1105,7 @@ const ALIASES = { auth: 'pin', nodes: 'paired' }; // v0 section names
  */
 export const SATELLITE_PANELS = {
   'Data sources': { basic: ['sourceList'], advanced: ['sources'] },
+  Todo: { basic: [], advanced: [] }, // per-node providers (todo.providers)
   Nodes: { basic: [], advanced: [] },
   Security: { basic: [], advanced: ['secrets'] },
   System: { basic: ['health', 'backups', 'update'], advanced: ['settings', 'webhooks', 'plugins'] },

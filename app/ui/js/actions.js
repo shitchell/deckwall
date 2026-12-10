@@ -9,7 +9,8 @@
 // `result` (a menu's `from` list); `open` to true when the URL was sent or shown, false
 // when not. `fallback: false` keeps a failed send to a node from opening the local
 // viewer. `js` actions run only when `trusted` (the rule came from settings), never from
-// cards or show payloads.
+// cards or show payloads. `{input, then}` asks for text (chrome.ask) and runs `then`
+// with {{input}}.
 import { render_obj, render } from './template.js';
 import { neighbourDashboard } from './pager.js';
 import { msUntilMidnight } from './chrome.js';
@@ -118,6 +119,29 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
   }
 
   /**
+   * A todo source's toggle (its value is {items: [...]}): flip only the tapped row, found
+   * by `args.key`, else `args.provider` + `args.id` (ids are unique only within a
+   * provider). Cascades come with the refresh after the action.
+   */
+  function optimisticTodoToggle(srcId, args) {
+    const path = `values.${srcId}`;
+    const entry = store.get(path);
+    const items = isObj(entry) && isObj(entry.value) && Array.isArray(entry.value.items) ? entry.value.items : null;
+    if (!items) return null;
+    let match;
+    if (args.key != null) match = (it) => String(it.key) === String(args.key);
+    else if (args.provider != null && args.id != null) {
+      match = (it) => String(it.provider) === String(args.provider) && String(it.id) === String(args.id);
+    } else return null;
+    const i = items.findIndex((it) => isObj(it) && match(it));
+    if (i < 0) return null;
+    const next = items.slice();
+    next[i] = { ...next[i], done: !next[i].done };
+    store.set(path, { ...entry, value: { ...entry.value, items: next } });
+    return { path, prev: entry, next: store.get(path) };
+  }
+
+  /**
    * {action, args?, toast?}: POST the context source's action. `toast` (a template,
    * rendered against ctx) is shown only when the action succeeded.
    */
@@ -132,7 +156,9 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     }
     const args = isObj(a.args) ? render_obj(a.args, ctx) : {};
     const spec = store.get(`config.sources.${srcId}.actions.${a.action}`);
-    const undo = isObj(spec) && spec.builtin === 'checklist.toggle' ? optimisticToggle(srcId, args) : null;
+    let undo = null;
+    if (isObj(spec) && spec.builtin === 'checklist.toggle') undo = optimisticToggle(srcId, args);
+    else if (a.action === 'toggle' && store.get(`config.sources.${srcId}.kind`) === 'todo') undo = optimisticTodoToggle(srcId, args);
     try {
       const res = await api.send('POST', `/api/sources/${enc(srcId)}/actions/${enc(a.action)}`, {
         args,
@@ -297,6 +323,23 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
     return new Function('app', 'ctx', String(code))(helper, ctx);
   }
 
+  /**
+   * {"input": LABEL | {label, placeholder?, value?}, "then": ACTION}: ask for a line of
+   * text (chrome.ask, a sheet with a real <input>), then run `then` with the context plus
+   * `input` (the trimmed text), so its templates use {{input}}. Label, placeholder and
+   * value are templates. Cancel or empty text runs nothing.
+   */
+  async function askThen(action, ctx, opts) {
+    const spec = isObj(action.input) ? action.input : { label: action.input };
+    const text = await chrome.ask({
+      label: render(spec.label ?? '', ctx),
+      placeholder: render(spec.placeholder ?? '', ctx),
+      value: render(spec.value ?? '', ctx),
+    });
+    if (typeof text !== 'string' || !text.trim()) return undefined;
+    return run(action.then, { ...ctx, input: text.trim() }, opts);
+  }
+
   async function run(action, ctx = store.context(), opts = {}) {
     const trusted = isObj(opts) && has(opts, 'trusted') && opts.trusted === true;
     const throwErrors = isObj(opts) && opts.throwErrors === true;
@@ -346,6 +389,7 @@ export function createActions({ store, api, chrome, edit = null, win = globalThi
         return store.set(p, !store.get(p));
       }
       if (has(action, 'toast')) return toast(render(action.toast, ctx));
+      if (has(action, 'input')) return await askThen(action, ctx, opts);
       if (has(action, 'js')) {
         if (!trusted) return toast('js actions are allowed only in settings');
         return await runJs(action.js, ctx);

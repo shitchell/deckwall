@@ -620,6 +620,7 @@ async function main() {
         { from: { action: 'more' }, label: '→ {{entry.name}}', do: { toast: 'picked {{entry.name}}' } },
         { from: { action: 'boom' }, label: 'never', do: 'refresh' },
         { label: 'Visit', do: { open: 'https://example.invalid/x' } },
+        { label: 'Ask', do: { input: 'Name for {{item.title}}', then: { toast: 'asked {{input}}' } } },
       ],
     });
     await api('PUT', '/api/config/cards/rowcard', {
@@ -679,6 +680,38 @@ async function main() {
     const picked = await waitFor(async () => (await toasts()).find((t) => t.includes('picked Two')));
     check(!!picked, `rows: and runs it with the entry (${JSON.stringify(await toasts())})`);
     check((await focused()) === 'rowcard', 'rows: the card stays focused');
+    await settled();
+
+    // the `input` action (chrome.ask): a row panel entry asks for text in the sheet
+    const askOpen = () => page.evaluate(() => {
+      const i = document.querySelector('.chrome-sheet .chrome-ask-input');
+      return !!i && document.querySelector('.chrome-sheet').classList.contains('open') && document.activeElement === i;
+    });
+    await longpress(...(await rowPt(0)));
+    await waitFor(() => isOpen('.chrome-sheet'));
+    await settled();
+    await tap(...(await sheetBtn('Ask')));
+    check(!!(await waitFor(askOpen)), 'input: "Ask" opens the sheet with its text field focused');
+    const askTitle = await page.evaluate(() => document.getElementById('chrome-sheet-title')?.textContent);
+    check(askTitle === 'Name for Alpha', `input: the question is rendered with the row (${askTitle})`);
+    await shot('touch-ask');
+    await page.keyboard.type('zed');
+    await page.keyboard.press('Enter');
+    check(await waitFor(async () => !(await isOpen('.chrome-sheet'))), 'input: Enter closes the sheet');
+    const asked = await waitFor(async () => (await toasts()).find((t) => t.includes('asked zed')));
+    check(!!asked, `input: and runs \`then\` with {{input}} (${JSON.stringify(await toasts())})`);
+    await settled();
+    await longpress(...(await rowPt(0)));
+    await waitFor(() => isOpen('.chrome-sheet'));
+    await settled();
+    await tap(...(await sheetBtn('Ask')));
+    await waitFor(askOpen);
+    await page.keyboard.type('nope');
+    await page.goBack();
+    check(await waitFor(async () => !(await isOpen('.chrome-sheet'))), 'input: Back cancels the question');
+    await sleep(300);
+    check(!(await toasts()).some((t) => t.includes('asked nope')), 'input: and runs nothing');
+    check((await focused()) === 'rowcard', 'input: the card stays focused');
     await settled();
 
     // tap a row: its detail opens under it; tap again: gone

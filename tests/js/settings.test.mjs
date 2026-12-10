@@ -28,7 +28,7 @@ test('settings.js no longer offers a way to save serverUrl', () => {
 });
 
 // ---- v0.1 settings page: pure helpers ----
-const { expandKey, getPath, objectPatch, settingPatch, slug, route, describeBackup, PANELS, updateSummary } = await import('../../app/ui/js/settings.js');
+const { expandKey, getPath, objectPatch, settingPatch, slug, route, describeBackup, PANELS, updateSummary, pluginTitle } = await import('../../app/ui/js/settings.js');
 
 test('expandKey turns a dotted key into a nested object', () => {
   assert.deepEqual(expandKey('longPressMs', 700), { longPressMs: 700 });
@@ -246,6 +246,11 @@ test('a satellite shows only its groups and panels; routes resolve within them',
   assert.deepEqual(sat, ['Data sources', 'Nodes', 'Security', 'System']);
   assert.deepEqual(satelliteGroups(groups, []), ['Data sources', 'Security', 'System']); // Nodes only has settings
   const all = Object.values(SATELLITE_PANELS).flatMap((p) => [...p.basic, ...p.advanced]);
+  // Todo providers are per node, so a satellite's Todo settings show when it is edited from the home.
+  const withTodo = ['Appearance', 'Data sources', 'Todo', 'Nodes', 'Security', 'System'];
+  assert.deepEqual(satelliteGroups(withTodo, [...entries, { name: 'todo.providers', group: 'Todo' }]),
+    ['Data sources', 'Todo', 'Nodes', 'Security', 'System']);
+  assert.ok(PANELS.Todo, 'PANELS.Todo');
   for (const home of ['cards', 'dashboards', 'menus', 'themes', 'paired', 'discovery', 'pin', 'tokens', 'logs']) {
     assert.ok(!all.includes(home), home);
   }
@@ -363,4 +368,12 @@ test('whenText: "last seen" / "updated" times follow the clock setting (units.js
 test('settings.js shows no times through toLocaleString', () => {
   const src = readFileSync(new URL('../../app/ui/js/settings.js', import.meta.url), 'utf8');
   assert.ok(!/toLocale(Time|Date)?String\(/.test(src));
+});
+
+test('pluginTitle: a source KIND, a todo PROVIDER (kind null), both, or the file of one that failed to load', () => {
+  assert.equal(pluginTitle({ kind: 'echo', provider: null, file: '/p/echo.py' }), 'echo');
+  assert.equal(pluginTitle({ kind: null, provider: 'jira-todo', file: '/p/jira.py' }), 'jira-todo (todo provider)');
+  assert.equal(pluginTitle({ kind: 'jira', provider: 'jira-todo', file: '/p/jira.py' }), 'jira, todo provider jira-todo');
+  assert.equal(pluginTitle({ kind: null, provider: null, file: '/p/plugins/broken.py' }), 'broken.py');
+  assert.equal(pluginTitle({ kind: 'old' }), 'old', 'an older node lists no provider');
 });

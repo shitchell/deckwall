@@ -2,13 +2,14 @@
 // matching and dispatch (contract: v0 plan §1.10), plus the DOM binding.
 //
 // Dispatch order (bubbling, innermost first): a tap on a table `action` column's button
-// runs that column's `do` (and nothing else); otherwise the touched row's `items.on`
-// rules, the target card's `on` rules, then settings.gestures; the first tier with a match wins,
+// runs that column's `do` (and nothing else); otherwise the touched row's rules (its
+// view's ITEM_ON defaults, then the card's `items.on`), the target card's `on` rules, then settings.gestures; the first tier with a match wins,
 // the last match within a tier. Only settings rules are `trusted`
 // (allowed to run `js` actions).
 import { matches } from './expr.js';
 import { bindCircle } from './circle.js';
 import { effectiveCard } from './focused.js';
+import { viewFor } from './card.js';
 
 export const TAP_SLOP_PX = 10;
 export const SWIPE_MAX_MS = 600;
@@ -283,12 +284,16 @@ export function scopeData(el, data) {
 
 /**
  * The card's own gesture rules and, when a row was touched, its row rules, from the
- * effective card (the `focused` overlay applies while the card is focused).
+ * effective card (the `focused` overlay applies while the card is focused). A view's
+ * default row rules (`viewRules`, its module's ITEM_ON) come before the card's
+ * `items.on` in the row tier, so a card's own rule for the same gesture wins (last match).
  * -> {cardRules, itemRules}
  */
-export function cardRulesFor(card, focused, hasItem) {
+export function cardRulesFor(card, focused, hasItem, viewRules = []) {
   const c = effectiveCard(card, focused);
-  return { cardRules: c?.on || [], itemRules: hasItem ? c?.items?.on || [] : [] };
+  const own = c?.items?.on || [];
+  const defaults = Array.isArray(viewRules) ? viewRules : [];
+  return { cardRules: c?.on || [], itemRules: hasItem ? [...defaults, ...own] : [] };
 }
 
 /**
@@ -386,7 +391,9 @@ export function bindGestures({ store, cardContext, run, openUrl = () => {}, onCa
       const itemKey = item && row ? row.getAttribute('data-key') : null;
       ctx = cardContext(cardId, { item, itemKey });
       // The touched row's tier, then the card's, as the effective card has them.
-      ({ cardRules, itemRules } = cardRulesFor(store.get(`config.cards.${cardId}`), ctx.card?.focused, !!item));
+      const cardCfg = store.get(`config.cards.${cardId}`);
+      const viewRules = viewFor(effectiveCard(cardCfg, ctx.card?.focused)?.view)?.ITEM_ON || [];
+      ({ cardRules, itemRules } = cardRulesFor(cardCfg, ctx.card?.focused, !!item, viewRules));
       if (g.type === 'tap') onCardTap(cardId, item);
       // A tap on a row's action button (only a tap: a long-press or swipe there is the row's).
       if (g.type === 'tap' && item) colDo = columnAction(target, row);

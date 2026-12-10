@@ -21,7 +21,7 @@ class ApiError extends Error {
   constructor(m, status) { super(m); this.status = status; }
 }
 
-function setup({ fail = null, status = 400 } = {}) {
+function setup({ fail = null, status = 400, answer } = {}) {
   const timers = fakeTimers();
   const store = createStore({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
   const calls = [];
@@ -45,6 +45,7 @@ function setup({ fail = null, status = 400 } = {}) {
   const pages = [];
   const page = { open: false };
   const hist = [];
+  const asked = [];
   const win = {
     open: (u) => opened.push(u),
     location: { href: 'http://dw.test/', reload() { hist.push('reload'); } },
@@ -64,10 +65,11 @@ function setup({ fail = null, status = 400 } = {}) {
       closeMenu: () => { const was = menu.open; menu.open = false; return was; },
       openPage: (u) => { pages.push(u); page.open = true; },
       closePage: () => { const was = page.open; page.open = false; return was; },
+      ask: async (spec) => { asked.push(spec); return typeof answer === 'function' ? answer(spec) : answer; },
     },
     win,
   });
-  return { store, actions, api, calls, toasts, menus, menu, opened, pages, page, hist, win, timers, release };
+  return { store, actions, api, calls, toasts, menus, menu, opened, pages, page, hist, win, timers, release, asked };
 }
 
 const TODO = [
@@ -595,4 +597,103 @@ test('run(..., {failFast: true}): a failed source action toasts once, skips the 
   await ok.actions.run(list, ctx, { failFast: true });
   assert.equal(ok.calls.length, 2);
   assert.deepEqual(ok.toasts, []);
+});
+
+// ------------------------------------------------------------------ input
+
+test('{input, then}: asks for text, then runs `then` with {{input}} (plan 2026-12-09-todo, Q9)', async () => {
+  const s = setup({ answer: 'milk' });
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[0] });
+  await s.actions.run({ input: 'Add to {{item.text}}', then: { action: 'add', args: { text: '{{input}}', parent: '{{item.id}}' } } }, ctx);
+  assert.deepEqual(s.asked, [{ label: 'Add to milk', placeholder: '', value: '' }]);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].path, '/api/sources/todo/actions/add');
+  assert.deepEqual(s.calls[0].body.args, { text: 'milk', parent: '0' });
+});
+
+test('{input: {label, placeholder, value}}: each is a template; the text is trimmed', async () => {
+  const s = setup({ answer: '  bread  ' });
+  withTodo(s);
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, { item: TODO[0] });
+  await s.actions.run({ input: { label: 'Rename', placeholder: 'was {{item.text}}', value: '{{item.text}}' }, then: { toast: 'got {{input}}' } }, ctx);
+  assert.deepEqual(s.asked, [{ label: 'Rename', placeholder: 'was milk', value: 'milk' }]);
+  assert.deepEqual(s.toasts, ['got bread']);
+});
+
+test('{input}: Cancel (null) or empty text runs nothing', async () => {
+  for (const answer of [null, '', '   ', undefined]) {
+    const s = setup({ answer });
+    withTodo(s);
+    const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, {});
+    await s.actions.run({ input: 'Add', then: { action: 'add', args: { text: '{{input}}' } } }, ctx);
+    assert.equal(s.asked.length, 1);
+    assert.deepEqual(s.calls, [], `nothing posted for ${JSON.stringify(answer)}`);
+    assert.deepEqual(s.toasts, []);
+  }
+});
+
+test('{input}: a failing `then` with failFast toasts once and rejects', async () => {
+  const s = setup({ answer: 'x', fail: 'nope' });
+  withTodo(s);
+  s.release();
+  const ctx = s.store.cardContext({ id: 'todo', source: 'todo' }, {});
+  await assert.rejects(s.actions.run({ input: 'Add', then: { action: 'add', args: { text: '{{input}}' } } }, ctx, { failFast: true }));
+  assert.deepEqual(s.toasts, ['nope']);
+});
+
+// ------------------------------------------------------------------ todo sources: optimistic toggle
+
+const TODO_ITEMS = [
+  { id: 'a1', key: 'k88:text/a1', provider: 'k88:text', text: 'milk', done: false },
+  { id: 'a1', key: 'libre:text/a1', provider: 'libre:text', text: 'same id, other provider', done: false },
+  { id: 'b2', key: 'k88:text/b2', provider: 'k88:text', text: 'eggs', done: true },
+];
+
+function withTodoSource(s) {
+  s.store.set('config', {
+    settings: {},
+    sources: { tl: { id: 'tl', kind: 'todo', from: ['k88:text', 'libre:text'], addTo: 'k88:text' } },
+    cards: { tl: { id: 'tl', source: 'tl', view: 'todo' } },
+    dashboards: { main: { id: 'main', cards: [] } },
+  });
+  s.store.set('values', { tl: { value: { items: TODO_ITEMS, open: 2, done: 1, total: 3 }, state: 'ok' } });
+  s.store.set('screen', { dashboard: 'main' });
+}
+
+test('todo source: toggle flips only the tapped row ({items}, by provider + id) at once', async () => {
+  const s = setup();
+  withTodoSource(s);
+  const ctx = s.store.cardContext({ id: 'tl', source: 'tl' }, { item: TODO_ITEMS[1] });
+  const p = s.actions.run({ action: 'toggle', args: { provider: '{{item.provider}}', id: '{{item.id}}' } }, ctx);
+  const items = s.store.get('values.tl.value.items');
+  assert.deepEqual(items.map((i) => i.done), [false, true, true], 'only libre:text/a1 flipped');
+  assert.equal(s.store.get('values.tl.value.total'), 3, 'the rest of the value is kept');
+  await p;
+  assert.deepEqual(s.calls[0].body.args, { provider: 'libre:text', id: 'a1' });
+  assert.deepEqual(s.store.get('values.tl.value.items').map((i) => i.done), [false, true, true]);
+});
+
+test('todo source: toggle by key works too; a failed toggle rolls back', async () => {
+  const s = setup({ fail: 'item not found (the list changed); refreshing' });
+  withTodoSource(s);
+  const ctx = s.store.cardContext({ id: 'tl', source: 'tl' }, { item: TODO_ITEMS[2] });
+  const p = s.actions.run({ action: 'toggle', args: { key: 'k88:text/b2' } }, ctx);
+  assert.deepEqual(s.store.get('values.tl.value.items').map((i) => i.done), [false, false, false]);
+  s.release();
+  await p;
+  assert.deepEqual(s.store.get('values.tl.value.items').map((i) => i.done), [false, false, true], 'rolled back');
+  assert.deepEqual(s.toasts, ['item not found (the list changed); refreshing']);
+});
+
+test('todo source: add and remove are not optimistic; an unknown row changes nothing', async () => {
+  const s = setup();
+  withTodoSource(s);
+  const before = s.store.get('values.tl');
+  const ctx = s.store.cardContext({ id: 'tl', source: 'tl' }, {});
+  await s.actions.run({ action: 'remove', args: { provider: 'k88:text', id: 'a1' } }, ctx);
+  await s.actions.run({ action: 'toggle', args: { provider: 'k88:text', id: 'zz' } }, ctx);
+  await s.actions.run({ action: 'toggle', args: { id: 'a1' } }, ctx); // no provider: ambiguous
+  assert.equal(s.store.get('values.tl'), before);
+  assert.equal(s.calls.length, 3);
 });

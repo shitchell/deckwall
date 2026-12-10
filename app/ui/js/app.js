@@ -483,6 +483,7 @@ const actions = createActions({
     closeMenu: () => chrome.closeMenu(),
     openPage: (url) => chrome.openPage(url),
     closePage: () => chrome.closePage(),
+    ask: (spec) => chrome.ask(spec), // the `input` action's text field
   },
   edit: {
     enter: (id, handoff) => editMode.enter(id, handoff),

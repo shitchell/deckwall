@@ -114,6 +114,8 @@ class StructureTest(unittest.TestCase):
             sat,
             [
                 "sourceTimeout",
+                "todo.providers",
+                "todo.archiveAfter",
                 "node.name",
                 "discovery.enabled",
                 "discovery.port",

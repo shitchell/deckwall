@@ -14,7 +14,7 @@
   "version": 1,
   "groups": {
     "themeVars": ["Background", "Cards", "Text & fonts", "Accent & status", "Shape & spacing", "Motion", "Glass"],
-    "settings": ["Appearance", "Dashboards", "Cards", "Data sources", "Photos", "Gestures", "Nodes", "Security", "System"]
+    "settings": ["Appearance", "Dashboards", "Cards", "Data sources", "Todo", "Photos", "Gestures", "Nodes", "Security", "System"]
   },
   "themeVars": {
     "--bg": {"label": "Background colour", "group": "Background", "type": "color", "level": "basic", "default": "#0f1420", "help": "Colour behind the cards, and under any background image"},
@@ -109,6 +109,9 @@
 
     "sourceTimeout": {"roles": ["home", "satellite"], "label": "Data time limit", "group": "Data sources", "type": "duration", "level": "advanced", "default": "20s", "help": "Give up on a data fetch after this long"},
     "sourceEvery": {"label": "Override refresh interval", "group": "Data sources", "type": "rule", "schema": {"type": "rule", "of": {"type": "duration"}}, "level": "advanced", "default": [], "help": "Rules that, when they give a duration, replace every source's own refresh interval (for example slower while the screen is off)"},
+
+    "todo.providers": {"roles": ["home", "satellite"], "label": "Todo providers", "group": "Todo", "type": "json", "schema": {"type": "map", "keyLabel": "Name", "value": {"type": "object", "fields": {"kind": {"type": "string", "label": "Kind", "required": true, "placeholder": "text"}, "path": {"type": "string", "label": "File (text)", "placeholder": "~/todo.md"}}}}, "level": "basic", "default": {}, "help": "This device's todo lists, by name (a todo source names one as <device>:<name>). Kind text is a markdown checklist file; a relative file path is under the data folder. Plugin providers take their own keys (under Other fields, or edit as JSON)"},
+    "todo.archiveAfter": {"roles": ["home", "satellite"], "label": "Archive finished items after", "group": "Todo", "type": "duration", "level": "basic", "default": "24h", "help": "How long a finished item (and all its sub-items) stays on the list before it is archived, or just hidden when its provider can't archive"},
 
     "photos.fit": {"label": "How photos fit their card", "group": "Photos", "type": "select", "level": "basic", "default": "cover", "options": [{"value": "cover", "label": "Fill \u2014 crop to fill the card"}, {"value": "contain", "label": "Fit \u2014 show the whole photo"}], "help": "Slideshows; a slideshow card's own fit option overrides this. Image cards keep their own fit (default: show the whole picture)"},
     "photos.letterbox": {"label": "Empty space when fitting", "group": "Photos", "type": "select", "level": "basic", "default": "black", "options": [{"value": "black", "label": "Black"}, {"value": "transparent", "label": "See-through"}, {"value": "blur", "label": "Blurred copy of the photo"}], "help": "Only applies when photos are set to \"Fit\": what fills the space beside a photo that doesn't match the card's shape. Slideshows only; a card's own letterbox option overrides this"},

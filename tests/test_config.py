@@ -160,6 +160,28 @@ class TestSettings(TmpStoreCase):
         self.assertEqual(s["nodes"], {"work": {"url": "http://x"}})
         self.assertEqual(s["server"]["port"], 8088)
 
+    def test_todo_defaults_and_providers_warn_nothing(self):
+        # todo.providers defaults to {} so any provider name is allowed (no
+        # "unknown setting" warnings under it); plan 2026-12-09-todo, Q13.
+        self.assertEqual(
+            DEFAULT_SETTINGS["todo"], {"providers": {}, "archiveAfter": "24h"}
+        )
+        self.store.put_settings(
+            {
+                "todo": {
+                    "providers": {
+                        "text": {"kind": "text", "path": "~/todo.md"},
+                        "jira": {"kind": "jira-todo", "jql": "assignee = me"},
+                    },
+                    "archiveAfter": "48h",
+                }
+            }
+        )
+        s = self.store.settings()
+        self.assertEqual(s["todo"]["providers"]["text"]["path"], "~/todo.md")
+        self.assertEqual(s["todo"]["archiveAfter"], "48h")
+        self.assertEqual(config.settings_warnings(s), [])
+
     def test_scalar_replaces_dict_and_null_overrides(self):
         self.store.put_settings({"focus": "fullscreen", "dashboard": None})
         s = self.store.settings()
