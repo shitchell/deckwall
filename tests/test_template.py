@@ -4,7 +4,7 @@ import os
 import time
 import unittest
 
-from app import template
+from app import template, units
 
 # strftime vectors expect local time = UTC.
 os.environ["TZ"] = "UTC"
@@ -23,6 +23,9 @@ FNS = {
 
 
 class TemplateVectorTest(unittest.TestCase):
+    def setUp(self):
+        units.set_system(None)  # a value leaked by another test must not change results
+
     def test_vector_count(self):
         self.assertGreaterEqual(len(VECTORS), 40)
 
@@ -65,6 +68,35 @@ class TemplateVectorTest(unittest.TestCase):
 
 
 class TemplateBehaviourTest(unittest.TestCase):
+    def tearDown(self):
+        units.set_system(None)
+
+    def test_filters_receive_the_context(self):
+        seen = []
+        template.FILTERS["_spy"] = lambda v, arg, ctx: seen.append(ctx) or v
+        try:
+            ctx = {"x": 1, "prefs": {"clock": "12h", "units": "metric"}}
+            template.render("{{ x | _spy }}", ctx)
+        finally:
+            del template.FILTERS["_spy"]
+        self.assertEqual(seen, [ctx])
+
+    def test_units_filters_follow_the_system_prefs_without_settings(self):
+        units.set_system({"clock": "12h", "units": "imperial"})
+        self.assertEqual(
+            template.render("{{ t | time }}", {"t": 1700000000}), "10:13 PM"
+        )
+        self.assertEqual(template.render("{{ x | temp }}", {"x": 11.1}), "52°")
+        self.assertEqual(
+            template.render("{{ t | strftime }}", {"t": 1700000000}),
+            "2023-11-14 10:13 PM",
+        )
+
+    def test_strftime_called_directly_follows_the_system_clock(self):
+        units.set_system({"clock": "12h"})
+        self.assertEqual(template.strftime(1700000000), "2023-11-14 10:13 PM")
+        self.assertEqual(template.strftime(1700000000, "%H:%M"), "22:13")
+
     def test_tz_unresolvable_name_renders_empty_and_warns_once(self):
         # Never a confident wrong answer: a zone we can't resolve renders "", so
         # `default:` applies, rather than silently using UTC.

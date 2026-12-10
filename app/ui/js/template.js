@@ -11,6 +11,8 @@
 // guessed zone). Local-time %Z uses one rule on both sides ("UTC", "GMT+8",
 // "GMT+5:30"), not the platform's abbreviations, so it matches.
 
+import * as units from './units.js';
+
 const TAG = '\\{\\{((?:(?!\\}\\})[\\s\\S])*)\\}\\}';
 const TAG_RE = new RegExp(TAG, 'g');
 const SINGLE_TAG_RE = new RegExp('^' + TAG + '$');
@@ -21,7 +23,6 @@ const PATH_RE = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+|\[[0-9]+\])*$/;
 const SEG_RE = /([A-Za-z0-9_-]+)|\[([0-9]+)\]/g;
 const FILTER_NAME_RE = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*/;
 const BARE_ARG_RE = /^\s*([^|\s'"]+)\s*$/;
-const NUM_RE = /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/;
 const INT_ARG_RE = /^[0-9]+$/;
 const LONE_SURROGATE_RE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 // Filters whose argument must be an integer literal; otherwise they are skipped.
@@ -47,23 +48,12 @@ export function toStr(v) {
 
 // ------------------------------------------------------------------ numbers
 
-function toNumber(v) {
-  if (typeof v === 'number') return v;
-  if (typeof v === 'string' && NUM_RE.test(v)) return Number(v);
-  return null;
-}
+// toNumber (a finite number or null) and roundHalf (half away from zero on the
+// shortest decimal form, so 2.675 -> 2.68) are shared with units.js.
+const { toNumber, roundHalf } = units;
 
 // The arg was validated against INT_ARG_RE in evalTag.
 const places = (arg) => (arg === null ? 0 : Math.min(100, Number(arg)));
-
-// Round half away from zero on the shortest decimal form of x (like Python's
-// Decimal(repr(x)).quantize(..., ROUND_HALF_UP)), so 2.675 -> 2.68.
-function roundHalf(x, n) {
-  const sign = x < 0 ? -1 : 1;
-  const s = String(Math.abs(x));
-  if (s.includes('e')) return (sign * Math.round(Math.abs(x) * 10 ** n)) / 10 ** n;
-  return sign * Number(Math.round(Number(s + 'e' + n)) + 'e-' + n);
-}
 
 function fRound(v, arg) {
   const x = toNumber(v);
@@ -89,60 +79,14 @@ function fFixed(v, arg) {
 
 // ----------------------------------------------------------------- strftime
 
-// ISO 8601: date, optional [T ]time with optional seconds/fraction, optional Z/±HH[:]MM.
-// No offset means local time. Anything else (numeric strings too) is invalid.
-const ISO_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?)?(Z|[+-][0-9]{2}:?[0-9]{2})?$/;
-const MS_THRESHOLD = 1e11; // larger numbers are epoch milliseconds
-const MAX_SECS = 253402300799; // 9999-12-31T23:59:59Z
-const MIN_SECS = -62135596800; // 0001-01-01T00:00:00Z
-const DEFAULT_FORMAT = '%Y-%m-%d %H:%M';
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
-  'September', 'October', 'November', 'December'];
-
-const pad = (n, w = 2, c = '0') => String(n).padStart(w, c);
-const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+// ISO/epoch parsing (toEpoch) and the English day/month names live in units.js,
+// shared with the units filters.
+const { toEpoch } = units;
+const DAYS = units.DAYS;
+const MONTHS = units.MONTHS;
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const daysIn = (y, m) => (m === 2 && isLeap(y) ? 29 : MONTH_DAYS[m - 1]);
-
-/** Epoch seconds from an ISO 8601 string, or null. */
-function parseISO(s) {
-  const m = ISO_RE.exec(s);
-  if (!m) return null;
-  const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1, 7).map((x) => (x === undefined ? undefined : Number(x)));
-  const frac = m[7] ? Number('0.' + m[7]) : 0;
-  if (y < 1 || mo < 1 || mo > 12 || d < 1 || d > daysIn(y, mo) || h > 23 || mi > 59 || sec > 59) return null;
-  const tz = m[8];
-  let ms;
-  if (tz === undefined) {
-    // Build in year y itself: building in another year and moving it would apply
-    // that year's DST transitions. Years 0-99 map to 19xx, so only they move.
-    const dt = new Date(y < 100 ? 2000 : y, mo - 1, d, h, mi, sec);
-    if (y < 100) dt.setFullYear(y, mo - 1, d);
-    ms = dt.getTime();
-  } else {
-    const dt = new Date(Date.UTC(2000, mo - 1, d, h, mi, sec));
-    dt.setUTCFullYear(y, mo - 1, d);
-    ms = dt.getTime();
-    if (tz !== 'Z') {
-      const oh = Number(tz.slice(1, 3));
-      const om = Number(tz.slice(-2));
-      if (oh > 23 || om > 59) return null;
-      ms -= (tz[0] === '-' ? -1 : 1) * (oh * 60 + om) * 60000;
-    }
-  }
-  return ms / 1000 + frac;
-}
-
-/** Whole epoch seconds from a number (ms if > 1e11), ISO string or Zoned, else null. */
-function toEpoch(v) {
-  if (v instanceof Zoned) return v.secs;
-  let secs = null;
-  if (typeof v === 'number') secs = v > MS_THRESHOLD ? v / 1000 : v;
-  else if (typeof v === 'string') secs = parseISO(v);
-  if (secs === null || !Number.isFinite(secs) || secs > MAX_SECS || secs < MIN_SECS) return null;
-  return Math.floor(secs);
-}
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const pad = (n, w = 2, c = '0') => String(n).padStart(w, c);
 
 const offsetText = (off, sep = '') =>
   (off < 0 ? '-' : '+') + pad(Math.floor(Math.abs(off) / 60)) + sep + pad(Math.abs(off) % 60);
@@ -287,12 +231,13 @@ const DIRECTIVES = {
 /**
  * strftime with a fixed English directive set; unknown directives stay literal.
  * In local time, or UTC when `utc`; a Zoned value (from `tz`) uses its own zone
- * unless `utc`.
+ * unless `utc`. With no `fmt`: %Y-%m-%d and the time as the `clock` pref shows it
+ * (null: the system pref, see units.js).
  */
-export function strftime(v, fmt, utc = false) {
+export function strftime(v, fmt, utc = false, clock = null) {
   const secs = toEpoch(v);
   if (secs === null) return '';
-  const format = fmt ?? DEFAULT_FORMAT;
+  const format = fmt ?? '%Y-%m-%d ';
   let f;
   if (utc) f = fields(secs, 0, 'UTC');
   else if (v instanceof Zoned) f = fields(secs, v.off, v.name);
@@ -311,6 +256,7 @@ export function strftime(v, fmt, utc = false) {
       out += c;
     }
   }
+  if (fmt === null || fmt === undefined) out += units.timeText(f.h, f.mi, f.s, clock || units.system().clock);
   return out;
 }
 
@@ -325,6 +271,25 @@ function b64(s) {
 
 // Lone surrogates become U+FFFD (as TextEncoder and the Python side do).
 const urlencode = (s) => encodeURIComponent(s.replace(LONE_SURROGATE_RE, '\ufffd'));
+
+// `|kind[:tokens]`: tokens are comma-separated, each a source unit or a variant of
+// `kind` (any order); an unknown token passes the value through. Formats with the
+// context's prefs (units.prefsOf).
+function unitsFilter(kind) {
+  const spec = units.KINDS[kind];
+  return (v, arg, ctx) => {
+    let src = null;
+    let variant = null;
+    for (const raw of (arg ?? '').split(',')) {
+      const tok = raw.trim();
+      if (!tok) continue;
+      if (spec.units.includes(tok)) src = tok;
+      else if (spec.variants.includes(tok)) variant = tok;
+      else return v;
+    }
+    return units.format(kind, v, units.prefsOf(ctx), src, variant);
+  };
+}
 
 export const FILTERS = {
   default: (v, arg) => (v === null || v === undefined || v === '' ? arg ?? '' : v),
@@ -346,10 +311,11 @@ export const FILTERS = {
   // each line break -> a markdown hard break, so plain multi-line text keeps its lines
   breaks: (v) => toStr(v).replace(/\r\n?/g, '\n').replace(/\n/g, '  \n'),
   base64: (v) => b64(toStr(v)),
-  strftime: (v, arg) => strftime(v, arg, false),
-  strftime_utc: (v, arg) => strftime(v, arg, true),
+  strftime: (v, arg, ctx) => strftime(v, arg, false, units.prefsOf(ctx).clock),
+  strftime_utc: (v, arg, ctx) => strftime(v, arg, true, units.prefsOf(ctx).clock),
   tz,
 };
+for (const kind of Object.keys(units.KINDS)) FILTERS[kind] = unitsFilter(kind);
 
 // ------------------------------------------------------------------ parsing
 
@@ -461,7 +427,7 @@ function evalTag(content, ctx) {
     const fn = Object.prototype.hasOwnProperty.call(FILTERS, name) ? FILTERS[name] : null;
     if (!fn) continue;
     if (INT_ARG_FILTERS.includes(name) && arg !== null && !INT_ARG_RE.test(arg)) continue;
-    value = fn(value, arg);
+    value = fn(value, arg, ctx);
   }
   return value;
 }
@@ -470,7 +436,8 @@ function evalTag(content, ctx) {
 
 /**
  * How often text that renders `now` must re-render, in ms: 0 when no tag's path
- * starts at `now`; 1000 when such a tag has %S or %s (seconds); else 60000.
+ * starts at `now`; 1000 when such a tag has %S or %s, or a `time` filter with the
+ * `seconds` variant; else 60000.
  * Non-string arguments are ignored.
  */
 export function nowInterval(...texts) {
@@ -479,7 +446,7 @@ export function nowInterval(...texts) {
     if (typeof t !== 'string') continue;
     for (const m of t.matchAll(TAG_RE)) {
       if (!/^\s*now(?![A-Za-z0-9_-])/.test(m[1])) continue;
-      if (/%[Ss]/.test(m[1])) return 1000;
+      if (/%[Ss]/.test(m[1]) || /\|\s*time\s*:[^|]*\bseconds\b/.test(m[1])) return 1000;
       best = 60000;
     }
   }

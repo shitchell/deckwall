@@ -17,9 +17,12 @@ import logging
 import math
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from functools import lru_cache
 from urllib.parse import quote
+
+from . import units
+from .units import to_epoch
 
 try:  # Python 3.9+; Python 3.8 (the target) has neither, so IANA names render ""
     from zoneinfo import ZoneInfo as _ZoneInfo
@@ -44,7 +47,6 @@ _PATH_RE = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+|\[[0-9]+\])*")
 _SEG_RE = re.compile(r"([A-Za-z0-9_-]+)|\[([0-9]+)\]")
 _FILTER_NAME_RE = re.compile(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*")
 _BARE_ARG_RE = re.compile(r"\s*([^|\s'\"]+)\s*")
-_NUM_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _INT_ARG_RE = re.compile(r"[0-9]+")
 _SURROGATE_RE = re.compile("[\ud800-\udfff]")
 # Filters whose argument must be an integer literal; otherwise they are skipped.
@@ -140,14 +142,10 @@ def to_str(v):
 # ------------------------------------------------------------------ numbers
 
 
-def _to_number(v):
-    if isinstance(v, bool):
-        return None
-    if isinstance(v, (int, float)):
-        return v
-    if isinstance(v, str) and _NUM_RE.fullmatch(v):
-        return float(v) if re.search(r"[.eE]", v) else int(v)
-    return None
+# A finite number or None, and rounding half away from zero on the shortest decimal
+# form: shared with app/units.py.
+_to_number = units.to_number
+_round_decimal = units.round_decimal
 
 
 def _places(arg):
@@ -155,14 +153,7 @@ def _places(arg):
     return 0 if arg is None else min(100, int(arg))
 
 
-def _round_decimal(x, n):
-    """Round half away from zero on the shortest decimal form of ``x``."""
-    ctx = decimal.Context(prec=1000)
-    d = decimal.Decimal(x) if isinstance(x, int) else decimal.Decimal(repr(x))
-    return d.quantize(decimal.Decimal(1).scaleb(-n), decimal.ROUND_HALF_UP, ctx)
-
-
-def _f_round(v, arg):
+def _f_round(v, arg, ctx=None):
     x = _to_number(v)
     if x is None or (isinstance(x, float) and not math.isfinite(x)):
         return v
@@ -176,7 +167,7 @@ def _f_round(v, arg):
 def _unit(convert):
     """Temperature units: a number in, a number out; anything else passes through."""
 
-    def f(v, arg):
+    def f(v, arg, ctx=None):
         x = _to_number(v)
         if x is None or (isinstance(x, float) and not math.isfinite(x)):
             return v
@@ -189,7 +180,7 @@ _f_celsius = _unit(lambda f: (f - 32) * 5 / 9)
 _f_fahrenheit = _unit(lambda c: c * 9 / 5 + 32)
 
 
-def _f_fixed(v, arg):
+def _f_fixed(v, arg, ctx=None):
     x = _to_number(v)
     if x is None or (isinstance(x, float) and not math.isfinite(x)):
         return v
@@ -201,65 +192,10 @@ def _f_fixed(v, arg):
 
 # ----------------------------------------------------------------- strftime
 
-# ISO 8601: date, optional [T ]time with optional seconds/fraction, optional Z/±HH[:]MM.
-# No offset means local time. Anything else (numeric strings too) is invalid.
-_ISO_RE = re.compile(
-    r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
-    r"(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?)?"
-    r"(Z|[+-][0-9]{2}:?[0-9]{2})?"
-)
-_MS_THRESHOLD = 1e11  # larger numbers are epoch milliseconds
-_MAX_SECS = 253402300799  # 9999-12-31T23:59:59Z
-_MIN_SECS = -62135596800  # 0001-01-01T00:00:00Z
-_DEFAULT_FORMAT = "%Y-%m-%d %H:%M"
-_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
-_MONTHS = (
-    "January February March April May June July August September October November"
-    " December"
-).split()
-
-
-def _parse_iso(s):
-    """Epoch seconds from an ISO 8601 string, or None."""
-    m = _ISO_RE.fullmatch(s)
-    if not m:
-        return None
-    y, mo, d, h, mi, sec = (int(x) if x else 0 for x in m.group(1, 2, 3, 4, 5, 6))
-    frac = float("0." + m.group(7)) if m.group(7) else 0.0
-    tz = m.group(8)
-    try:
-        if tz is None:
-            dt = datetime(y, mo, d, h, mi, sec)  # naive: local time
-        else:
-            off = timedelta(0)
-            if tz != "Z":
-                oh, om = int(tz[1:3]), int(tz[-2:])
-                if oh > 23 or om > 59:
-                    return None
-                off = timedelta(hours=oh, minutes=om) * (-1 if tz[0] == "-" else 1)
-            dt = datetime(y, mo, d, h, mi, sec, tzinfo=timezone(off))
-        return dt.timestamp() + frac
-    except (ValueError, OverflowError, OSError):
-        return None
-
-
-def _to_epoch(v):
-    """Whole epoch seconds from a number (ms if > 1e11), ISO string or Zoned, else None."""
-    if isinstance(v, Zoned):
-        return v.secs
-    secs = None
-    try:
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            secs = v / 1000 if v > _MS_THRESHOLD else v
-        elif isinstance(v, str):
-            secs = _parse_iso(v)
-        if secs is None or not math.isfinite(secs):
-            return None
-    except OverflowError:  # an int too big for a float, e.g. 10**400
-        return None
-    if not _MIN_SECS <= secs <= _MAX_SECS:
-        return None
-    return math.floor(secs)
+# ISO/epoch parsing (parse_iso, to_epoch) and the English day/month names live in
+# app/units.py, shared with the units filters.
+_DAYS = units.DAYS
+_MONTHS = units.MONTHS
 
 
 def _pad(n, width=2, fill="0"):
@@ -358,7 +294,7 @@ def _zone_for(name):
     return None
 
 
-def tz(v, name):
+def tz(v, name, ctx=None):
     """The ``tz`` filter: ``v`` pinned to zone ``name`` as a Zoned, or None."""
     zone = _zone_for(name) if isinstance(name, str) else None
     if zone is None:
@@ -368,7 +304,7 @@ def tz(v, name):
             msg = "template: unknown time zone %r"
         _warn_once(("tz", name), msg, name)
         return None
-    secs = _to_epoch(v)
+    secs = to_epoch(v)
     if secs is None:
         return None
     try:
@@ -406,14 +342,15 @@ def _shifted(secs, off, name):
     return time.struct_time(tuple(t)[:9] + (name, off * 60))
 
 
-def strftime(v, fmt=None, utc=False):
+def strftime(v, fmt=None, utc=False, clock=None):
     """strftime with a fixed English directive set; unknown directives stay literal.
 
     ``v`` is epoch seconds (milliseconds if > 1e11), an ISO 8601 string or a Zoned
     (from ``tz``); anything else renders as ``""``. Local time, or UTC when ``utc``;
-    a Zoned uses its own zone unless ``utc``.
+    a Zoned uses its own zone unless ``utc``. With no ``fmt``: ``%Y-%m-%d`` and the
+    time as the ``clock`` pref shows it (``None``: the system pref, see app/units.py).
     """
-    secs = _to_epoch(v)
+    secs = to_epoch(v)
     if secs is None:
         return ""
     try:
@@ -426,7 +363,11 @@ def strftime(v, fmt=None, utc=False):
             t = _shifted(secs, off, _gmt_name(off))
     except (ValueError, OverflowError, OSError):
         return ""
-    fmt = _DEFAULT_FORMAT if fmt is None else fmt
+    tail = ""
+    if fmt is None:
+        clock = clock or units.system()["clock"]
+        fmt = "%Y-%m-%d "
+        tail = units.time_text(t.tm_hour, t.tm_min, t.tm_sec, clock)
     out, i = [], 0
     while i < len(fmt):
         c = fmt[i]
@@ -437,29 +378,29 @@ def strftime(v, fmt=None, utc=False):
         else:
             out.append(c)
             i += 1
-    return "".join(out)
+    return "".join(out) + tail
 
 
 # ------------------------------------------------------------------ filters
 
 
-def _f_default(v, arg):
+def _f_default(v, arg, ctx=None):
     return (arg if arg is not None else "") if v is None or v == "" else v
 
 
-def _f_count(v, arg):
+def _f_count(v, arg, ctx=None):
     if isinstance(v, (list, tuple, dict, str)):
         return len(v)
     return 0
 
 
-def _f_join(v, arg):
+def _f_join(v, arg, ctx=None):
     if not isinstance(v, (list, tuple)):
         return v
     return (", " if arg is None else arg).join(to_str(e) for e in v)
 
 
-def _f_breaks(v, arg):
+def _f_breaks(v, arg, ctx=None):
     """Each line break becomes a markdown hard break (two spaces, then the newline), so
     plain multi-line text keeps its lines in a markdown template."""
     return to_str(v).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "  \n")
@@ -470,29 +411,61 @@ def _well_formed(s):
     return _SURROGATE_RE.sub("\ufffd", s)
 
 
-def _f_b64(v, arg):
+def _f_b64(v, arg, ctx=None):
     data = _well_formed(to_str(v)).encode("utf-8")
     return base64.b64encode(data).decode("ascii")
 
 
+def _units_filter(kind):
+    """``|kind[:tokens]``: tokens are comma-separated, each a source unit or a variant
+    of ``kind`` (any order); an unknown token passes the value through. Formats with
+    the context's prefs (app/units.py ``prefs_of``)."""
+    spec = units.KINDS[kind]
+
+    def f(v, arg, ctx=None):
+        src = variant = None
+        for tok in (arg or "").split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            if tok in spec["units"]:
+                src = tok
+            elif tok in spec["variants"]:
+                variant = tok
+            else:
+                return v
+        return units.format(kind, v, units.prefs_of(ctx), src, variant)
+
+    return f
+
+
+def _f_strftime(utc):
+    def f(v, arg, ctx=None):
+        return strftime(v, arg, utc=utc, clock=units.prefs_of(ctx)["clock"])
+
+    return f
+
+
 FILTERS = {
     "default": _f_default,
-    "upper": lambda v, arg: to_str(v).upper(),
-    "lower": lambda v, arg: to_str(v).lower(),
+    "upper": lambda v, arg, ctx=None: to_str(v).upper(),
+    "lower": lambda v, arg, ctx=None: to_str(v).lower(),
     "round": _f_round,
     "fixed": _f_fixed,
     "celsius": _f_celsius,
     "fahrenheit": _f_fahrenheit,
     "count": _f_count,
-    "json": lambda v, arg: to_json(v),
-    "urlencode": lambda v, arg: quote(_well_formed(to_str(v)), safe="!*'()"),
+    "json": lambda v, arg, ctx=None: to_json(v),
+    "urlencode": lambda v, arg, ctx=None: quote(_well_formed(to_str(v)), safe="!*'()"),
     "join": _f_join,
     "breaks": _f_breaks,
     "base64": _f_b64,
-    "strftime": lambda v, arg: strftime(v, arg),
-    "strftime_utc": lambda v, arg: strftime(v, arg, utc=True),
+    "strftime": _f_strftime(False),
+    "strftime_utc": _f_strftime(True),
     "tz": tz,
 }
+for _kind in units.KINDS:
+    FILTERS[_kind] = _units_filter(_kind)
 
 
 # ------------------------------------------------------------------ parsing
@@ -618,7 +591,7 @@ def _eval_tag(content, ctx, secrets):
         if name in _INT_ARG_FILTERS and not (arg is None or _INT_ARG_RE.fullmatch(arg)):
             _warn_once(("arg", name, arg), "template: %s needs an integer arg", name)
             continue
-        value = fn(value, arg)
+        value = fn(value, arg, ctx)
     return value
 
 

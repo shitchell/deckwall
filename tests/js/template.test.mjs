@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { render, render_value, render_obj, nowInterval, check } from '../../app/ui/js/template.js';
+import { render, render_value, render_obj, nowInterval, check, FILTERS } from '../../app/ui/js/template.js';
+import { setSystem } from '../../app/ui/js/units.js';
 
 // strftime vectors expect local time = UTC. Imports are hoisted, but template.js
 // touches no Date at load, so this still runs before any Date use.
@@ -19,6 +20,7 @@ test('at least 40 vectors', () => {
 for (const v of vectors) {
   if (v.py_only) continue;
   test(v.name, () => {
+    setSystem(null); // a value leaked by another test must not change results
     // The JS side never resolves secrets, so vectors with a resolver must
     // already expect "" for every secret (or be marked py_only).
     assert.deepEqual(fns[v.fn](v.tpl, v.ctx), v.result);
@@ -120,4 +122,34 @@ test('local strftime without %Z does not touch Intl', () => {
     Intl.DateTimeFormat = saved;
   }
   assert.equal(calls, 0);
+});
+
+test('nowInterval: time:seconds ticks every second, time every minute', () => {
+  assert.equal(nowInterval('{{ now | time:seconds }}'), 1000);
+  assert.equal(nowInterval("{{ now | time:'F,seconds' }}"), 1000);
+  assert.equal(nowInterval('{{ now | time }}'), 60000);
+  assert.equal(nowInterval('{{ now | time:short }}'), 60000);
+});
+
+test('filters receive the context', () => {
+  const seen = [];
+  FILTERS._spy = (v, arg, ctx) => { seen.push(ctx); return v; };
+  try {
+    const ctx = { x: 1, prefs: { clock: '12h', units: 'metric' } };
+    render('{{ x | _spy }}', ctx);
+    assert.deepEqual(seen, [ctx]);
+  } finally {
+    delete FILTERS._spy;
+  }
+});
+
+test('units filters follow the system prefs without settings', () => {
+  setSystem({ clock: '12h', units: 'imperial' });
+  try {
+    assert.equal(render('{{ t | time }}', { t: 1700000000 }), '10:13 PM');
+    assert.equal(render('{{ x | temp }}', { x: 11.1 }), '52°');
+    assert.equal(render('{{ t | strftime }}', { t: 1700000000 }), '2023-11-14 10:13 PM');
+  } finally {
+    setSystem(null);
+  }
 });
