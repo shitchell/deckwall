@@ -2,6 +2,7 @@
 // createStore() takes injectable clock/timers so the pure parts are unit-tested in node.
 import { parseDuration } from './views/util.js';
 import { resolve_value } from './rules.js';
+import { resolvePrefs } from './units.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -164,6 +165,7 @@ export function createStore({
       dashboard: { id: null },
       ui: { ...state.ui, focused: focus != null },
       node,
+      settings: resolvePrefs(null, state.config?.settings), // clock/units (units.js)
     };
     // Same fallback as rendering: the server's effective dashboard, else the settings rule.
     ctx.dashboard.id = state.screen?.dashboard ?? resolve_value(state.config?.settings?.dashboard, ctx, 'main');
@@ -175,10 +177,15 @@ export function createStore({
     return ctx;
   }
 
-  /** context() for a card: data = its source value, source = {id, state, error, at}. */
+  /**
+   * context() for a card: data = its source value, source = {id, state, error, at};
+   * prefs = the card's clock/units (its options over the settings). Callers pass the
+   * config card, so a focused overlay's options never change the prefs.
+   */
   function cardContext(card, extra = {}) {
     const v = (card?.source != null && state.values?.[card.source]) || {};
     return context({
+      prefs: resolvePrefs(card?.options, state.config?.settings),
       card: { id: card?.id ?? null, title: card?.title ?? null },
       data: v.value ?? null,
       source: { id: card?.source ?? null, state: v.state ?? null, error: v.error ?? null, at: v.at ?? null },

@@ -10,6 +10,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from app import units
 from app.albums import Albums
 from app.sources import SourceContext, SourceError, run_source, test_source
 
@@ -192,6 +193,19 @@ class HttpSourceTest(unittest.TestCase):
         self.assertEqual(v["headers"]["x-basic"], "Basic bWU6czNjcmV0")
         self.assertEqual(v["headers"]["x-src"], "s")
         self.assertRegex(v["path"], r"^/echo\?t=\d+$")
+
+    def test_source_fields_follow_the_system_clock(self):
+        self.addCleanup(units.set_system, None)
+        s = self.src(
+            "/echo", headers={"X-T": "{{ now | time }}", "X-S": "{{ settings.clock }}"}
+        )
+        v = run(run_source(s, make_ctx(self.tmp)))
+        self.assertRegex(v["headers"]["x-t"], r"^\d\d:\d\d$")
+        self.assertEqual(v["headers"]["x-s"], "24h")
+        units.set_system({"clock": "12h"})
+        v = run(run_source(s, make_ctx(self.tmp)))
+        self.assertRegex(v["headers"]["x-t"], r"^\d{1,2}:\d\d [AP]M$")
+        self.assertEqual(v["headers"]["x-s"], "12h")
 
     def test_post_json_body(self):
         s = self.src("/post", method="POST", body={"x": "{{ source.id }}"})

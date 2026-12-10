@@ -268,7 +268,9 @@ export function renderCard(el, card, ctx) {
   const ui = readsUi(card) ? JSON.stringify(ctx.ui ?? null) : '';
   // A card with row details re-renders when its own expanded rows change (and only then).
   const expanded = typeof card.items?.detail === 'string' ? JSON.stringify(ctx.ui?.expanded?.[card.id] ?? null) : '';
-  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}|${expanded}`;
+  // The card's clock/units prefs (units.js): a settings or option change re-formats.
+  const prefs = `${ctx.prefs?.clock}/${ctx.prefs?.units}`;
+  const key = `${!!ctx.card?.focused}|${document.documentElement.dataset.theme ?? ''}|${slot}|${photos}|${ui}|${expanded}|${prefs}`;
   if (renderBody(frame.body, card, ctx.data ?? null, ctx, key)) refreshOverflow(frame.body);
   el.__dwBody = frame.body.__dwState;
   // focus "magnify": scale the card's own layout up to the focus box (magnify.js).

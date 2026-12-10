@@ -83,6 +83,7 @@ export const CONTEXT_KEYS = [
   ['orientation', "'landscape' or 'portrait'"],
   ['screen.on, screen.dashboard, screen.focus', 'screen state'],
   ['dashboard.id', 'the dashboard on screen'],
+  ['settings.clock, settings.units', "the system's 24h/12h and metric/imperial"],
   ['battery, charging, online', "the screen's last report"],
   ['node.NAME.online', 'a paired satellite'],
   ['ui.focused, ui.KEY', 'browser side: a card is focused; keys set by set/toggle'],

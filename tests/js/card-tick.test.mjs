@@ -108,3 +108,18 @@ test('renderCard re-renders a card with items.detail when its own expanded rows 
   renderCard(el, plain, { data, ui: { expanded: { b: ['x'] } } });
   assert.equal(el.__dwBody, s2);
 });
+
+test('renderCard re-renders the body when the card prefs change (key changes)', () => {
+  const el = doc.createElement('div');
+  const card = { id: 'u', view: 'text', options: {} };
+  const prefs = (clock, units) => ({ now: 1, data: 'x', prefs: { clock, units } });
+  renderCard(el, card, prefs('24h', 'metric'));
+  const first = el.__dwBody;
+  renderCard(el, card, prefs('24h', 'metric'));
+  assert.equal(el.__dwBody, first); // same prefs: body state untouched
+  renderCard(el, card, prefs('12h', 'metric'));
+  const second = el.__dwBody;
+  assert.notEqual(second, first);
+  renderCard(el, card, prefs('12h', 'imperial'));
+  assert.notEqual(el.__dwBody, second);
+});

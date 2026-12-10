@@ -71,6 +71,11 @@ class TemplateBehaviourTest(unittest.TestCase):
     def tearDown(self):
         units.set_system(None)
 
+    def test_temperature_converters_pass_a_huge_integer_through(self):
+        big = 10**400
+        for name in ("celsius", "fahrenheit"):
+            self.assertIs(template.FILTERS[name](big, None, {}), big)
+
     def test_filters_receive_the_context(self):
         seen = []
         template.FILTERS["_spy"] = lambda v, arg, ctx: seen.append(ctx) or v

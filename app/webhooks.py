@@ -20,7 +20,7 @@ import logging
 import urllib.error
 import urllib.request
 
-from app import expr
+from app import expr, units
 from app.sources import Redactor, public_secrets
 from app.template import render_obj
 
@@ -131,7 +131,7 @@ class Webhooks:
         """Render and send one delivery (blocking). Returns True on a 2xx/3xx."""
         red = Redactor(public_secrets(self.store.secrets.get))
         try:
-            ctx = {"event": event}
+            ctx = {"event": event, "settings": units.system()}
             url = render_obj(hook.get("url"), ctx, secrets=red)
             headers = render_obj(hook.get("headers") or {}, ctx, secrets=red)
             body = hook.get("body")

@@ -63,6 +63,8 @@ DEFAULT_SETTINGS = {
     "sourceEvery": [],  # rule spec; a value OVERRIDES each source's own interval
     "sourceTimeout": "20s",
     "longPressMs": 600,
+    "clock": "24h",  # 24h | 12h: how times show (app/units.py)
+    "units": "metric",  # metric | imperial: temperatures, speeds, rain, distances
     "swipeMinPx": 60,
     # mode: zoom | fullscreen; margin: px around a zoomed card (>= 48, room to tap out)
     "focus": {"mode": "zoom", "margin": 48},

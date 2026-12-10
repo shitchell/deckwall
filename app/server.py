@@ -24,7 +24,7 @@ import threading
 import time
 import webbrowser
 
-from app import VERSION, api
+from app import VERSION, api, units
 from app.albums import Albums
 from app.auth import Auth
 from app.config import parse_duration, Store
@@ -355,6 +355,7 @@ class App:
             if self._settings_cache is None or key != self._settings_key:
                 self._settings_cache = self.store.settings()
                 self._settings_key = key
+                units.set_system(self._settings_cache)  # templates' clock/units
             return copy.deepcopy(self._settings_cache)
 
     def context(self):
@@ -377,6 +378,7 @@ class App:
                 "date": time.strftime("%Y-%m-%d", t),
             },
             "dashboard": {"id": screen.get("dashboard")},
+            "settings": units.system(),  # clock/units, as the UI's context() has them
             "ui": {},
             "node": {n: {"online": on} for n, on in self.nodes.online_map().items()},
         }

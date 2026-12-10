@@ -10,6 +10,7 @@ import os
 import time
 import urllib.parse
 
+from app import units
 from app.pick import PickError, pick
 from app.template import render_obj
 
@@ -96,7 +97,9 @@ def timeout_of(src, spec=None):
 def template_ctx(src, **extra):
     # Never put action args or a card item into the context of a source's own
     # fields (cmd above all): they come from clients and would allow injection.
-    return dict({"now": time.time(), "source": src}, **extra)
+    return dict(
+        {"now": time.time(), "source": src, "settings": units.system()}, **extra
+    )
 
 
 MASK = "[secret]"

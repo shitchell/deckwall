@@ -22,7 +22,7 @@ const fire = (node, type) => node.dispatchEvent({ type, preventDefault() {} });
 
 const { schemaForm } = await import('../../app/ui/js/schemaform.js');
 const cardEditors = await import('../../app/ui/js/cardeditor.js');
-const { views } = await import('../../app/ui/js/views/index.js');
+const { views, COMMON_OPTION_KEYS } = await import('../../app/ui/js/views/index.js');
 
 const SCHEMA = JSON.parse(readFileSync(new URL('../../spec/schemas/cards.json', import.meta.url), 'utf8'));
 const FIXTURES = JSON.parse(readFileSync(new URL('../fixtures/cards.json', import.meta.url), 'utf8')).cards;
@@ -168,7 +168,7 @@ test("every option a view reads (its OPTION_KEYS, and o.X / opts(card).X in its 
   for (const [name, mod] of Object.entries(views)) {
     assert.ok(Array.isArray(mod.OPTION_KEYS), `${name}.js exports OPTION_KEYS`);
     const fields = SCHEMA.defs[`options.${name}`].fields;
-    assert.deepEqual(Object.keys(fields).sort(), [...mod.OPTION_KEYS].sort(), `${name}: the options form has exactly the view's options`);
+    assert.deepEqual(Object.keys(fields).sort(), [...mod.OPTION_KEYS, ...COMMON_OPTION_KEYS].sort(), `${name}: the options form has exactly the view's options (plus the common ones)`);
     const src = readFileSync(new URL(`${name}.js`, VIEW_FILES), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     const read = new Set([...src.matchAll(/\bo\.([A-Za-z_]\w*)/g), ...src.matchAll(/opts\(card\)\.([A-Za-z_]\w*)/g)].map((m) => m[1]));
     for (const k of read) assert.ok(mod.OPTION_KEYS.includes(k), `${name}.js reads options.${k}, which OPTION_KEYS lacks`);
@@ -191,6 +191,30 @@ test("every option a view reads (its OPTION_KEYS, and o.X / opts(card).X in its 
       }
     }
   }
+});
+
+test('every options form has the card-level clock/units override (empty = system setting)', () => {
+  assert.deepEqual(COMMON_OPTION_KEYS, ['clock', 'units']);
+  const want = { clock: ['', '24h', '12h'], units: ['', 'metric', 'imperial'] };
+  for (const name of Object.keys(views)) {
+    const fields = SCHEMA.defs[`options.${name}`].fields;
+    for (const [key, values] of Object.entries(want)) {
+      const f = fields[key];
+      assert.ok(f && f.type === 'ref', `options.${name}.${key} is a ref`);
+      const def = SCHEMA.defs[f.ref];
+      assert.equal(def.type, 'select', `${f.ref} is a select`);
+      assert.deepEqual(def.options.map((o) => o.value), values);
+    }
+  }
+});
+
+test('the clock/units override saves a choice and drops "System setting" (no empty string)', () => {
+  const card = { id: 't', view: 'text', options: { units: 'imperial' } };
+  const { root, last } = make(card);
+  pick(byPath(root, 'options.clock'), '12h');
+  assert.deepEqual(last().options, { units: 'imperial', clock: '12h' });
+  pick(byPath(root, 'options.units'), '');
+  assert.deepEqual(last().options, { clock: '12h' });
 });
 
 test('every view option documented in a view header comment ("options.X") is in OPTION_KEYS', () => {

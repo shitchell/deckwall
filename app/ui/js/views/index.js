@@ -21,3 +21,7 @@ import * as calendar from './calendar.js';
 
 export const views = { bignum, list, table, kv, text, logtail, image, slideshow, sparkline, html, template, clock, counters, stack, calendar };
 export default views;
+
+// Options every view takes: the card's clock/units override (units.js resolvePrefs;
+// store.cardContext). Not in any view's OPTION_KEYS; the card form adds them to each.
+export const COMMON_OPTION_KEYS = ['clock', 'units'];

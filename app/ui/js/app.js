@@ -2,6 +2,7 @@
 import * as api from './api.js';
 import { store } from './store.js';
 import { resolve_value } from './rules.js';
+import { setSystem } from './units.js';
 import { computeLayout } from './layout.js';
 import { renderCard, disposeCard, resetCard, resolveClaude, applyStyle, nowTickOf } from './card.js';
 import { effectiveCard } from './focused.js';
@@ -143,6 +144,8 @@ function placeEl(el, item) {
 }
 
 function renderAll() {
+  // units.js falls back to these for any template context that lacks prefs/settings.
+  setSystem(settings());
   const ctx = store.context();
   const cards = store.get('config.cards') || {};
   const dashId = effectiveDashboardId(ctx);

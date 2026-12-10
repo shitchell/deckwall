@@ -529,3 +529,7 @@ test('sort: sorting.js sortErrors flags malformed keys (invalid())', () => {
   const { form } = make({ sort: { type: 'sort', label: 'Sort' } }, { sort: [{ by: 'a', as: 'date' }] });
   assert.match(form.invalid().map((x) => x.problem).join(), /as must be "time"/);
 });
+
+test('CONTEXT_KEYS lists the clock/units settings', () => {
+  assert.ok(E.CONTEXT_KEYS.some(([k]) => k.includes('settings.clock') && k.includes('settings.units')));
+});

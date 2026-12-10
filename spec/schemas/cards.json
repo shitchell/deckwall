@@ -592,6 +592,46 @@
       "label": "Style",
       "help": "CSS properties and theme --variables, e.g. --card-bg for a red card on an error."
     },
+    "pref.clock": {
+      "type": "select",
+      "label": "Clock",
+      "level": "advanced",
+      "options": [
+        {
+          "value": "",
+          "label": "System setting"
+        },
+        {
+          "value": "24h",
+          "label": "24-hour"
+        },
+        {
+          "value": "12h",
+          "label": "12-hour"
+        }
+      ],
+      "help": "Overrides the system's clock setting for this card"
+    },
+    "pref.units": {
+      "type": "select",
+      "label": "Units",
+      "level": "advanced",
+      "options": [
+        {
+          "value": "",
+          "label": "System setting"
+        },
+        {
+          "value": "metric",
+          "label": "Metric"
+        },
+        {
+          "value": "imperial",
+          "label": "Imperial"
+        }
+      ],
+      "help": "Overrides the system's units setting for this card"
+    },
     "options.table": {
       "type": "object",
       "label": "Options",
@@ -626,6 +666,14 @@
           "type": "sort",
           "label": "Sort",
           "help": "Display order only; each row keeps its identity (spec/sort.md)."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -655,6 +703,14 @@
           "type": "sort",
           "label": "Sort",
           "help": "Display order only; each row keeps its identity (spec/sort.md)."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -672,6 +728,14 @@
               "label": "Markdown"
             }
           ]
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -697,6 +761,14 @@
               "label": "Markdown"
             }
           ]
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -713,6 +785,14 @@
           "type": "string",
           "label": "Label",
           "help": "A fallback when the data has none."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -753,6 +833,14 @@
           "label": "Big values",
           "default": false,
           "help": "For a card of a few headline numbers."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -857,6 +945,14 @@
               "label": "Show"
             }
           ]
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -879,6 +975,14 @@
         "section": {
           "type": "ref",
           "ref": "section"
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -941,6 +1045,14 @@
           "label": "Offset and day hints",
           "default": true,
           "help": "+13h, today / tomorrow / yesterday on every row."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -996,6 +1108,14 @@
           "label": "Meeting lines",
           "default": true,
           "help": "Off: a count per day, for a small card."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -1019,6 +1139,14 @@
           "min": 0.5,
           "max": 10,
           "step": 0.5
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -1032,6 +1160,14 @@
           "default": 200,
           "min": 1,
           "step": 1
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -1085,6 +1221,14 @@
             }
           ],
           "help": "Fills the space a fitted picture leaves."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
@@ -1175,14 +1319,31 @@
           "label": "Caption",
           "placeholder": "{{item.name}}",
           "help": "With {item, data, card, now}."
+        },
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
         }
       }
     },
     "options.html": {
       "type": "object",
       "label": "Options",
-      "fields": {},
-      "help": "The html view has no options: its data is the page, shown in a sandboxed frame."
+      "fields": {
+        "clock": {
+          "type": "ref",
+          "ref": "pref.clock"
+        },
+        "units": {
+          "type": "ref",
+          "ref": "pref.units"
+        }
+      },
+      "help": "The html view's data is the page, shown in a sandboxed frame. Its only options are the card's clock and units overrides."
     }
   }
 }

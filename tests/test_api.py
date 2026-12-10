@@ -13,6 +13,7 @@ from unittest import mock
 from app.albums import find_tool
 from app.config import SECRET_PIN
 from app import api as api_mod
+from app import units
 from app import server as server_mod
 from tests.server_helper import TestServer
 
@@ -434,6 +435,23 @@ class WiringTest(ApiTestBase):
         self.assertEqual(app.scheduler._settings, app.settings)
         self.assertEqual(app.albums.settings_getter, app.settings)
         self.assertEqual(app.http.max_connections, 64)
+
+
+class UnitsPrefsTest(ApiTestBase):
+    settings = {"clock": "12h"}
+
+    def test_settings_set_the_system_prefs_and_the_when_context(self):
+        self.addCleanup(units.set_system, None)
+        app = self.srv.app
+        app.settings()
+        self.assertEqual(units.system()["clock"], "12h")
+        self.assertEqual(app.context()["settings"], {"clock": "12h", "units": "metric"})
+        path = os.path.join(app.store.dir, "settings.json")
+        with open(path, "w") as f:
+            json.dump({"units": "imperial", "discovery": {"enabled": False}}, f)
+        app.settings()
+        self.assertEqual(units.system(), {"clock": "24h", "units": "imperial"})
+        self.assertEqual(app.context()["settings"], units.system())
 
 
 class ScreenShowTest(ApiTestBase):

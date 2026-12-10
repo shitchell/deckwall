@@ -214,6 +214,33 @@ class StructureTest(unittest.TestCase):
         styles = [o["value"] for o in self.reg["themeVars"]["--card-style"]["options"]]
         self.assertEqual(styles, ["solid", "tonal", "outlined", "glass"])
 
+    def test_clock_and_units_settings(self):
+        from app import config
+
+        for key, default, choices in (
+            ("clock", "24h", ["24h", "12h"]),
+            ("units", "metric", ["metric", "imperial"]),
+        ):
+            e = self.reg["settings"][key]
+            self.assertEqual(e["type"], "select")
+            self.assertEqual(e["level"], "basic")
+            self.assertEqual(e["group"], "System")
+            self.assertEqual(e["default"], default)
+            self.assertEqual([o["value"] for o in e["options"]], choices)
+            self.assertNotIn(
+                "satellite", registry.roles(e)
+            )  # satellites format nothing
+            self.assertEqual(config.DEFAULT_SETTINGS[key], default)
+
+    def test_unknown_clock_value_warns(self):
+        from app import config
+
+        warnings = config.settings_warnings({"clock": "13h"})
+        # a known setting with a bad value, not an "unknown setting"
+        self.assertTrue(
+            any("clock" in w and "unknown setting" not in w for w in warnings), warnings
+        )
+
     def test_photo_fit_settings(self):
         from app import config
 

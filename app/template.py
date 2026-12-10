@@ -171,7 +171,10 @@ def _unit(convert):
         x = _to_number(v)
         if x is None or (isinstance(x, float) and not math.isfinite(x)):
             return v
-        return convert(x)
+        try:
+            return convert(x)
+        except OverflowError:  # an int too large for a float (10**400)
+            return v
 
     return f
 

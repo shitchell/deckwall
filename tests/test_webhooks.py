@@ -175,6 +175,12 @@ class WebhooksTest(unittest.TestCase):
         self.assertTrue(hooks.deliver("s", hook, {"id": 1, "type": "x.y"}))
         self.assertEqual(self.sink.got[-1]["body"], "|fine")
 
+    def test_body_sees_the_system_settings(self):
+        hooks = Webhooks(self.store, Bus())
+        hook = {"url": self.sink.url + "/s", "body": "{{ settings.units }}"}
+        self.assertTrue(hooks.deliver("s", hook, {"id": 1, "type": "x.y"}))
+        self.assertEqual(self.sink.got[-1]["body"], "metric")
+
     def test_bad_when_disables_hook(self):
         # A save refuses a bad `when` (config._validate_webhook); a file edited by hand
         # can still hold one, and then the webhook is skipped (logged), not crashed.

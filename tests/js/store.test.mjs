@@ -254,3 +254,24 @@ test('context: dashboard.id falls back to the settings rule, like rendering', ()
   s.set('screen', { dashboard: 'photos' });
   assert.equal(s.context().dashboard.id, 'photos');
 });
+
+test('context: settings carries the resolved clock/units (defaults, settings, bad values)', () => {
+  const s = createStore({ now: () => WED });
+  assert.deepStrictEqual(s.context().settings, { clock: '24h', units: 'metric' });
+  s.set('config.settings', { clock: '12h' });
+  assert.deepStrictEqual(s.context().settings, { clock: '12h', units: 'metric' });
+  assert.ok(matches("settings.clock == '12h'", s.context()));
+  s.set('config.settings', { clock: '13h', units: 'imperial' });
+  assert.deepStrictEqual(s.context().settings, { clock: '24h', units: 'imperial' });
+});
+
+test('cardContext: prefs = card options over settings over defaults', () => {
+  const s = createStore({ now: () => WED });
+  s.set('config.settings', { clock: '12h' });
+  const ctx = s.cardContext({ id: 'c', options: { units: 'imperial' } });
+  assert.deepStrictEqual(ctx.prefs, { clock: '12h', units: 'imperial' });
+  assert.deepStrictEqual(ctx.settings, { clock: '12h', units: 'metric' });
+  // an empty or bad option means "the system setting"
+  assert.deepStrictEqual(s.cardContext({ id: 'c', options: { clock: '', units: 'x' } }).prefs, { clock: '12h', units: 'metric' });
+  assert.deepStrictEqual(s.cardContext({ id: 'c' }).prefs, { clock: '12h', units: 'metric' });
+});
