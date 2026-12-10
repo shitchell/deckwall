@@ -27,6 +27,7 @@ import { schemaForm, schemaField } from './schemaform.js';
 import { overlayBody } from './themebody.js';
 import { explain, matching, resolve_value } from './rules.js';
 import { store } from './store.js';
+import { format, resolvePrefs } from './units.js';
 import { createPlayer } from './cues/sound.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -160,7 +161,14 @@ function table(head, rows) {
     h('tbody', {}, rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c ?? ''))))));
 }
 
-const when = (t) => (t ? new Date(t * 1000).toLocaleString() : '');
+/** Epoch seconds -> "14 Nov 22:13" (date short + time, per the clock setting); '' for none. */
+export function whenText(t, settings) {
+  if (!t) return '';
+  const prefs = resolvePrefs(null, settings);
+  return `${format('date', t, prefs, null, 'short')} ${format('time', t, prefs)}`;
+}
+// The home's own settings (what loadContext put in the store) pick the clock.
+const when = (t) => whenText(t, store.get('config.settings'));
 
 /** Fill the store with what store.context() reads, so "why?" sees the client's context. */
 async function loadContext() {

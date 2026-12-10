@@ -129,6 +129,7 @@ async def _plugin(src, name, args, ctx):
 
 
 async def _dispatch(src, name, args, ctx, item):
+    ctx.refresh_settings()  # action templates see a hand-edited clock/units too
     spec = (src.get("actions") or {}).get(name)
     if not isinstance(spec, dict):
         raise SourceError("source %r has no action %r" % (src.get("id"), name))

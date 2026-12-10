@@ -313,8 +313,55 @@
             {
               "value": "action",
               "label": "Action button"
+            },
+            {
+              "value": "time",
+              "label": "Time (clock setting)"
+            },
+            {
+              "value": "date",
+              "label": "Date"
+            },
+            {
+              "value": "temp",
+              "label": "Temperature (units setting)"
+            },
+            {
+              "value": "speed",
+              "label": "Speed (units setting)"
+            },
+            {
+              "value": "precip",
+              "label": "Rain or snow amount (units setting)"
+            },
+            {
+              "value": "distance",
+              "label": "Distance (units setting)"
             }
           ]
+        },
+        "from": {
+          "type": "string",
+          "label": "Value's unit",
+          "placeholder": "C, kmh, mm or km",
+          "showIf": "type =~ '^(time|date|temp|speed|precip|distance)$'",
+          "help": "The unit the value is in: temp C or F; speed kmh, mph, ms or kn; precip mm or in; distance km, mi or m. Empty: the first."
+        },
+        "variant": {
+          "type": "string",
+          "label": "Form",
+          "placeholder": "default",
+          "level": "advanced",
+          "showIf": "type =~ '^(time|date|temp|speed|precip|distance)$'",
+          "help": "time: short or seconds; date: long, short or weekday; temp: unit (11°C)."
+        },
+        "end": {
+          "type": "string",
+          "label": "End key",
+          "placeholder": "end",
+          "level": "advanced",
+          "showIf": "type =~ '^(time|date|temp|speed|precip|distance)$'",
+          "help": "Another key: shows start–end, e.g. a meeting's times."
         },
         "icons": {
           "type": "map",
@@ -1019,7 +1066,7 @@
                 "of": {
                   "type": "template"
                 },
-                "help": "Shown between the label and the time, e.g. a temperature from the card's source. Rules work (a °C/°F switch)."
+                "help": "Shown between the label and the time, e.g. a temperature from the card's source ({{data[0].t|temp}} follows the units setting). Rules work."
               }
             }
           }
@@ -1027,8 +1074,8 @@
         "format": {
           "type": "string",
           "label": "Time format",
-          "placeholder": "%H:%M",
-          "help": "strftime; %S ticks each second."
+          "placeholder": "the clock setting (24h or 12h)",
+          "help": "strftime, e.g. %H:%M; %S ticks each second. Empty: follows the clock setting (or this card's override)."
         },
         "showDate": {
           "type": "bool",

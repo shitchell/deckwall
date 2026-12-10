@@ -15,6 +15,7 @@
 // own section (gestures.js scopeData), and items.on / items.detail rules see that row.
 import { h, toStr, opts, isObj, getPath, itemsOf } from './util.js';
 import { render as renderTemplate, nowInterval } from '../template.js';
+import { prefsOf, resolvePrefs } from '../units.js';
 import { renderMarkdown } from '../markdown.js';
 import { views } from './index.js'; // a cycle (index imports this module); read only at render time
 
@@ -65,7 +66,11 @@ function render(el, data, card, ctx) {
   runDestroys(el);
   const o = opts(card);
   const sec = sectionSpec(o);
-  const base = { ui: {}, ...ctx, data, card: ctx?.card ?? { id: card?.id ?? null, title: card?.title ?? null }, now: ctx?.now ?? Date.now() / 1000 };
+  // A section's own options.clock/units win over the card's prefs (section > card >
+  // settings > default), for its header and its child view alike.
+  const prefs = resolvePrefs(isObj(sec.options) ? sec.options : null, prefsOf(ctx));
+  const childCtx = { ...ctx, prefs };
+  const base = { ui: {}, ...childCtx, data, card: ctx?.card ?? { id: card?.id ?? null, title: card?.title ?? null }, now: ctx?.now ?? Date.now() / 1000 };
   const each = typeof o.each === 'string' ? o.each : '';
   const list = each ? getPath(base, each) : undefined;
   const rel = relPath(sec.data);
@@ -93,7 +98,7 @@ function render(el, data, card, ctx) {
         body.textContent = child.view === NAME ? 'a stack section cannot hold a stack' : `unknown view: ${child.view}`;
       } else {
         try {
-          const out = view.render(body, value ?? null, child, ctx);
+          const out = view.render(body, value ?? null, child, childCtx);
           if (typeof view.destroy === 'function') destroys.push(() => view.destroy(body));
           if (typeof out === 'function') destroys.push(out);
           else if (out && typeof out.destroy === 'function') destroys.push(() => out.destroy());

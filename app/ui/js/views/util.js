@@ -93,10 +93,16 @@ export function expandedKeys(card, ctx) {
   return Array.isArray(list) ? list.map(String) : [];
 }
 
+// A template context built inside a view: `extra` plus the card context's clock/units
+// (`settings`, `prefs`), so units filters (|time, |temp, ...) keep the card's prefs.
+export function subContext(ctx, extra) {
+  return { settings: ctx?.settings, prefs: ctx?.prefs, ...extra };
+}
+
 // A div.item-detail holding the card's detail template rendered for one row, as markdown.
-export function detailElement(card, item, data) {
+export function detailElement(card, item, data, ctx) {
   const box = h('div', 'item-detail');
-  box.appendChild(renderMarkdown(renderTemplate(card.items.detail, { item, data, card })));
+  box.appendChild(renderMarkdown(renderTemplate(card.items.detail, subContext(ctx, { item, data, card }))));
   return box;
 }
 

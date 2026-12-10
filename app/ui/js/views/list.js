@@ -7,7 +7,7 @@
 //   options.sort: {by, desc?, as?: "time"} or a list of them (spec/sort.md). Only the
 //   display order changes: data-item stays the item's index in the source value
 //   (gestures map it back) and data-key its own itemKey.
-import { h, toStr, opts, isObj, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
+import { h, toStr, opts, isObj, itemsOf, itemKey, expandedKeys, detailElement, animateOpened, subContext } from './util.js';
 import { render as renderTemplate } from '../template.js';
 import { sortedIndices } from '../sorting.js';
 
@@ -42,7 +42,7 @@ function render(el, data, card, ctx) {
     if (it.url) li.setAttribute('data-url', toStr(it.url));
     if (checklist) li.appendChild(h('span', 'check', it.done ? '☑' : '☐'));
     const body = h('span', 'body');
-    const lead = typeof o.lead === 'string' && o.lead ? renderTemplate(o.lead, { item: rows[i], data, card }).trim() : '';
+    const lead = typeof o.lead === 'string' && o.lead ? renderTemplate(o.lead, subContext(ctx, { item: rows[i], data, card })).trim() : '';
     const line = h('span', 'text');
     if (lead) {
       line.appendChild(h('b', 'lead', lead));
@@ -53,7 +53,7 @@ function render(el, data, card, ctx) {
     if (it.sub) body.appendChild(h('span', 'sub', it.sub));
     li.appendChild(body);
     if (expanded && expanded.includes(key)) {
-      const box = detailElement(card, rows[i], data);
+      const box = detailElement(card, rows[i], data, ctx);
       li.classList.add('expanded');
       li.appendChild(box);
       details.push([key, box]);

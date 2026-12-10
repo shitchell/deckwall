@@ -345,3 +345,22 @@ test("the backups panel's Undo and a queued setting save are fixed to their node
   assert.deepEqual(f.calls, ['POST /api/nodes/libre/config/undo']);
   _page.node = null;
 });
+
+test('whenText: "last seen" / "updated" times follow the clock setting (units.js)', async () => {
+  const { whenText } = await import('../../app/ui/js/settings.js');
+  process.env.TZ = 'UTC';
+  try {
+    assert.equal(whenText(1700000000, { clock: '12h' }), '14 Nov 10:13 PM');
+    assert.equal(whenText(1700000000, { clock: '24h' }), '14 Nov 22:13');
+    assert.equal(whenText(1700000000, {}), '14 Nov 22:13', 'default: 24h');
+    assert.equal(whenText(0, { clock: '12h' }), '');
+    assert.equal(whenText(null), '');
+  } finally {
+    delete process.env.TZ;
+  }
+});
+
+test('settings.js shows no times through toLocaleString', () => {
+  const src = readFileSync(new URL('../../app/ui/js/settings.js', import.meta.url), 'utf8');
+  assert.ok(!/toLocale(Time|Date)?String\(/.test(src));
+});

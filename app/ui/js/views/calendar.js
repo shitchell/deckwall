@@ -11,17 +11,19 @@
 // [data-key=<its id>], inside a cell whose data-scope is that day's items
 // ("data.days.3.items"), so a tap resolves to that meeting (gestures.js scopeData) and
 // the card's items.on rules (e.g. open {{item.url}}) see it. Lines show the start time
-// (from `time`, "09:30–10:00"; none for all-day ones; hidden by CSS in a narrow cell) and
-// the subject, one line each, ellipsized. One DOM build per render; no timers.
+// (`start` through units.js, so it follows the clock pref; else the plugin's `time`,
+// "09:30–10:00", up to the dash; none for all-day ones; hidden by CSS in a narrow cell)
+// and the subject, one line each, ellipsized. One DOM build per render; no timers.
 import { h, toStr, opts, isObj, itemKey } from './util.js';
+import { format as fmtUnit, prefsOf, toEpoch } from '../units.js';
 
 // The options this view reads (the settings card form has a field for each: a test,
 // tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
 export const OPTION_KEYS = ['weekStart', 'maxPerDay', 'titles'];
 
 const DAY_MS = 86400000;
+// Parses options.weekStart (config, not display); labels come from units.js.
 const DOW = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const DOW_LABEL = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** A day name ("mon", "Sunday") -> 0 (Sun) .. 6 (Sat); anything else -> 1 (Monday). */
@@ -51,9 +53,15 @@ export function localDate(seconds) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** A meeting's start time for its line: `time` up to the dash; '' for an all-day one. */
-export function startTime(item) {
+const parses = (v) => toEpoch(v) !== null;
+
+/**
+ * A meeting's start time for its line: `start` through units (the clock pref) when it
+ * parses, else the plugin's `time` up to the dash (older homes); '' for an all-day one.
+ */
+export function startTime(item, prefs = null) {
   if (!isObj(item) || item.all_day === true) return '';
+  if (parses(item.start)) return fmtUnit('time', item.start, prefs);
   const t = toStr(item.time).split('–')[0].trim();
   return /^\d{1,2}:\d{2}$/.test(t) ? t : '';
 }
@@ -61,7 +69,7 @@ export function startTime(item) {
 /**
  * The grid -> {head: [7 weekday labels], weeks: [[7 cells]]}; a cell is
  * {date, day, index (into `days`, or -1), outside, today, past}.
- * `at`: {weekStart, today: "YYYY-MM-DD"}.
+ * `at`: {weekStart, today: "YYYY-MM-DD", prefs (units.js; null: the system's)}.
  */
 export function calendarCells(days, at = {}) {
   const ws = weekStartIndex(at.weekStart);
@@ -103,7 +111,8 @@ export function calendarCells(days, at = {}) {
     weeks.push(week);
   }
   const head = [];
-  for (let i = 0; i < 7; i += 1) head.push(DOW_LABEL[(ws + i) % 7]);
+  // A column's label: the weekday of its first-row date (a local date, so no zone shift).
+  for (const c of weeks[0]) head.push(fmtUnit('date', c.date, at.prefs ?? null, null, 'weekday'));
   return { head, weeks };
 }
 
@@ -112,7 +121,7 @@ function maxPerDayOf(o) {
   return Number.isInteger(n) && n >= 0 ? n : 2;
 }
 
-function eventLine(item, j) {
+function eventLine(item, j, prefs) {
   const cls = ['cal-event'];
   if (isObj(item) && item.all_day === true) cls.push('all-day');
   if (isObj(item) && item.now === true) cls.push('now');
@@ -121,8 +130,10 @@ function eventLine(item, j) {
   line.setAttribute('data-item', String(j));
   line.setAttribute('data-key', itemKey(item, j));
   const subject = toStr(isObj(item) ? item.subject ?? item.title ?? '' : item);
-  const time = startTime(item);
-  const full = isObj(item) && item.time ? `${toStr(item.time)} ${subject}` : subject;
+  const time = startTime(item, prefs);
+  let range = isObj(item) && item.time ? toStr(item.time) : '';
+  if (time && parses(item.end) && parses(item.start)) range = `${time}–${fmtUnit('time', item.end, prefs)}`;
+  const full = range ? `${range} ${subject}` : subject;
   if (full) line.setAttribute('title', full);
   if (time) line.appendChild(h('span', 'cal-time', time));
   line.appendChild(h('span', 'cal-subject', subject));
@@ -136,7 +147,8 @@ function render(el, data, card, ctx) {
   const titles = o.titles !== false;
   const perDay = maxPerDayOf(o);
   const now = ctx?.now ?? Date.now() / 1000;
-  const { head, weeks } = calendarCells(list, { weekStart: o.weekStart, today: localDate(now) });
+  const prefs = prefsOf(ctx);
+  const { head, weeks } = calendarCells(list, { weekStart: o.weekStart, today: localDate(now), prefs });
   const root = h('div', titles ? 'view-calendar' : 'view-calendar no-titles');
   const headRow = h('div', 'cal-head');
   for (const name of head) headRow.appendChild(h('div', 'cal-dow', name));
@@ -161,7 +173,7 @@ function render(el, data, card, ctx) {
       if (c.index >= 0) cell.setAttribute('data-scope', `${scope}.${c.index}.items`);
       if (titles) {
         const shown = Math.min(items.length, perDay);
-        for (let j = 0; j < shown; j += 1) cell.appendChild(eventLine(items[j], j));
+        for (let j = 0; j < shown; j += 1) cell.appendChild(eventLine(items[j], j, prefs));
         const more = items.length - shown;
         if (more > 0) {
           const m = h('span', 'cal-more', `+${more}`);

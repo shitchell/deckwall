@@ -53,7 +53,7 @@ test('render: one row per zone, local on top, hints; update reuses the DOM', () 
   assert.deepEqual(texts(el, '.clock-time'), ['17:15', '06:15', '--:--']);
 });
 
-test('render: defaults (format %H:%M, hint on, no local, no date); hint:false hides hints', () => {
+test('render: defaults (time per the clock pref, hint on, no local, no date); hint:false hides hints', () => {
   const el = doc.createElement('div');
   clock.render(el, null, card({ zones: [{ tz: 'Asia/Taipei' }] }), { now: NOW });
   assert.equal(el.querySelector('.clock-local'), null);
@@ -126,4 +126,39 @@ test('render: extra may be a value rule spec over ui (e.g. a °C/°F toggle)', (
   assert.deepEqual(texts(el, '.clock-extra'), ['16°C']);
   clock.update(el, [{ t: 61.4 }], c, { now: NOW });
   assert.deepEqual(texts(el, '.clock-extra'), ['61°F'], 'no ui in ctx: the plain element');
+});
+
+// ---------------------------------------------------------------- units (clock setting)
+test('units: no format follows the clock pref (local and zone rows)', () => {
+  const el = doc.createElement('div');
+  const c = card({ showLocal: true, zones: [{ label: 'Atlanta', tz: 'America/New_York' }] });
+  clock.render(el, null, c, { now: NOW, prefs: { clock: '12h', units: 'metric' } });
+  assert.equal(el.querySelector('.clock-big').textContent, '10:13 PM');
+  assert.deepEqual(texts(el, '.clock-time'), ['5:13 PM']);
+  clock.update(el, null, c, { now: NOW, prefs: { clock: '24h', units: 'metric' } });
+  assert.equal(el.querySelector('.clock-big').textContent, '22:13');
+  assert.deepEqual(texts(el, '.clock-time'), ['17:13']);
+});
+
+test('units: an explicit format wins over the clock pref', () => {
+  const el = doc.createElement('div');
+  clock.render(el, null, card({ showLocal: true, format: '%H:%M' }), { now: NOW, prefs: { clock: '12h' } });
+  assert.equal(el.querySelector('.clock-big').textContent, '22:13');
+});
+
+test('units: showDate goes through the date kind (no zero-padded day)', () => {
+  const el = doc.createElement('div');
+  const dec9 = Date.UTC(2025, 11, 9, 12, 0) / 1000; // Tue 9 Dec 2025, noon UTC
+  clock.render(el, null, card({ showLocal: true, showDate: true, hint: false, zones: [{ tz: 'UTC' }] }), { now: dec9 });
+  assert.equal(el.querySelector('.clock-date').textContent, 'Tue 9 Dec');
+  assert.deepEqual(texts(el, '.clock-hint'), ['Tue 9 Dec']);
+});
+
+test('units: zone extra templates follow the units pref', () => {
+  const el = doc.createElement('div');
+  const c = card({ zones: [{ label: 'Atlanta', tz: 'America/New_York', extra: '{{data[0].t|temp}}' }] });
+  clock.render(el, [{ t: 11.1 }], c, { now: NOW, prefs: { clock: '24h', units: 'imperial' } });
+  assert.deepEqual(texts(el, '.clock-extra'), ['52°']);
+  clock.update(el, [{ t: 11.1 }], c, { now: NOW, prefs: { clock: '24h', units: 'metric' } });
+  assert.deepEqual(texts(el, '.clock-extra'), ['11°']);
 });

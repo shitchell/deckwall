@@ -57,6 +57,7 @@ class SourceContext:
         albums=None,
         plugins=None,
         data_dir=".",
+        settings=None,
     ):
         if secrets is None:
             secrets = store.secrets.get if store is not None else (lambda name: None)
@@ -67,6 +68,13 @@ class SourceContext:
         self.albums = albums
         self.plugins = plugins
         self.data_dir = data_dir
+        # The App's settings() (stat-cached): called before a source's fields are
+        # rendered, so a hand-edited settings.json reaches units.system() (|time, ...).
+        self.settings = settings
+
+    def refresh_settings(self):
+        if self.settings is not None:
+            self.settings()
 
     def resolve_path(self, path):
         """Resolve ``path`` against the data dir unless it is absolute."""
@@ -161,6 +169,7 @@ async def _fetch_raw(src, ctx):
     module_name, field = KINDS[kind]
     module = importlib.import_module("app.sources." + module_name)
     if field is not None and field in src:
+        ctx.refresh_settings()
         src = dict(src)
         src[field] = render_obj(src[field], template_ctx(src), secrets=ctx.secrets)
     try:

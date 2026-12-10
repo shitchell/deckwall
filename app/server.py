@@ -296,6 +296,7 @@ class App:
             albums=self.albums,
             plugins=self.plugins,
             data_dir=self.data_dir,
+            settings=self.settings,
         )
         self.auth = Auth(self.store)
         # A satellite always needs a node token; make one on first start. serve()

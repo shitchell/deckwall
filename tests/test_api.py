@@ -1,5 +1,6 @@
 """End-to-end API tests: a real server on a temp data dir and an ephemeral port."""
 
+import asyncio
 import io
 import json
 import os
@@ -452,6 +453,24 @@ class UnitsPrefsTest(ApiTestBase):
         app.settings()
         self.assertEqual(units.system(), {"clock": "24h", "units": "imperial"})
         self.assertEqual(app.context()["settings"], units.system())
+
+    def test_source_templates_pick_up_a_hand_edited_settings_file(self):
+        # The scheduler renders source fields with units.system(); a hand edit of
+        # settings.json must reach them without anything else calling settings() first.
+        from app.sources import run_source
+
+        self.addCleanup(units.set_system, None)
+        app = self.srv.app
+        app.settings()
+        for clock in ("12h", "24h"):
+            with open(os.path.join(app.data_dir, clock + ".txt"), "w") as f:
+                f.write(clock)
+        src = {"id": "c", "kind": "file", "path": "{{ settings.clock }}.txt"}
+        self.assertEqual(asyncio.run(run_source(src, app.source_ctx)), "12h")
+        path = os.path.join(app.store.dir, "settings.json")
+        with open(path, "w") as f:
+            json.dump({"clock": "24h", "discovery": {"enabled": False}}, f)
+        self.assertEqual(asyncio.run(run_source(src, app.source_ctx)), "24h")
 
 
 class ScreenShowTest(ApiTestBase):

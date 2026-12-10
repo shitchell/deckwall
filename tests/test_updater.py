@@ -1482,3 +1482,30 @@ class TestUpdateCLI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RateLimitedClockTest(unittest.TestCase):
+    """The rate-limit message's time follows the clock setting (app/units.py)."""
+
+    def setUp(self):
+        from app import units
+
+        self.units = units
+        self.tz = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+
+    def tearDown(self):
+        self.units.set_system(None)
+        if self.tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = self.tz
+        time.tzset()
+
+    def test_message_follows_the_clock_setting(self):
+        self.units.set_system(None)
+        self.assertIn("after 22:13", str(updater.RateLimited(1700000000)))
+        self.units.set_system({"clock": "12h"})
+        self.assertIn("after 10:13 PM", str(updater.RateLimited(1700000000)))
+        self.assertIn("after later", str(updater.RateLimited(0)))

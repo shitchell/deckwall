@@ -1,28 +1,27 @@
 // clock view: a world clock; needs no source.
 //   options: zones [{label, tz}] (tz as for the `tz` template filter), format
-//   (strftime, default "%H:%M"), showDate (bool), showLocal (bool: a big local time
+//   (strftime; absent: the card's clock pref, 24h "19:24" or 12h "7:24 PM", via
+//   units.js), showDate (bool: the `date` kind, "Tue 9 Dec"), showLocal (bool: a big local time
 //   on top), hint (bool, default true: offset vs local, e.g. "+13h" or "+0h", and
 //   "today"/"tomorrow"/"yesterday"; every row gets one, so rows line up).
 //   A zone may add `extra`: a template rendered with {data, zone, card, now} and shown
-//   between the label and the time, e.g. a temperature from the card's source:
-//   {"label": "Manila", "tz": "Asia/Manila", "extra": "{{data[1].current.temperature_2m|round:0}}°"}.
+//   between the label and the time, e.g. a temperature from the card's source, in the
+//   card's units (metric or imperial, via |temp):
+//   {"label": "Manila", "tz": "Asia/Manila", "extra": "{{data[1].current.temperature_2m|temp}}"}.
 //   Without data (no source, or not loaded yet) it shows nothing. `extra` may also be a
-//   value rule spec over the card context (last match wins), e.g. a °C/°F switch:
-//   ["{{data[0].current.temperature_2m|round:0}}°F",
-//    {"when": "ui.celsius", "value": "{{data[0].current.temperature_2m|celsius|round:0}}°C"}].
+//   value rule spec over the card context (last match wins).
 // The DOM is built once per options object; ticks only rewrite textContent. Ticks come
 // from the shared timer in app.js (card.nowTickOf reads this module's tick()).
 import { tz, strftime, Zoned, render as renderTemplate } from '../template.js';
-import { h, opts } from './util.js';
+import { h, opts, subContext } from './util.js';
 import { resolve_value } from '../rules.js';
+import { format as fmtUnit, prefsOf } from '../units.js';
 
 // The options this view reads (the settings card form has a field for each: a test,
 // tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
 export const OPTION_KEYS = ['zones', 'format', 'showDate', 'showLocal', 'hint'];
 export const ZONE_KEYS = ['label', 'tz', 'extra'];
 
-const DEFAULT_FORMAT = '%H:%M';
-const DATE_FORMAT = '%a %d %b';
 const DAY_FORMAT = '%Y-%m-%d';
 
 /** Minutes ahead of local as "+13h", "-9h30", "+0h". */
@@ -86,16 +85,19 @@ function render(el, data, card, ctx) {
   }
   const st = el.__clock;
   const now = ctx?.now ?? Date.now() / 1000;
-  const fmt = typeof o.format === 'string' ? o.format : DEFAULT_FORMAT;
+  const prefs = prefsOf(ctx);
+  // An explicit format wins; none follows the clock pref.
+  const timeOf = typeof o.format === 'string' ? (t) => strftime(t, o.format) : (t) => fmtUnit('time', t, prefs);
+  const dateOf = (t) => fmtUnit('date', t, prefs);
   if (st.local) {
-    st.local.big.textContent = strftime(now, fmt);
-    if (st.local.date) st.local.date.textContent = strftime(now, DATE_FORMAT);
+    st.local.big.textContent = timeOf(now);
+    if (st.local.date) st.local.date.textContent = dateOf(now);
   }
   for (const r of st.rows) {
     const z = tz(now, r.zone.tz);
-    r.time.textContent = z ? strftime(z, fmt) : '--:--';
+    r.time.textContent = z ? timeOf(z) : '--:--';
     const parts = [];
-    if (z && o.showDate) parts.push(strftime(z, DATE_FORMAT));
+    if (z && o.showDate) parts.push(dateOf(z));
     if (z && o.hint !== false) {
       const hi = hints(now, z);
       if (hi.offset) parts.push(hi.offset);
@@ -107,7 +109,7 @@ function render(el, data, card, ctx) {
       r.extra.textContent =
         data === null || data === undefined || typeof tpl !== 'string'
           ? ''
-          : renderTemplate(tpl, { data, zone: r.zone, card, now, ui: ctx?.ui ?? {} });
+          : renderTemplate(tpl, subContext(ctx, { data, zone: r.zone, card, now, ui: ctx?.ui ?? {} }));
     }
   }
 }

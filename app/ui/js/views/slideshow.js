@@ -13,7 +13,7 @@
 // load that never settles. Each card instance owns its timers; destroy(el) (or
 // the root leaving the DOM, noticed at the next tick) stops them.
 import { render as renderTemplate } from '../template.js';
-import { h, toStr, opts, parseDuration, isObj } from './util.js';
+import { h, toStr, opts, parseDuration, isObj, subContext } from './util.js';
 import { photoMode, sizedUrl, cssUrl, applyLetterbox, markCard } from './photo.js';
 
 // The options this view reads (the settings card form has a field for each: a test,
@@ -194,7 +194,7 @@ function show(st, item, p) {
   front.style.opacity = '0';
   st.front = 1 - st.front;
   if (st.caption) {
-    st.captionEl.textContent = renderTemplate(st.caption, { item, data: st.items, card: st.card, now: Date.now() / 1000 });
+    st.captionEl.textContent = renderTemplate(st.caption, subContext(st.ctx, { item, data: st.items, card: st.card, now: Date.now() / 1000 }));
   }
 }
 
@@ -213,6 +213,7 @@ function render(el, data, card, ctx) {
   const items = Array.isArray(data) ? data : [];
   const st = {
     card,
+    ctx, // the card context: its clock/units prefs reach the caption
     items,
     interval: Math.max(1000, parseDuration(o.interval, 20000)),
     duration: o.transition === 'none' ? 0 : parseDuration(o.duration, 1200),
@@ -254,6 +255,7 @@ function update(el, data, card, ctx) {
   const wasEmpty = st.items.length === 0;
   st.items = Array.isArray(data) ? data : [];
   st.card = card;
+  st.ctx = ctx;
   st.seq.resize(st.items.length);
   if (wasEmpty) advance(st);
   else if (st.items.length > 1 && !st.timer) schedule(st);

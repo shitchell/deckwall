@@ -20,6 +20,13 @@
 //           rules (gestures.js columnAction); `label` is its aria-label and tooltip, and
 //           its header cell is blank. The table element keeps the specs by column index
 //           (table.__colActions); each button carries its index (data-col-action).
+//   time, date, temp, speed, precip, distance
+//           the value through units.js under the card's clock/units prefs ("22:13" or
+//           "10:13 PM", "Tue 9 Dec", "11°" or "52°", ...): from: the unit the value is
+//           in (temp C/F, speed kmh/mph/ms/kn, precip mm/in, distance km/mi/m; default
+//           the first), variant: a form (time short/seconds, date long/short/weekday,
+//           temp unit), end: "<key>" a second value shown as "start–end" (e.g. a
+//           meeting's end). The raw value is the tooltip; an unparseable one shows as is.
 // Other options: empty: "<text>" (shown instead of the table when there are no rows);
 // header: false (no header row); per column strong: true (bold),
 // nowrap: true (one line) and ellipsis: true (one line, takes the remaining width,
@@ -35,11 +42,15 @@
 import { h, toStr, opts, isObj, getPath, itemsOf, itemKey, expandedKeys, detailElement, animateOpened } from './util.js';
 import { sortedIndices } from '../sorting.js';
 import { iconElement } from '../icons.js';
+import { format as fmtUnit, prefsOf, KINDS as UNIT_KINDS } from '../units.js';
 
 // The options this view reads (the settings card form has a field for each: a test,
 // tests/js/cardform.test.mjs, checks spec/schemas/cards.json and this file's code against it).
 export const OPTION_KEYS = ['columns', 'header', 'empty', 'sort'];
-export const COLUMN_KEYS = ['key', 'label', 'type', 'icons', 'colors', 'fallback', 'icon', 'do', 'strong', 'nowrap', 'ellipsis', 'sub', 'lines', 'drop'];
+export const COLUMN_KEYS = ['key', 'label', 'type', 'icons', 'colors', 'fallback', 'icon', 'do', 'strong', 'nowrap', 'ellipsis', 'sub', 'lines', 'drop', 'from', 'variant', 'end'];
+
+// Column types that are units.js kinds (time, date, temp, ...).
+const isUnitType = (t) => !!t && Object.prototype.hasOwnProperty.call(UNIT_KINDS, t);
 
 // A column spec -> {key, label, type} plus strong/ellipsis/nowrap/icons/colors/fallback
 // when set.
@@ -56,6 +67,9 @@ function column(c) {
   if (Number.isInteger(c.lines) && c.lines > 0) col.lines = c.lines;
   if (c.drop === true) col.drop = 1;
   else if (typeof c.drop === 'number' && Number.isFinite(c.drop)) col.drop = c.drop;
+  if (isUnitType(col.type)) {
+    for (const k of ['from', 'variant', 'end']) if (typeof c[k] === 'string' && c[k]) col[k] = c[k];
+  }
   if (col.type === 'action') {
     col.label = toStr(c.label);
     if (typeof c.icon === 'string' && c.icon) col.icon = c.icon;
@@ -311,8 +325,8 @@ function colClass(c) {
   return out.join(' ') || null;
 }
 
-function cell(c, r, index) {
-  const td = typedCell(c, r, index);
+function cell(c, r, index, prefs) {
+  const td = typedCell(c, r, index, prefs);
   if (c.lines && !c.type) {
     // A clamped box: a td itself can't take -webkit-line-clamp.
     const text = td.textContent;
@@ -341,7 +355,15 @@ function cell(c, r, index) {
   return td;
 }
 
-function typedCell(c, r, index) {
+// A units.js kind's text for v -> {text, ok}: empty when missing; an unparseable v as
+// is, with ok false (units.format hands back its input unchanged).
+function unitText(c, v, prefs) {
+  if (v === null || v === undefined || v === '') return { text: '', ok: false };
+  const out = fmtUnit(c.type, v, prefs, c.from ?? null, c.variant ?? null);
+  return { text: toStr(out), ok: out !== v };
+}
+
+function typedCell(c, r, index, prefs) {
   if (c.type === 'action') {
     const td = h('td', 'cell-action');
     actionCell(td, c, index);
@@ -368,6 +390,16 @@ function typedCell(c, r, index) {
     if (v !== null && v !== undefined && v !== '') td.setAttribute('title', toStr(v));
     return td;
   }
+  if (isUnitType(c.type)) {
+    const start = unitText(c, v, prefs);
+    let text = start.text;
+    // The end only beside a formatted start (never "foo–10:00").
+    const end = start.ok && c.end && isObj(r) ? unitText(c, getPath(r, c.end), prefs) : null;
+    if (end && end.ok) text = `${text}–${end.text}`;
+    const td = h('td', `cell-${c.type}`, text);
+    if (text) td.setAttribute('title', toStr(v));
+    return td;
+  }
   return h('td', null, isObj(r) ? v : '');
 }
 
@@ -376,6 +408,7 @@ function render(el, data, card, ctx) {
   const expanded = expandedKeys(card, ctx);
   const details = [];
   const o = opts(card);
+  const prefs = prefsOf(ctx);
   if (!rows.length && typeof o.empty === 'string' && o.empty) {
     unwatchDrop(el);
     el.replaceChildren(h('div', 'table-empty', o.empty));
@@ -408,7 +441,7 @@ function render(el, data, card, ctx) {
     tr.setAttribute('data-key', key);
     cols.forEach((c, ci) => {
       // data-col: the column key, verbatim (dotted too), so a `field` cue can find the cell.
-      const td = cell(c, r, ci);
+      const td = cell(c, r, ci, prefs);
       td.setAttribute('data-col', c.key);
       if (colCells) colCells[ci].push(td);
       tr.appendChild(td);
@@ -422,7 +455,7 @@ function render(el, data, card, ctx) {
       dtr.setAttribute('data-key', key);
       const td = h('td');
       td.setAttribute('colspan', String(Math.max(1, cols.length)));
-      const box = detailElement(card, r, data);
+      const box = detailElement(card, r, data, ctx);
       td.appendChild(box);
       dtr.appendChild(td);
       tbody.appendChild(dtr);

@@ -199,3 +199,35 @@ test('render: text goes in as text', () => {
   assert.ok(!el.innerHTML.includes('<img'));
   assert.ok(el.innerHTML.includes('&lt;img'));
 });
+
+// ---------------------------------------------------------------- units (clock setting)
+// Local times (no offset), so they read the same in any zone.
+const timed = (extra = {}) => meeting('t', '22:13–23:00', 'Late', { start: '2026-12-08T22:13:00', end: '2026-12-08T23:00:00', ...extra });
+
+test('startTime: from `start` through units (clock pref); `time` when start is missing; all-day empty', () => {
+  assert.equal(startTime(timed(), { clock: '12h', units: 'metric' }), '10:13 PM');
+  assert.equal(startTime(timed(), { clock: '24h', units: 'metric' }), '22:13');
+  assert.equal(startTime(meeting('x', '09:30–10:00', 's')), '09:30');
+  assert.equal(startTime(timed({ all_day: true }), { clock: '12h' }), '');
+  assert.equal(startTime(timed({ start: 'garbage' }), { clock: '12h' }), '22:13', 'unparseable start: the plugin time');
+});
+
+test('render: a 12h card shows start times and a start–end tooltip through units', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const data = december({ 8: [timed()] });
+  calendar.render(el, data, card(), { now: NOW, prefs: { clock: '12h', units: 'metric' } });
+  const line = el.querySelector('.cal-event');
+  assert.equal(line.querySelector('.cal-time').textContent, '10:13 PM');
+  assert.equal(line.getAttribute('title'), '10:13 PM–11:00 PM Late');
+  calendar.render(el, data, card(), { now: NOW, prefs: { clock: '24h', units: 'metric' } });
+  assert.equal(el.querySelector('.cal-event').getAttribute('title'), '22:13–23:00 Late');
+  // no start/end: the plugin's own time string
+  calendar.render(el, DATA, card(), { now: NOW, prefs: { clock: '12h' } });
+  assert.equal(el.querySelector('.cal-event').getAttribute('title'), '09:00–09:30 Standup');
+});
+
+test('calendarCells: the weekday header comes from units (date kind, weekday variant)', () => {
+  const { head } = calendarCells(DATA.days, { weekStart: 'sun', today: '2026-12-08', prefs: { clock: '12h' } });
+  assert.deepEqual(head, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+});

@@ -6,7 +6,8 @@ import { parseDuration, durationSeconds, fitFontSize, itemKey, toggleExpanded } 
 import { sparkPoints, sparkPath } from '../../app/ui/js/views/sparkline.js';
 import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js';
 import { tailLines } from '../../app/ui/js/views/logtail.js';
-import { buildSrcdoc, THEME_VARS, CSP } from '../../app/ui/js/views/html.js';
+import { buildSrcdoc, THEME_VARS, CSP, scriptJSON } from '../../app/ui/js/views/html.js';
+import vm from 'node:vm';
 import { normalizeItems } from '../../app/ui/js/views/list.js';
 import { columnsFor, agoText, statusKind, initialsOf, columnsToDrop } from '../../app/ui/js/views/table.js';
 import { entriesOf, rowsOf } from '../../app/ui/js/views/kv.js';
@@ -131,7 +132,8 @@ test('buildSrcdoc injects theme vars and neutralises </style> breakouts', () => 
   assert.ok(doc.includes('<p>hi</p>'));
   assert.ok(!doc.includes('</style><script>'), doc);
   assert.ok(THEME_VARS.includes('--card-bg'));
-  assert.equal(buildSrcdoc(null, {}).includes('null'), false);
+  const body = buildSrcdoc(null, {}).split('<body>')[1];
+  assert.equal(body.includes('null'), false);
 });
 
 test('normalizeItems', () => {
@@ -1355,4 +1357,272 @@ test('table action column: a button per row with the icon and label; the table k
   // a column without a `do` renders no button
   views.table.render(el, [{ id: 'a' }], card('table', { columns: [{ type: 'action', label: 'x' }] }), {});
   assert.equal(el.querySelector('button'), null);
+});
+
+// ---------------------------------------------------------------- units: prefs reach view templates
+// A local time (no offset), so it reads 22:13 / 10:13 PM in any zone.
+const T = '2023-11-14T22:13:00';
+const P12 = { prefs: { clock: '12h', units: 'metric' } };
+
+test('template view: |time follows the card context prefs', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.template.render(el, { t: T }, card('template', { template: '{{ data.t | time }}' }), P12);
+  assert.equal(el.textContent, '10:13 PM');
+  views.template.render(el, { t: T }, card('template', { template: '{{ data.t | time }}' }), { prefs: { clock: '24h' } });
+  assert.equal(el.textContent, '22:13');
+});
+
+test('list lead: templates keep the card prefs', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.list.render(el, [{ t: T, title: 'x' }], card('list', { lead: '{{ item.t | time }}' }), P12);
+  assert.equal(el.querySelector('.lead').textContent, '10:13 PM');
+});
+
+test('row details keep the card prefs (table and list)', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const c = { id: 'c1', view: 'table', options: { columns: ['id'] }, items: { detail: '{{ item.x | temp }}' } };
+  const ctx = { ...expandedCtx(['a']), prefs: { clock: '24h', units: 'imperial' } };
+  views.table.render(el, [{ id: 'a', x: 11.1 }], c, ctx);
+  assert.equal(el.querySelector('.item-detail').textContent.trim(), '52°');
+  views.list.render(el, [{ id: 'a', x: 11.1 }], { ...c, view: 'list', options: {} }, ctx);
+  assert.equal(el.querySelector('.item-detail').textContent.trim(), '52°');
+});
+
+test('slideshow caption keeps the card prefs', async () => {
+  const H = slideshowHarness();
+  try {
+    const el = H.doc.createElement('div');
+    views.slideshow.render(el, [{ url: '/a.jpg', t: T }], card('slideshow', { caption: '{{ item.t | time }}' }), P12);
+    await H.flush();
+    assert.equal(el.querySelector('.caption').textContent, '10:13 PM');
+    views.slideshow.destroy(el);
+  } finally {
+    H.restore();
+  }
+});
+
+test('stack: a section options.clock/units override the card prefs for that section', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  const sec = (extra) => ({
+    each: 'data.list',
+    section: { header: '{{ item.t | time }}', view: 'template', options: { template: '{{ data.t | time }} {{ data.x | temp }}', ...extra } },
+  });
+  const data = { list: [{ t: T, x: 11.1 }] };
+  views.stack.render(el, data, card('stack', sec({ clock: '12h', units: 'imperial' })), { prefs: { clock: '24h', units: 'metric' } });
+  assert.equal(el.querySelector('.stack-header').textContent.trim(), '10:13 PM');
+  assert.equal(el.querySelector('.stack-body').textContent, '10:13 PM 52°');
+  // no section override: the card's prefs
+  views.stack.render(el, data, card('stack', sec({})), { prefs: { clock: '24h', units: 'metric' } });
+  assert.equal(el.querySelector('.stack-body').textContent, '22:13 11°');
+  // an invalid section value falls back to the card's
+  views.stack.render(el, data, card('stack', sec({ clock: 'bogus' })), { prefs: { clock: '12h', units: 'metric' } });
+  assert.equal(el.querySelector('.stack-body').textContent, '10:13 PM 11°');
+});
+
+// ---------------------------------------------------------------- units: table column types
+const unitTable = (columns, row, prefs) => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.table.render(el, [row], { id: 'c1', view: 'table', options: { columns } }, { prefs });
+  return [...el.querySelector('tbody').children[0].children];
+};
+const METRIC24 = { clock: '24h', units: 'metric' };
+const IMPERIAL12 = { clock: '12h', units: 'imperial' };
+
+test('table unit columns: time, date, temp, speed, precip, distance follow the prefs', () => {
+  const row = { t: T, temp: 11.1, wind: 14, rain: 2.5, dist: 3.2 };
+  const cols = [
+    { key: 't', type: 'time' },
+    { key: 't', type: 'date' },
+    { key: 'temp', type: 'temp' },
+    { key: 'wind', type: 'speed' },
+    { key: 'rain', type: 'precip' },
+    { key: 'dist', type: 'distance' },
+  ];
+  let tds = unitTable(cols, row, METRIC24);
+  assert.deepEqual(tds.map((td) => td.textContent), ['22:13', 'Tue 14 Nov', '11°', '14 km/h', '2.5 mm', '3.2 km']);
+  assert.deepEqual(tds.map((td) => td.className), ['cell-time', 'cell-date', 'cell-temp', 'cell-speed', 'cell-precip', 'cell-distance']);
+  assert.equal(tds[2].getAttribute('title'), '11.1', 'the raw value is the tooltip');
+  tds = unitTable(cols, row, IMPERIAL12);
+  assert.deepEqual(tds.map((td) => td.textContent), ['10:13 PM', 'Tue 14 Nov', '52°', '9 mph', '0.1 in', '2 mi']);
+});
+
+test('table unit columns: from and variant; unparseable values pass through; missing is empty', () => {
+  const tds = unitTable(
+    [
+      { key: 'f', type: 'temp', from: 'F', variant: 'unit' },
+      { key: 't', type: 'time', variant: 'seconds' },
+      { key: 'bad', type: 'temp' },
+      { key: 'none', type: 'temp' },
+      { key: 'f', type: 'temp', from: 'K' },
+    ],
+    { f: 52, t: '2023-11-14T22:13:20', bad: 'n/a' },
+    METRIC24,
+  );
+  assert.deepEqual(tds.map((td) => td.textContent), ['11°C', '22:13:20', 'n/a', '', '52']);
+  assert.equal(tds[3].getAttribute('title'), null);
+});
+
+test('table unit columns: end renders start–end', () => {
+  const cols = [{ key: 'start', type: 'time', end: 'end' }];
+  const row = { start: T, end: '2023-11-14T23:00:00' };
+  assert.equal(unitTable(cols, row, IMPERIAL12)[0].textContent, '10:13 PM–11:00 PM');
+  assert.equal(unitTable(cols, row, METRIC24)[0].textContent, '22:13–23:00');
+  // no end value: just the start
+  assert.equal(unitTable(cols, { start: T }, METRIC24)[0].textContent, '22:13');
+});
+
+test('table COLUMN_KEYS carries from, variant and end', async () => {
+  const { COLUMN_KEYS } = await import('../../app/ui/js/views/table.js');
+  for (const k of ['from', 'variant', 'end']) assert.ok(COLUMN_KEYS.includes(k), k);
+});
+
+// ---------------------------------------------------------------- units: the html frame helper
+// Runs the srcdoc's inline units script against a fake frame: elements made with the
+// fake DOM, a document that queues DOMContentLoaded, and captured timers.
+function runFrame(srcdoc, build, { now = Date.now() } = {}) {
+  const doc = installFakeDOM();
+  const body = doc.createElement('body');
+  build(doc, body);
+  const loaded = [];
+  const timers = [];
+  const document = {
+    readyState: 'loading',
+    addEventListener: (ev, fn) => ev === 'DOMContentLoaded' && loaded.push(fn),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+  };
+  const RealDate = Date;
+  const FakeDate = class extends RealDate {
+    constructor(...a) {
+      super(...(a.length ? a : [now]));
+    }
+    static now() {
+      return now;
+    }
+  };
+  const ctx = { document, Date: FakeDate, Math, Number, String, JSON, Object, Array, RegExp, setTimeout: (fn, ms) => timers.push({ fn, ms }) };
+  ctx.window = ctx;
+  const m = /<script>([\s\S]*?)<\/script>/.exec(srcdoc);
+  assert.ok(m, 'the srcdoc has an inline script');
+  vm.runInNewContext(m[1], ctx);
+  loaded.forEach((fn) => fn());
+  return { ctx, timers, body };
+}
+const mk = (doc, body, attrs) => {
+  const e = doc.createElement('span');
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  body.appendChild(e);
+  return e;
+};
+
+test('html srcdoc: an inline script with the prefs, before the body', () => {
+  const doc = buildSrcdoc('<b data-temp="52" data-from="F"></b>', {}, { clock: '24h', units: 'metric' });
+  assert.ok(doc.includes('window.units='), doc.slice(0, 400));
+  assert.ok(doc.includes('{"clock":"24h","units":"metric"}'));
+  assert.ok(doc.indexOf('<script>') < doc.indexOf('<body>'));
+  // equal prefs: the same srcdoc (no needless reload); other prefs: a different one
+  assert.equal(doc, buildSrcdoc('<b data-temp="52" data-from="F"></b>', {}, { clock: '24h', units: 'metric' }));
+  assert.notEqual(doc, buildSrcdoc('<b data-temp="52" data-from="F"></b>', {}, { clock: '24h', units: 'imperial' }));
+});
+
+test('scriptJSON: a value cannot close the script element', () => {
+  const out = scriptJSON({ x: '</script><script>alert(1)</script>' });
+  assert.ok(!out.includes('<'), out);
+  assert.deepEqual(JSON.parse(out), { x: '</script><script>alert(1)</script>' });
+});
+
+test('html frame: data-* elements are filled through units under the prefs', () => {
+  const els = {};
+  const build = (doc, body) => {
+    els.f = mk(doc, body, { 'data-temp': '52', 'data-from': 'F' });
+    els.c = mk(doc, body, { 'data-temp': '11.1' });
+    els.u = mk(doc, body, { 'data-temp': '11.1', 'data-variant': 'unit' });
+    els.bad = mk(doc, body, { 'data-temp': 'n/a' });
+    els.w = mk(doc, body, { 'data-speed': '14' });
+    els.p = mk(doc, body, { 'data-precip': '2.5' });
+    els.d = mk(doc, body, { 'data-distance': '3.2' });
+    els.t = mk(doc, body, { 'data-time': T });
+    els.e = mk(doc, body, { 'data-time': '1700000000' });
+    els.dt = mk(doc, body, { 'data-date': T, 'data-variant': 'long' });
+  };
+  process.env.TZ = 'UTC';
+  try {
+    runFrame(buildSrcdoc('', {}, { clock: '24h', units: 'metric' }), build);
+    assert.deepEqual(
+      ['f', 'c', 'u', 'bad', 'w', 'p', 'd', 't', 'e', 'dt'].map((k) => els[k].textContent),
+      ['11°', '11°', '11°C', 'n/a', '14 km/h', '2.5 mm', '3.2 km', '22:13', '22:13', 'Tuesday 14 November'],
+    );
+    runFrame(buildSrcdoc('', {}, { clock: '12h', units: 'imperial' }), build);
+    assert.deepEqual(
+      ['f', 'c', 'u', 'bad', 'w', 'p', 'd', 't', 'e'].map((k) => els[k].textContent),
+      ['52°', '52°', '52°F', 'n/a', '9 mph', '0.1 in', '2 mi', '10:13 PM', '10:13 PM'],
+    );
+  } finally {
+    delete process.env.TZ;
+  }
+});
+
+test('html frame: data-time="now" shows the current time and ticks on the minute (each second with seconds)', () => {
+  const now = Date.UTC(2023, 10, 14, 22, 13, 20);
+  let el;
+  process.env.TZ = 'UTC';
+  try {
+    const f = runFrame(buildSrcdoc('', {}, { clock: '24h', units: 'metric' }), (doc, body) => (el = mk(doc, body, { 'data-time': 'now' })), { now });
+    assert.equal(el.textContent, '22:13');
+    assert.equal(f.timers.length, 1);
+    assert.equal(f.timers[0].ms, 40000, 'aligned to the next minute');
+    let sec;
+    const g = runFrame(buildSrcdoc('', {}, {}), (doc, body) => (sec = mk(doc, body, { 'data-time': 'now', 'data-variant': 'seconds' })), { now });
+    assert.equal(sec.textContent, '22:13:20');
+    assert.equal(g.timers[0].ms, 1000);
+    // no `now` element: no timer
+    const n = runFrame(buildSrcdoc('', {}, {}), (doc, body) => mk(doc, body, { 'data-temp': '1' }), { now });
+    assert.equal(n.timers.length, 0);
+  } finally {
+    delete process.env.TZ;
+  }
+});
+
+test('html frame: units.format(kind, value, from, variant) and units.prefs for frame scripts', () => {
+  const { ctx } = runFrame(buildSrcdoc('', {}, { clock: '12h', units: 'imperial' }), () => {});
+  assert.equal(ctx.units.format('temp', 11.1), '52°');
+  assert.equal(ctx.units.format('temp', 52, 'F'), '52°');
+  assert.equal(ctx.units.format('temp', 52, 'F', 'unit'), '52°F');
+  assert.equal(ctx.units.format('speed', 14), '9 mph');
+  assert.deepEqual({ ...ctx.units.prefs }, { clock: '12h', units: 'imperial' });
+  assert.equal(typeof ctx.units.fill, 'function');
+});
+
+test('html view: the card prefs are in the srcdoc, so a prefs change reloads the frame', () => {
+  const doc = installFakeDOM();
+  const el = doc.createElement('div');
+  views.html.render(el, '<b data-temp="11"></b>', card('html'), { prefs: { clock: '24h', units: 'metric' } });
+  const a = el.querySelector('iframe').srcdoc;
+  assert.ok(a.includes('"units":"metric"'));
+  views.html.render(el, '<b data-temp="11"></b>', card('html'), { prefs: { clock: '24h', units: 'imperial' } });
+  const b = el.querySelector('iframe').srcdoc;
+  assert.ok(b.includes('"units":"imperial"'));
+  assert.notEqual(a, b);
+});
+
+test('table unit columns: an unparseable start shows raw, without the end', () => {
+  const cols = [{ key: 'start', type: 'time', end: 'end' }];
+  assert.equal(unitTable(cols, { start: 'foo', end: T }, METRIC24)[0].textContent, 'foo');
+  const temp = [{ key: 'lo', type: 'temp', end: 'hi' }];
+  assert.equal(unitTable(temp, { lo: 'n/a', hi: 15 }, METRIC24)[0].textContent, 'n/a');
+  assert.equal(unitTable(temp, { lo: 11, hi: 15 }, METRIC24)[0].textContent, '11°–15°');
+});
+
+test('html srcdoc: the inlined head script holds no </script or <!-- (case-insensitive)', () => {
+  const head = buildSrcdoc('', {}).split('<body>')[0];
+  const open = head.indexOf('<script>');
+  const close = head.lastIndexOf('</script>');
+  assert.ok(open >= 0 && close > open);
+  const inner = head.slice(open + '<script>'.length, close);
+  assert.ok(!/<\/script/i.test(inner), 'a </script inside the inlined units script');
+  assert.ok(!/<!--/.test(inner), 'a <!-- inside the inlined units script');
 });

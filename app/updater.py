@@ -40,7 +40,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from app import VERSION, bootguard
+from app import VERSION, bootguard, units
 from app.config import parse_duration
 
 log = logging.getLogger(__name__)
@@ -206,7 +206,7 @@ def sha256_file(path):
 class RateLimited(UpdateError):
     def __init__(self, reset):
         self.reset = reset
-        when = time.strftime("%H:%M", time.localtime(reset)) if reset else "later"
+        when = units.format("time", reset) if reset else "later"  # the clock setting
         super().__init__("GitHub rate limit reached; next check after %s" % when)
 
 
