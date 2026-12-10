@@ -346,8 +346,9 @@ def _validate_todo(obj, errors):
     can reach the providers (plan 2026-12-09-todo, open question 6)."""
     refs = obj.get("from")
     if "from" in obj:
-        if not isinstance(refs, list) or not refs:
-            errors.append("from must be a non-empty list")
+        # [] is what the settings form saves when every entry is removed: as absent.
+        if not isinstance(refs, list):
+            errors.append("from must be a list")
             refs = None
         else:
             for i, ref in enumerate(refs):

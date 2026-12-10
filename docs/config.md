@@ -205,12 +205,12 @@ A source fetches a value on a schedule; cards display it. Common fields:
 
 | field | meaning |
 |---|---|
-| `kind` | `http`, `command`, `file`, `static`, `album`, `plugin`, `merge` (required) |
+| `kind` | `http`, `command`, `file`, `static`, `album`, `plugin`, `merge`, `todo` (required) |
 | `every` | poll interval, a duration or a rule spec (server context). Default `60s`. `settings.sourceEvery` overrides it when it resolves to a value. |
 | `timeout` | a duration; default `settings.sourceTimeout` / 20 s |
 | `pick` | reshape the raw value (below); empty means the raw value |
-| `node` | run on a paired satellite of this name (see `docs/satellites.md`); absent, `""`, `"home"` or this node's name = local |
-| `actions` | named actions cards can invoke (below) |
+| `node` | run on a paired satellite of this name (see `docs/satellites.md`); absent, `""`, `"home"` or this node's name = local. Not on `merge` or `todo` |
+| `actions` | named actions cards can invoke (below). Not on `todo`, whose actions are built in |
 
 Only sources shown on a connected screen are polled (an unused source stops after 30 s).
 While any screen is connected, the source of every card with `cues` is polled too (an
@@ -339,6 +339,104 @@ Examples for the common cases:
 
 Partial failure needs no config: with `libre` offline its group shows `state: "error"` and
 its last rows stay; a card can show `{{ failed }}` or each group's `error`.
+
+**`todo`**: a todo list from one or more **todo providers**, merged. A provider is a
+named entry of a node's `todo.providers` setting ([todo lists](#todo-lists)), such as a
+markdown checklist file; a source names it as `"<node>:<provider>"`. The source fetches
+nothing itself: the node's todo service reads each provider (a satellite's through the
+satellite) and merges them.
+
+| field | meaning |
+|---|---|
+| `from` | the providers to merge, in order, e.g. `["k88:text", "libre:text"]`. A node part that is `home` or this node's own `node.name` means this node; any other names a paired satellite. Absent: every provider of this node, in settings order. When present, a list without duplicates (an empty list counts as absent); `home:text` and `k88:text` (on the node named `k88`) are the same provider, so naming both is refused |
+| `addTo` | where the card's new **top-level** items go: one of `from`, and a provider that can add items. Absent with `from` absent: this node's first provider that can add. Absent with `from`: the card can't add top-level items (sub-items still go to their parent's provider). Without `from` it must be on this node (`home:<provider>`) |
+
+`node` and `actions` are refused (`node: a todo source reaches each provider's node
+itself`; `actions: todo sources have toggle, add and remove built in`).
+
+```json
+{"id": "todo-main", "kind": "todo", "from": ["k88:text", "libre:text"], "addTo": "k88:text"}
+{"id": "todo-work", "kind": "todo", "from": ["work:text"], "addTo": "work:text"}
+```
+
+**Checked on save.** The shape is checked like any source (`from[1] must be
+"node:provider"`, `from[2] is a duplicate`, `addTo must be one of from`, `from[1] names
+the same provider as from[0]`). Then `PUT /api/config/sources/<id>` asks each node in
+`from` (and `addTo`) for its providers: a provider that doesn't exist is a 422
+(`from: libre has no todo provider 'txt'`), and so is an `addTo` that can't add
+(`addTo: work:jira can't add items`) or a node that isn't paired. A node that can't be
+reached is not an error: the source saves with a warning (`addTo: node libre is offline;
+not checked`), and the action is checked again when it runs.
+
+**The value:**
+
+```json
+{"items": [{"id": "k3f9", "key": "k88:text/k3f9", "text": "Move house", "done": false,
+            "parent": null, "created": 1765317600.0, "done_at": null, "url": null,
+            "provider": "k88:text", "depth": 0, "progress": {"done": 1, "total": 2},
+            "offline": false, "can_add": true, "can_remove": true}],
+ "providers": [{"provider": "k88:text", "state": "ok", "error": null, "at": 1765318000.0, "count": 5},
+               {"provider": "libre:text", "state": "offline", "error": "node libre unreachable: …",
+                "at": 1765317000.0, "count": 3}],
+ "addTo": "k88:text", "canAdd": true, "addToState": "ok",
+ "open": 4, "done": 4, "total": 8, "multi": true}
+```
+
+- `items`: every provider's items, **ordered** at every level of the tree: open items
+  first, in file order (at the top level, providers in `from` order), then done items,
+  the most recently done first (done items without a time last, in file order). Each
+  child follows its parent. `id` is unique within its provider, `key` (`provider/id`)
+  across the list; `parent` is an id in the same provider. `created` and `done_at` are
+  epoch seconds (show them through the `units` filters, `|time` / `|date`). `depth` is 0
+  at the top level; `progress` counts the item's **direct** children (`null` for an item
+  without children). `url` is an http(s) link or `null` (a plugin provider can set one;
+  the `todo-item` menu then offers Open). `can_add`/`can_remove`: what the item's
+  provider supports; `offline`: the item comes from a provider that couldn't be read
+  this time (below).
+- `providers`: one per entry of `from`: `state` `ok`, `offline` (its node can't be
+  reached) or `error` (with `error`: an unknown provider, a file that can't be read, a
+  satellite too old for todo lists: `node libre doesn't support todo (update it)`; a
+  satellite's reply that isn't a sound tree, with duplicate ids, a missing parent, a cycle,
+  more than 2000 items or more than 16 levels: `node libre sent an invalid todo list for
+  text`),
+  `at` (when its items were last read; `null` if never), `count` (its items).
+- `addTo` (as `from` names it, or `null`), `canAdd` (`addTo` can add and was read
+  this time), `addToState` (its provider's `state`).
+- `open`, `done`, `total`: item counts (sub-items included), e.g. a chip
+  `{{data.open}}`. `multi`: the source names more than one provider.
+
+**Offline providers.** A provider that fails keeps its last good items (as `merge` keeps
+a failed input's rows), with `offline: true`; the source itself stays `ok`. Those items
+can't be toggled, removed or given sub-items until the provider is back. A remote read
+gives up after 8 s, so one slow node doesn't hold up the rest (the source's own timeout
+is still `sourceTimeout`). Last good items live in the server's memory: after a restart
+an offline provider shows no items until it is read once. The card offers no toggle,
+Remove or Add sub-item on them; an action sent anyway fails while the node is still
+unreachable (`libre is offline`).
+
+**Actions** are built in: `toggle`, `add` and `remove` (`POST
+/api/sources/<id>/actions/<name>`, or `{"action": "toggle", "args": {...}}` from a card).
+Every action names the item's provider as `args.provider` (as the item's `provider`
+gives it) and runs on that provider, on its own node:
+
+| action | args | does |
+|---|---|---|
+| `toggle` | `provider`, `id`, `done?` | sets the item (`done` absent: flips it), with the cascade ([todo lists](#todo-lists)) |
+| `add` | `text`, `parent?` (+ `provider` with a `parent`) | adds a sub-item under `parent` in its provider, or, without `parent`, a top-level item in `addTo` |
+| `remove` | `provider`, `id` | deletes the item and all its sub-items (they are not archived) |
+
+`text` is cleaned before it is written: line breaks and `<!--` / `-->` are removed,
+spaces trimmed, at most 500 characters; empty text is refused. Ids must match
+`[a-z0-9][a-z0-9-]{0,31}`, and the provider must be one of this source's (`provider
+libre:jira is not in this list`). An item that is no longer there (the file changed)
+fails with `item not found (the list changed); refreshing`. After the action the
+source refreshes as usual (up to 5 s), which brings the cascade, the new order and the
+counts.
+
+An action on a provider of **another node** is a satellite write: it needs the kiosk on
+this device or a login (PIN session or API token), else 403 `remote actions need the
+kiosk or a login`, even without a PIN. Actions on this node's providers follow the
+normal rules (open to the LAN without a PIN).
 
 ### Templated fields
 
@@ -670,6 +768,7 @@ off-screen cards can change ([sources](#sources)).
 | `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime; absent: the card's `clock` pref, `19:24` / `7:24 PM`; set, it is kept exactly), `showDate` (adds the date, through the `date` kind: `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`, in the card's units: `"extra": "{{data[1].current.temperature_2m|temp}}"` (`11°` / `52°`; nothing shows until the source has data). `extra` may also be a value rule spec over the card context; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text), `sort` (display order; see [sorting rows](#sorting-rows)) |
+| `todo` | a [`todo` source](#kinds)'s value | a nested checklist: one row per item in the source's order, indented `--todo-indent` (1.1em) per level, with ☐/☑, the text (plain text, never markup), the `1/2` progress of an item with sub-items, and a faint tag naming where the item lives (`--todo-tag-opacity`): the node (`libre`), or the whole `node:provider` when two providers on one node are shown. Done rows are struck through and muted; rows from an offline provider are dimmed (`--todo-offline-opacity`). `empty` (default `Nothing to do`), `tags`: `auto` (default: tags when the source merges more than one provider), `true` or `false`. While the card is **focused**: a **tap** on a row toggles it (not on an offline row); a **long-press** opens the built-in [`todo-item` menu](#menus) (Add sub-item, Open, Remove); and a **➕ row** at the top (only when the source has an `addTo`) holds a real text field, so the on-screen keyboard opens (it sits at the top because the keyboard covers the bottom of the screen). Enter (or ➕) adds the text to `addTo` and keeps the field open, focused and empty. A refresh never closes the keyboard or loses typed text; text left in the field when the card unfocuses is back when it is focused again. When `addTo` is offline the row says `libre:text is offline` (or `… can't add items now`), keeps the text and adds nothing until it is back. See [below](#todo-cards) |
 | `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis, drop}]` (dotted keys ok; default: every key seen). `type`: `status` (a badge by value, case-insensitive: ✓ for `succeeded` `success` `successful` `passed` `pass` `ok` `done` `true`; ✗ for `failed` `failure` `fail` `error` `errored` `bad` `broken` `false`; ! for `partiallySucceeded` `partial` `warning` `warn` `unstable`; – for `canceled` `cancelled` `skipped` `aborted` `idle`; a spinner for `inProgress` `notStarted` `running` `queued` `pending` `started` `waiting` `cancelling` `postponed` or empty (one turn per `--spin-duration`, default 2s); a pulsing two-squares mark (`--pulse-duration`) for work running elsewhere, in the background: `background` `backgrounded` `delegated` `subagents`; a calm ASCII `>_` in the accent colour while a shell command runs: `shell` `background-shell`; the same `>_` in white on red when one is probably stuck: `stuck` `shell-stuck` `hung`; a small horizontal gauge, completely filled (one solid bar in the warn colour inside a text-coloured outline), when something is full, e.g. a Claude session's context: `full` `context-full`; the same gauge outline with a grey fill squeezing to about a third and back (`--pulse-duration`) while it compacts: `compacting` `compact`; ? for anything else), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below), `action` (a button per row that runs an action for that row; see below), and the units kinds `time`, `date`, `temp`, `speed`, `precip`, `distance` (see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `empty`: text shown instead of the table when there are no rows (e.g. `No more meetings today`). `sub: "<key>"` shows that key's value as a muted, smaller second line under the cell's own (e.g. a chat's name under its sender; nothing when empty). `lines: n` wraps the cell but cuts it at `n` lines with `…` (the full text is the tooltip), for long text that should neither push other rows away nor shrink to one line. `drop: true` (or a number, a priority; `true` = 1) hides the whole column, header and cells, while the table lacks room: it overflows the card, or an `ellipsis` cell is cut short. Lower numbers go first (equal ones rightmost first), one column at a time until the rest fits; the column comes back when there is room again (re-measured on each render and when the card's width changes). E.g. `{"key": "host", "drop": true}` next to an `ellipsis` name column drops the host before the names get cut. `sort`: display order (see [sorting rows](#sorting-rows)). A table's last row has no bottom rule (the card's edge, or a `stack` divider, ends it) |
 | `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. Or `each`: a dotted path over the card context to a list (e.g. `data.sources`) gives one tile per element instead of `items`, from `tile` (`{icon, value, label, when}`; every string a template, `when` an expression, all with the card context plus `item` (the element) and `index`). The default `tile` reads the [`sources` convention](satellites.md#the-sources-convention): `{"icon": "{{item.icon}}", "value": "{{item.count}}", "label": "{{item.label}}"}`. Each tile's `data-key` is the element's `id`/`key`/index, and a tapped tile's `item` is its element. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
 | `stack` | anything holding a list | one section per element of a list, each a header over a child view of that element's data; the number of sections follows the data. `each`: a dotted path over the card context to the list (e.g. `data.sources`). `divider: true` draws a rule between sections. `section`: `header` (a markdown template with the card context plus `item`, the element, and `index`; rendered by the safe markdown renderer), `view` (any view but `stack`: one level of nesting), `data` (a dotted path on the element, `item.items` or `items`; absent: the element itself), `options` (the child view's options, e.g. a table's `columns` and `sort`; its `clock`/`units` override the card's for that section's header and view), `empty` (text shown instead of the child view when its data has no rows; the header still shows). Rows in a section keep their own `data-item`/`data-key`, so the card's `items.on` rules and `items.detail` act on the touched row of that section. See the example below |
@@ -787,6 +886,29 @@ Tiles carry `data-item` (the index in `items`, or in the `each` list) and `data-
 `items.on` gesture rules and update cues can target a tile. A gesture's `item` is
 `{index}`, or the source value's row at that index when the value is a list or has
 `items`; with `each`, it is the tile's element of that list.
+
+#### Todo cards
+
+```json
+{"id": "todo", "source": "todo-main", "view": "todo", "title": "Todo",
+ "chips": [{"text": "{{data.open}}"}]}
+```
+
+The view's own row rules are defaults: they come before the card's `items.on` in the
+row tier, so a card rule for the same gesture wins (the last match wins). They are:
+
+```json
+[{"gesture": "tap", "when": "card.focused && item && !item.offline",
+  "do": {"action": "toggle", "args": {"provider": "{{item.provider}}", "id": "{{item.id}}"}}},
+ {"gesture": "longpress", "when": "card.focused && item", "do": {"menu": "todo-item"}}]
+```
+
+For example, to open an item's link on a tap instead (a plugin provider's items with a
+`url`), give the card `"items": {"on": [{"gesture": "tap", "when": "card.focused &&
+item.url", "do": {"open": "{{item.url}}"}}]}`; rows without a `url` still toggle. The ➕
+row runs `{"action": "add", "args": {"text": "{{input}}"}}` with the typed text as
+`input` (so a `{{…}}` typed in it is added as typed). A tap flips the row at once; the
+cascade, the new order and the counts arrive with the refresh that follows the action.
 
 #### Calendar cards
 
@@ -1095,7 +1217,7 @@ the keys above plus
 
 A gesture rule: `{"gesture": G, "when": EXPR, "do": ACTION}`. `G` is `"tap"`,
 `"longpress"`, `"swipe"` (add `"fingers": 2` in the object form for a two-finger swipe; rules without `fingers` match one finger), `"circle"` (one finger draws a circle anywhere; a glitter trail follows once the stroke curves; `gesture.dir` is `cw`/`ccw`), or `{type, dir?, zone?}` (`dir`: `left|right|up|down`).
-A tap on a table `action` column's button runs that column's `do` and nothing else. Otherwise, gestures bubble like DOM events, innermost first: the touched row's rules (the card's `items.on`; only when the finger landed on a row), then the card's `on` rules, then `settings.gestures`. The first tier with a matching rule wins; within a tier the last match wins. Exception: a gesture that starts in an edge zone tries the `settings.gestures` rules aimed at an edge zone first, so the edge Back gesture works over any card or row. Only `settings.gestures` rules may run `js` actions.
+A tap on a table `action` column's button runs that column's `do` and nothing else. Otherwise, gestures bubble like DOM events, innermost first: the touched row's rules (its view's default row rules, which only the [`todo` view](#todo-cards) has, then the card's `items.on`; only when the finger landed on a row), then the card's `on` rules, then `settings.gestures`. The first tier with a matching rule wins; within a tier the last match wins. Exception: a gesture that starts in an edge zone tries the `settings.gestures` rules aimed at an edge zone first, so the edge Back gesture works over any card or row. Only `settings.gestures` rules may run `js` actions.
 
 `gesture.zones` (also matched by `zone`): `left-edge`, `right-edge`, `top-edge`,
 `bottom-edge` (24 px), `left-third`, `center-third`, `right-third`, the corners of the card under the finger `card-tl`, `card-tr`, `card-bl`, `card-br` (64 px; e.g. make a corner chip tappable), screen corners `tl`, `tr`,
@@ -1150,8 +1272,26 @@ card's view stops meanwhile) and "Edit card" (`/settings#cards/<id>`).
 | `{"open": URL, "in": TARGET}` | open an http(s) URL (template). Same-origin pages open in this window. Others go to `in` (template; default `settings.links.openIn`): `"local"` shows them in a full-screen viewer on this screen (✕ to close, Back closes it too; its bar has "Send to <node>" for each online paired node and "Open in browser"); a paired node's name sends them to that node's desktop browser (`POST /api/open`) and toasts `Sent to <node>`; if that fails it toasts the error and shows the page in the local viewer instead. A non-string `links.openIn` counts as `"local"`. On a home node, sending to a node (or opening on the home's own desktop) needs the kiosk on the same device or a login; see [satellites](satellites.md#opening-links-on-a-satellite) |
 | `{"set": {"key": value}, "for": "5s"}` | set `ui.key` (optionally reverting after `for`) |
 | `{"toggle": "key"}` | flip `ui.key` |
+| `{"input": LABEL, "then": ACTION}` | ask for a line of text, then run `then` with it (below) |
 | `{"toast": TEXT}` | show a toast (template) |
 | `{"js": CODE}` | run JS with `app` (`get`, `set`, `run`, `api`) and `ctx`; **only from `settings.gestures`**, never from cards |
+
+**Asking for text.** `{"input": LABEL | {"label", "placeholder"?, "value"?}, "then":
+ACTION}` opens the bottom sheet with `LABEL` as its question, a real text field (focused,
+so the on-screen keyboard opens), Cancel and OK. OK or Enter runs `then` with the context
+plus **`input`**, the typed text trimmed, so `then`'s templates use `{{input}}`. Cancel,
+Back, a tap outside the sheet, or empty text runs nothing. `label`, `placeholder` and
+`value` (the field's starting text) are templates over the context. `then` is any action
+(an `action` to send the text to the card's source, an `open`, a list…); it comes from
+the same rule, so a card's `input` can't run `js` either. The text is passed as data:
+anything typed, `{{…}}` included, reaches `then` as typed, and is only rendered where
+`then` puts `{{input}}`. In a URL, encode it:
+
+```json
+{"gesture": "longpress", "when": "card.focused",
+ "do": {"input": {"label": "Search Jira for…", "placeholder": "words"},
+        "then": {"open": "https://jira.example/issues/?jql=text~%22{{input|urlencode}}%22"}}}
+```
 
 Links inside cards only open (through `open`, so they follow `settings.links.openIn`)
 when the card is focused. Sites that refuse to be framed show blank in the viewer; use
@@ -1220,10 +1360,113 @@ where the default is an object means "use the default".
 | `cues.cooldown` | `"5s"` | after a cue sound, further sounds within this time are skipped |
 | `cues.holdMax` | `"1h"` | how long a held (off-screen) highlight waits for its card to show |
 | `update.mode`, `update.every`, `update.prerelease` | `"auto"`, `"6h"`, `false` | self-update from GitHub releases: `auto` installs and restarts (rolling back a crash loop), `notify` only reports, `off` never checks. See [`deploy.md`](deploy.md#auto-update) |
+| `todo.providers`, `todo.archiveAfter` | `{}`, `"24h"` | this node's todo providers and when finished items are archived; see [todo lists](#todo-lists). On satellites too |
 | `debug.fpsOverlay` | `false` | a small corner readout of the dashboard's frame rate (`requestAnimationFrame` callbacks per second, updated each second). `?fps=1` in the dashboard URL does the same for one page |
 
 Lists replace; objects merge with the defaults. `PATCH /api/config/settings` deep-merges and a
 `null` deletes a key (back to the default).
+
+## Todo lists
+
+Each node (home or satellite) has its own **todo providers**: the `todo` settings group
+(`/settings` → Todo; a satellite's from the home's settings page, "Editing:" the
+satellite). A [`todo` source](#kinds) on the home names them as `<node>:<provider>` and
+merges them; a [`todo` card](#views) shows the list.
+
+```json
+"todo": {
+  "providers": {"text": {"kind": "text", "path": "~/todo.md"}},
+  "archiveAfter": "24h"
+}
+```
+
+| key | default | |
+|---|---|---|
+| `todo.providers` | `{}` | name → provider config. The name is how sources refer to it (`libre:text`): lower-case letters, digits, `-` and `_`, starting with a letter or digit. `kind` picks the provider: `text` (built in, below) or a plugin provider's `KIND` ([plugins](#plugins)); every other key is that provider's own (the whole entry is the provider's `config`) |
+| `todo.archiveAfter` | `"24h"` | how long a finished top-level item (with all its sub-items) stays on the list before it is archived, or just hidden when its provider can't archive. A value that doesn't parse counts as `24h` |
+
+`GET /api/todo/providers` lists a node's providers and what each can do
+([api.md](api.md#todo-lists)).
+
+### The `text` provider
+
+`{"kind": "text", "path": "todo.md"}`: a markdown checklist file. `path` is relative to
+the data dir unless absolute; `~` expands. A missing file is an empty list; the first
+item added creates it. It can add, remove and archive.
+
+```markdown
+# Home
+
+- [ ] Move house <!-- id:k3f9 c:2026-12-09T22:00 -->
+  - [x] Book van <!-- id:p01x c:2026-12-09T22:01 d:2026-12-10T08:00 -->
+  - [ ] Pack books
+- [ ] Call the bank
+```
+
+- **Items** are lines `- [ ] text` or `* [ ] text`, done with `[x]` (or `[X]`).
+  **Two spaces of indentation nest** an item under the item above it (a tab counts as two
+  spaces); deeper indentation than one level more still makes a child of the line above.
+- **The comment** at the end of a line holds the metadata, invisible when the markdown is
+  rendered: `id:` the item's id, `c:` when it was created, `d:` when it was done. Times
+  are the server's local time, to the minute (`2026-12-09T22:00`). Other `key:value`
+  pairs are kept as they are. Values can't contain spaces.
+- **Hand-typed lines** work without a comment. Such a line's id comes from its text
+  (`t` + 5 characters of a hash; `-2`, `-3`… for repeats in one file), and the comment
+  is added the next time deckwall writes the file. Until then, changing the line's text
+  by hand changes its id, so a card still showing the old text gets `item not found
+  (the list changed); refreshing` and refreshes. Two lines with the same `id:` (a copied
+  line) keep it on the first; the other is treated as hand-typed (an id from its text,
+  written into its comment on the next write).
+  New items get a random 4-character id.
+- **Every write** re-reads the file, changes it, writes every checklist line with its
+  comment, and replaces the file atomically (a temporary file renamed over it; through a
+  symlink, its target; the file's mode is kept). All other lines (headings, notes, blank
+  lines), the line endings and a BOM are kept byte for byte. New top-level items go after
+  the last checklist line (or at the end of the file), sub-items after their parent's
+  last descendant, indented two spaces more, with the parent's bullet.
+- **Fenced code blocks** (lines starting with ` ``` ` or `~~~`, indentation allowed) are
+  skipped: a checklist line inside one is not an item. **An unclosed fence hides every
+  checklist line after it** from the list; the lines stay in the file, untouched. Close
+  the fence and they come back.
+- **Archive:** finished trees are appended to `<name>.done.md` beside the file (for
+  `todo.md`, `todo.done.md`; beside a symlink's target), with their comments, then
+  removed from the file. Lines already in the archive aren't appended twice.
+- The file is shared safely with a `file` source's `checklist.*` actions on the same
+  file in the same server (one lock).
+
+### The rules every provider gets
+
+These run once, in the server, for every provider (a plugin provider gets them too):
+
+- **Cascade** (within one provider): checking an item checks all its sub-items; checking
+  the last open sub-item checks its parent, and so on upwards; unchecking an item
+  unchecks every item above it. **Unchecking a parent leaves its sub-items as they
+  are**: tap it again to check them all.
+- **Progress:** an item with sub-items carries `progress` (`1/2` on the card), counting
+  its direct sub-items.
+- **Archive:** a top-level item and all its sub-items, all done, whose most recent `d:`
+  is at least `archiveAfter` old, is archived the next time the list is read (every poll
+  of a `todo` source that is in use; no separate timer). A done item without `d:` (one
+  checked by hand) gets `d:` set to the time deckwall first reads it, so its timer starts
+  then; that and archiving are the only writes a read makes. A provider that can't
+  archive just stops showing the tree after `archiveAfter`.
+- **Order:** see the [`todo` source](#kinds).
+
+### Known behaviours
+
+- **An editor holding an old copy can overwrite the card's changes.** deckwall re-reads
+  the file before every write, but an editor that loaded the file earlier and saves later
+  writes its own copy over deckwall's (no locking protocol exists that editors honour).
+  Reload the file in the editor before editing it if the card was used meanwhile.
+- **Unchecking a parent leaves its sub-items checked** (above).
+- **The count may lag a moment.** A tap flips only the tapped row at once; the cascade,
+  the new order, the parent's `1/2` and chips such as `{{data.open}}` follow with the
+  refresh after the action.
+- **Remote add, remove and toggle need the kiosk or a login** (or an API token): on a
+  home node, an action on a satellite's provider from any other browser needs a login,
+  even without a PIN ([the `todo` source](#kinds)).
+- An older satellite has no todo routes: its providers show the error `node libre
+  doesn't support todo (update it)` until it updates.
 
 ## Registry
 
@@ -1331,6 +1574,25 @@ so there is no undo entry. It is not reserved: edit it or delete it like any oth
 object. An existing file is never overwritten; **a deleted one comes back on the next
 start**, so to change the card sheet, edit `menus/card` rather than deleting it.
 
+**The `todo-item` menu** is built in: a [`todo` card](#todo-cards)'s long-press on a row
+opens it. It is used while there is no `menus/todo-item` config; save one under that id
+to replace it (the same shape as any menu, with `item` the row). The built-in one:
+
+```json
+{"id": "todo-item", "title": "{{item.text}}",
+ "items": [
+   {"label": "Add sub-item", "when": "item.can_add && !item.offline",
+    "do": {"input": "Add a sub-item to {{item.text}}",
+           "then": {"action": "add", "args": {"provider": "{{item.provider}}",
+                                              "parent": "{{item.id}}", "text": "{{input}}"}}}},
+   {"label": "Open", "when": "item.url", "do": {"open": "{{item.url}}"}},
+   {"label": "Remove", "when": "item.can_remove && !item.offline", "confirm": true,
+    "do": {"action": "remove", "args": {"provider": "{{item.provider}}", "id": "{{item.id}}"}}}
+ ]}
+```
+
+Remove asks first: its button says "Tap again to confirm".
+
 ## Plugins
 
 A plugin is one Python 3.8 file in `DIR/plugins/` that adds a source kind:
@@ -1389,6 +1651,16 @@ ACTIONS = {"snooze": snooze}
   helper modules from the plugins dir is not supported.
 
 Example: `examples/demo/plugins/hackernews.py`; more in `examples/satellite-work/plugins/`.
+
+**Todo providers.** A plugin file can instead (or also) export `PROVIDER`: a subclass of
+`app.todo.TodoProvider` with a non-empty `KIND`. A provider-only file needs no module
+`KIND` or `fetch`. Provider kinds are their own namespace (a source plugin and a provider
+may share a name); `text` is the built-in's and can't be used, and a duplicate provider
+`KIND` is reported like a duplicate source `KIND`. A node uses it when an entry of its
+[`todo.providers`](#todo-lists) has that `kind`; the entry is the provider's `config`.
+The provider class is looked up afresh for every read and action, so a hot reload takes
+effect on the next one. `GET /api/plugins` lists it as `provider`. How to write one:
+CONTRIBUTING "A todo provider".
 
 ## Limitations
 

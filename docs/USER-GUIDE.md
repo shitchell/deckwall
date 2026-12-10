@@ -10,6 +10,7 @@ Contents:
 - [Install on an old Android tablet](#install-on-an-old-android-tablet)
 - [First run and the demo](#first-run-and-the-demo)
 - [Using the dashboard](#using-the-dashboard)
+- [Todo lists](#todo-lists)
 - [Photos and albums](#photos-and-albums)
 - [Themes](#themes)
 - [A tour of the settings page](#a-tour-of-the-settings-page)
@@ -263,6 +264,43 @@ A tap on a failed build shows why it failed; a long-press opens the build.
 ```
 
 Build rows have `pipeline`, `branch`, `state` and `url`; failed builds also have `failure` (`{stage, tasks, text}`, read from the build's timeline). The `when` keeps taps on green builds from doing anything. More in [config.md → gestures and actions](config.md#gestures-and-actions), [config.md → menus](config.md#menus) and [satellites.md](satellites.md).
+
+## Todo lists
+
+A Todo card shows a checklist that can come from several places at once: a file on the tablet, a file on your laptop, a file on your work laptop. Each device (the tablet and each satellite) has its own lists, and a card can show one device's list or several merged.
+
+**Where the files live.** Each device's lists are set in its settings: `/settings` → **Todo** (for a satellite, pick it under **Editing:** at the top first). A list is a name (`text`) with a kind (`text`, a markdown file) and a file. A path without `~` or `/` is inside deckwall's data folder (`todo.md` = `~/deckwall-data/todo.md` on the tablet); `~/todo.md` is in your home folder. You can open the file in any editor:
+
+```markdown
+- [ ] Move house
+  - [x] Book van
+  - [ ] Pack books
+- [ ] Call the bank
+```
+
+Two spaces in front make an item a sub-item of the one above it. Write new lines like this by hand any time; deckwall adds a small `<!-- id:… -->` comment to each line the next time it changes the file. Leave those comments alone (they are how it tells items apart, and when each was made and done). Headings, notes and blank lines are kept as you wrote them. One thing to watch: a line of three backticks starts a code block, and checklist lines inside a code block aren't items; if you forget the closing backticks, every item below disappears from the card (they are still in the file).
+
+**Making the card.** In `/settings`, add a source of kind **Todo list**: under **From**, the lists to show, each as `<device>:<list>` (for example `k88:text` and `libre:text`), and under **Add to**, the one new items go into. Then a card with the view **Todo list** on that source. With no lists under From, the card shows every list of the device itself. Saving tells you if a list doesn't exist, or can't take new items (a read-only list, such as Jira tickets, can be shown but not added to).
+
+**Using it.** Tap the card to open it, then:
+
+- **tap** an item to check or uncheck it;
+- type in the **➕ field** at the top and press Enter to add an item (the field stays open for the next one);
+- **long-press** an item for **Add sub-item** (it asks for the text), **Open** (when the item has a link) and **Remove** (tap it twice; this deletes the item and its sub-items).
+
+Open items come first, in the order of the lists and the files; checked items go to the bottom, the most recent first. With more than one list, each item has a faint tag saying which device it lives on. An item with sub-items shows how many are done, like `1/2`.
+
+**Sub-items.** Checking an item checks all its sub-items, and checking the last open sub-item checks the item above it. Unchecking a sub-item unchecks the items above it. Unchecking a parent leaves its sub-items as they are; tap it again to check them all.
+
+**Archive.** Once an item and all its sub-items have been checked for a day (`archiveAfter` in the Todo settings), they leave the list: they are moved to a file beside it, `todo.done.md` for `todo.md`, so nothing is lost.
+
+**When a device is off.** If your laptop sleeps, its items stay on the card, greyed out, and can't be changed until it is back. If it is the one new items go into, the ➕ field says it's offline and keeps what you typed.
+
+**Good to know:**
+
+- If you have the file open in an editor while you use the card, reload it in the editor before you edit: saving an old copy overwrites what the card changed.
+- After a tap, the item changes at once; the order, the `1/2` counts and the card's chip catch up a moment later.
+- Changing a satellite's list (check, add, remove) works from the tablet's own screen; from another browser you need to be logged in, which needs a PIN (see [PIN and security](#pin-and-security)).
 
 ## Photos and albums
 

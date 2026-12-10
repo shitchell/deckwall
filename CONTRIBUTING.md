@@ -25,6 +25,7 @@ Before you change any behaviour, read [`docs/DECISIONS.md`](docs/DECISIONS.md). 
 | (secrets store) | Kept apart from config, so its values can never be read back over the API |
 | `scheduler.py` | Runs the in-use sources |
 | `sources/`, `plugins.py` | Source kinds and actions |
+| `todo/` | Todo providers: the item model, the shared rules (cascade, progress, archive, order), the `text` provider and the per-node `TodoService` (merging across nodes, routing actions) |
 | `albums.py` | Albums and resizing |
 | `screen.py` | Screen, show and claude-card state |
 | `events.py` | The event bus |
@@ -69,6 +70,7 @@ app/                      server package (neutral name; never "deckwall")
   node_config.py          a paired satellite's config through the home node (/api/nodes/{name}/config...)
   schemas.py              spec/schemas/*.json loader + structural check (GET /api/schemas)
   sources/                one module per kind + actions.py; __init__.py = KINDS, run_source, redaction
+  todo/                   __init__.py = TodoProvider, Item, the shared rules; text.py (the markdown provider); service.py (TodoService)
   themes/*.json           built-in presets (read-only)
   ui/                     index.html settings.html albums.html
     css/                  base.css (all variables' defaults in :root), m3.css chrome.css settings.css theme-editor.css
@@ -136,12 +138,12 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 16 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 17 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has sixteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has seventeen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -159,6 +161,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
 
   - `settings-satellite.mjs` checks editing a satellite from the home's settings page, with a real satellite process: the "Editing:" selector and banner, only the satellite's groups, a satellite source built and edited with the form (its own plugin's options) and saved in the satellite's files, Test running on the satellite, `server.allowedHosts` and a secret saved on the satellite (not the home), the K88's 601 px width, and a non-kiosk write without a login refused.
   - `units.mjs` checks the `clock` and `units` settings: flipped with the real selects in `/settings` → System, a `clock` card, a table's `time` and `temp` columns and an html card's `data-temp` / `data-time="now"` follow without a reload, and a card with `options.units` keeps its override.
+  - `todo.mjs` checks todo lists across nodes, with a real satellite process: a `todo` source merging the home's and the satellite's `text` providers, in order (open first, `from` order, children under their parent, done last) with provider tags; add through the ➕ row (Enter), toggle (a parent's last open child checks the parent), a sub-item through long-press → Add sub-item → the input sheet, Remove (a second tap confirms), typed text surviving a data update, an offline satellite (its rows greyed and not toggleable; an offline `addTo` keeps the typed text), and a non-kiosk toggle of a satellite item without a login refused.
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
 - **On the device:** after `scripts/deploy --adb-termux --worktree`, the Python suite runs on the tablet's Python 3.8.0 through `k88-tablet/tablet/tx`.
 
@@ -210,6 +213,49 @@ ACTIONS = {"ack": ack}                             # optional: async def ack(opt
 - **Hot reload:** the plugins dir is polled every 2 s, and a changed file is re-imported under a fresh module name. A failed import keeps the old version running and shows the error in `/settings` and `GET /api/plugins`. Files starting with `_` are ignored, and plugins can't import helper modules from the plugins dir.
 - **Plugins never travel between nodes.** A satellite runs its own (see DECISIONS).
 - **Errors:** raise with a message that names the service and the cause, and never contains a credential. Secrets are scrubbed anyway, but don't rely on that.
+
+### A todo provider
+A todo backend (Jira, Keep, a database…) is a plugin file exporting `PROVIDER`, a subclass of `app.todo.TodoProvider`. It can live alone in a file (no `KIND`/`fetch` at module level) or beside a source plugin. Put it in the `plugins/` dir of the node that has the access (usually a satellite), and add an entry to that node's `todo.providers` naming its kind.
+
+```python
+from app.todo import Item, TodoError, TodoProvider
+
+
+class JiraTodo(TodoProvider):
+    KIND = "jira-todo"          # required, non-empty, not "text"; provider kinds are their own namespace
+    can_add = False             # capabilities: what the card offers and addTo validation checks
+    can_remove = False
+    can_archive = False         # False: finished trees are hidden after archiveAfter instead
+
+    async def read(self):       # required: every item, in display order, ids unique in this provider
+        jql = self.config.get("jql", "assignee = currentUser()")   # self.config = the todo.providers entry
+        data = await self.ctx.http_json("https://jira.example/rest/api/2/search?jql=...",
+                                        headers={"Authorization": "Bearer " + self.ctx.secrets("jira_token")})
+        return [Item(issue["key"].lower(), issue["fields"]["summary"],
+                     done=issue["fields"]["status"]["statusCategory"]["key"] == "done",
+                     url="https://jira.example/browse/" + issue["key"])
+                for issue in data["issues"]]
+
+    async def set_done(self, id, done):   # required
+        raise TodoError("jira-todo: transition %s by hand for now" % id)
+
+    # Optional, with can_add / can_remove / can_archive:
+    # async def add(self, text, parent=None) -> new id
+    # async def remove(self, id)            -> delete id and its subtree
+    # async def archive(self, trees, stamps) -> ids archived (see the docstring)
+    # async def set_done_many(self, changes, now=None)  -> override to write once
+
+
+PROVIDER = JiraTodo
+```
+
+- **What the base does for you** (`TodoProvider.items`, `toggle`, `add_item`, `remove_item`; don't override these): the cascade (`set_done_many` gets every `(id, done)` the cascade implies), progress, order, the archive timer (stamping `done_at` on done items without one, when it can archive), checking that ids exist, and cleaning added text (no line breaks or comment markers, ≤ 500 chars, non-empty). The service adds `provider`, merges across nodes and keeps the last good items when a read fails.
+- **The item model:** `Item(id, text, done=False, parent=None, created=None, done_at=None, url=None)`. Ids must match `[a-z0-9][a-z0-9-]{0,31}` (lower-case them); `parent` is an id in the same provider; `created`/`done_at` are epoch seconds; `url` is shown as Open in the item's menu when it is http(s).
+- **Errors:** raise `TodoError` (a `SourceError`) with a message that is safe to show: it names the service and the cause, never a credential or a local path. Any other exception is logged with its traceback and shown as `todo provider failed (see log)`. Secrets are scrubbed from both anyway.
+- **`ctx`** is the source context (`http_json`, `secrets`, `log`, `resolve_path`, `data_dir`, …). Blocking work goes in `loop.run_in_executor`.
+- **A fresh instance per read and action**, built from the current module, so hot reload works and instances can't keep state between calls (keep it in a module global if you must, guarded).
+- **Tests:** in `tests/test_todo_service.py` style: write the plugin to a temp `plugins/` dir, load it with `PluginManager`, give a `TodoService` settings with a `todo.providers` entry of your kind, and call `read`/`act` (see `PluginProviderTest`); against a local stub server, never the network. Rules shared by every provider are tested once in `tests/test_todo.py`; test only what your provider adds. `tests/test_plugins.py` covers the `PROVIDER` contract.
+- Document its config keys in the plugin's docstring, and in `docs/satellites.md` if it ships in `examples/`.
 
 ### A card view
 1. Create `app/ui/js/views/<name>.js`, exporting:

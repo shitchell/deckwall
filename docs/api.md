@@ -112,7 +112,11 @@ for an invalid id). Kinds: `sources`, `cards`, `dashboards`, `themes`, `webhooks
 
 `PUT /api/config/{kind}/{id}` `{...object...}` → `{"obj": {...}, "warnings": []}`. A
 missing `id` is filled in from the path. Invalid → **422**
-`{"error": "validation failed", "details": ["kind must be one of ..."]}`.
+`{"error": "validation failed", "details": ["kind must be one of ..."]}`. A `todo` source
+is also checked against the providers it names, here and on its satellites (3 s per
+node): `"details": ["from: libre has no todo provider 'txt'"]`, `["addTo: work:jira can't
+add items"]`; a satellite that can't be reached adds a warning (`addTo: node libre is
+offline; not checked`) instead.
 ```sh
 curl -X PUT $S/api/config/sources/greet -H 'Content-Type: application/json' \
      -d '{"kind": "static", "value": "hi"}'
@@ -211,8 +215,68 @@ curl -X POST $S/api/sources/todo/actions/toggle -H 'Content-Type: application/js
      -d '{"args": {"id": "2", "text": "milk"}, "item": 0}'
 ```
 
+A **`todo` source** has `toggle`, `add` and `remove` built in (no `actions` in its config):
+`args` = `{provider, id, done?}`, `{text, parent?, provider?}` and `{provider, id}`
+(`docs/config.md` "Kinds" → `todo`). The target provider (`args.provider`, or the
+source's `addTo` for an `add` without `parent`) decides where it runs, not a `node`: on
+this node, or forwarded to its satellite's `POST /api/todo/providers/{name}/{op}`
+(below). A bad target is **400** (`args.provider is required`, `provider libre:jira is
+not in this list`, `this list has no provider to add to (addTo)`); a target on another
+node needs the kiosk or a login (**403** as above); a failure is **502** (`item not
+found (the list changed); refreshing`, `libre is offline`, `node libre doesn't support
+todo (update it)`). The result: `toggle` `{"changes": [{"id", "done"}]}` (every item the
+cascade changed), `add` `{"id"}`, `remove` `{"id"}`.
+```sh
+curl -X POST $S/api/sources/todo-main/actions/toggle -H 'Content-Type: application/json' \
+     -d '{"args": {"provider": "libre:text", "id": "k3f9"}}'
+```
+
 `GET /api/values` → `{"btc": {"value": ..., "at": ..., "checked": ..., "state": "ok",
 "error": null, "ms": 212.0}}` (the scheduler snapshot).
+
+## Todo lists
+
+Every node serves its own todo providers (`settings.todo.providers`; `docs/config.md`
+"Todo lists"). A home node calls these routes on a satellite, with the node token, to
+read and change the satellite's providers for a `todo` source; cards use the source's
+actions above, not these.
+
+`GET /api/todo/providers` →
+```json
+{"node": "libre", "providers": [{"name": "text", "kind": "text", "can_add": true,
+  "can_remove": true, "can_archive": true, "error": null}]}
+```
+In settings order. A provider that can't be built (an unknown `kind`, a `text` provider
+without `path`) is listed with `error` and every `can_*` false.
+
+`POST /api/todo/read` `{"providers"?: ["text"]}` (absent: all) →
+```json
+{"node": "libre", "at": 1765318000.0,
+ "providers": {"text": {"state": "ok", "error": null, "can_add": true, "can_remove": true,
+   "items": [{"id": "k3f9", "key": "libre:text/k3f9", "text": "Move house", "done": false,
+              "parent": null, "created": 1765317600.0, "done_at": null, "url": null,
+              "provider": "libre:text"}]}}}
+```
+Items in file order, as the provider gives them (the home merges, orders and adds
+`depth`, `progress` and the rest). One provider failing gives it `state: "error"` and its
+message, and doesn't fail the others. A read applies the archive rules (it may stamp `d:`
+and archive old finished items). 400 for a name that isn't an id.
+
+`POST /api/todo/providers/{name}/{op}` `{"args": {...}}` → `{"ok": true, "result": ...}`.
+`op` is `toggle` (`{id, done?}` → `{"changes": [...]}`), `add` (`{text, parent?}` →
+`{"id"}`) or `remove` (`{id}` → `{"id"}`). **404** for an unknown provider or `op`,
+**400** `{"error": "..."}` when the operation fails (`text is required`, `bad item id`,
+`item not found (the list changed); refreshing`, `jira-todo can't add items`). Emits
+`action.done` / `action.failed` with `"source": null, "provider": "<name>"`.
+
+**Auth:** on a satellite, every one of these needs its node token (the general rule). On
+a home node they follow the general rule: `GET /api/todo/providers` is open; the two
+POSTs are open without a PIN and need a session or API token with one. A home without a
+PIN therefore lets any LAN device read and change **its own** lists through these routes;
+reaching a satellite's lists through the home's source actions needs the kiosk or a login.
+
+A node older than the todo routes answers them with its router's 404; the home reports
+`node libre doesn't support todo (update it)`.
 
 ## Streams (SSE)
 
@@ -505,7 +569,9 @@ Home node only (**404** on a satellite):
 
 ## Plugins and logs
 
-`GET /api/plugins` → `[{"kind", "options", "actions", "file", "error"}]`. `options` is
+`GET /api/plugins` → `[{"kind", "options", "actions", "file", "error", "provider"}]`
+(`provider`: the file's todo `PROVIDER.KIND`, or null; a provider-only file has `kind`
+null). `options` is
 the plugin's `OPTIONS` in the registry vocabulary (`boolean` is reported as `bool`, and a
 select's plain-string `options` as `[{value, label}]`; see `docs/config.md` "Plugins").
 

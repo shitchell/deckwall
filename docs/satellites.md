@@ -718,8 +718,8 @@ The page shows only what a satellite uses:
   options as fields. When the home has a source of the same id with `"node": "libre"`, the
   editor says so: the home's copy passes its options to this one (links go both ways).
 - **Settings** that matter on a satellite: `sourceTimeout`, `node.name`,
-  `discovery.*`, `open.command`, `server.port`, `server.maxBodyMB`, `server.allowedHosts`
-  and `update.*` (the registry marks them `"roles": ["home", "satellite"]`), plus "Edit as
+  `discovery.*`, `open.command`, `server.port`, `server.maxBodyMB`, `server.allowedHosts`,
+  `update.*` and `todo.*` (its Todo group) (the registry marks them `"roles": ["home", "satellite"]`), plus "Edit as
   JSON: all settings" for the whole file. `server.port` and `server.maxBodyMB` apply when
   the satellite restarts.
 - **Secrets**: names, set and delete (write-only, as on the home node).
@@ -752,6 +752,61 @@ banner says so (fields it doesn't know are kept as they are). The routes are in
 with its node token, e.g. `curl -X PATCH -H "Authorization: Bearer $TOKEN" -H
 'Content-Type: application/json' -d '{"open": {"command": [...]}}'
 http://<laptop-ip>:8090/api/config/settings`.
+
+## Todo lists on a satellite
+
+A satellite keeps its own todo lists, and the home merges them with its own and other
+satellites' into one card. Each node has **todo providers** (its `todo.providers`
+setting): for example a markdown file on each laptop. The format, the rules and the
+card are in [config.md → Todo lists](config.md#todo-lists).
+
+**Give the satellite a provider** from the home's settings page: pick the satellite
+under **Editing:**, open its **Todo** group, add a provider (a name such as `text`,
+Kind `text`, File `~/todo.md`) and save. It is saved in the satellite's own settings, and
+the file lives on the satellite: `~/todo.md` is in the home directory of the user the
+satellite runs as; a relative path is under the satellite's data dir. A missing file is
+an empty list until an item is added. (Without the home node: `"todo": {"providers":
+{"text": {"kind": "text", "path": "~/todo.md"}}}` in its `config/settings.json`.)
+
+**Merge it on the home** with a `todo` source naming providers as `<node>:<provider>`,
+the node being the name the satellite is paired under:
+
+```json
+{"id": "todo-main", "kind": "todo", "from": ["k88:text", "libre:text"], "addTo": "k88:text"}
+{"id": "todo-work", "kind": "todo", "from": ["work:text"], "addTo": "work:text"}
+```
+
+`k88` is the home's own `node.name` (or write `home:text`). `addTo` is where the card's
+➕ row adds items; sub-items go to their parent's provider, wherever it lives; a tap or
+Remove goes to the item's own provider. No source needs to exist on the satellite: the
+home calls the satellite's `/api/todo/*` routes with the node token it already holds
+([api.md](api.md#todo-lists)), reading every provider of a node in one request (8 s
+at most).
+
+**Not every provider can add.** A provider says what it supports (add, remove, archive).
+A read-only one, such as a Jira provider that lists your tickets, can be in `from` but
+not be the `addTo`: saving the source then fails with `addTo: work:jira can't add items`.
+Its items still toggle (that is up to the provider) and show with the others.
+
+**Offline.** When the laptop sleeps, its items stay on the card, greyed, from the last
+good read, and can't be checked, removed or given sub-items until it is back. If it is
+the `addTo`, the ➕ row says `libre:text is offline` and keeps what you typed. Saving a
+todo source while a satellite is offline works, with a warning that its providers
+weren't checked.
+
+**Old satellites.** A satellite older than todo lists has no `/api/todo/*` routes; its
+providers show the error `node libre doesn't support todo (update it)` (and saving a
+source that names it warns about it). Update it ("Check now" under its System → Updates, or let
+auto-update do it).
+
+**Who can change it.** Checking, adding or removing an item on a satellite's list
+through the home needs the kiosk on the home's device or a login (PIN session or API
+token), as other satellite writes do; from any other browser without a login it is
+refused (403). The home's own lists follow its normal rules.
+
+**Plugin providers** (a Jira list, say) are plugin files with `PROVIDER = ...` in the
+satellite's own `plugins/` dir; the provider entry names its `kind` and carries its
+options. See CONTRIBUTING "A todo provider".
 
 ## Opening links on a satellite
 

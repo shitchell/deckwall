@@ -635,13 +635,21 @@ class TestValidateTodo(unittest.TestCase):
         self.assertEqual(errs("sources", dict(self.BASE, addTo="home:text")), [])
 
     def test_from_shape(self):
-        for bad in ([], "k88:text", None, {"a": 1}):
-            self.assertRejected({"from": bad}, "from must be a non-empty list")
+        for bad in ("k88:text", None, {"a": 1}):
+            self.assertRejected({"from": bad}, "from must be a list")
         for bad in ("text", "K88:text", "k88:", ":text", "a:b:c", 3, "k88 :text"):
             self.assertRejected(
                 {"from": ["k88:text", bad]}, 'from[1] must be "node:provider"'
             )
         self.assertRejected({"from": ["a:b", "a:b"]}, "from[1] is a duplicate")
+
+    def test_empty_from_means_absent(self):
+        # The settings form saves [] when every entry is removed; its help says
+        # "Empty: every provider on this node".
+        self.assertEqual(errs("sources", dict(self.BASE, **{"from": []})), [])
+        self.assertEqual(
+            errs("sources", dict(self.BASE, **{"from": [], "addTo": "home:text"})), []
+        )
 
     def test_add_to(self):
         self.assertRejected({"addTo": "nope"}, 'addTo must be "node:provider"')
@@ -688,6 +696,14 @@ class TestTodoNodeChecks(TmpStoreCase):
         self.rejected({"addTo": "libre:text"}, "addTo must be on this node")
         for ok in ("home:text", "k88:text"):
             self.store.put("sources", "t", {"id": "t", "kind": "todo", "addTo": ok})
+
+    def test_empty_from_is_absent(self):
+        self.store.put("sources", "t", {"id": "t", "kind": "todo", "from": []})
+        for ok in ("home:text", "k88:text"):
+            self.store.put(
+                "sources", "t", {"id": "t", "kind": "todo", "from": [], "addTo": ok}
+            )
+        self.rejected({"from": [], "addTo": "libre:text"}, "addTo must be on this node")
 
     def test_home_alone_needs_no_node_name(self):
         self.store.put_settings({})

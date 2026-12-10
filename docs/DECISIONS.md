@@ -26,7 +26,7 @@ Format of each entry:
 * **Source**: <doc §/commit>
 ```
 
-Contents: [Product and scope](#product-and-scope) · [Graphical config](#graphical-config-2026-12-08) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Confirmed by the user](#decisions-confirmed-by-the-user-2026-12-04)
+Contents: [Product and scope](#product-and-scope) · [Graphical config](#graphical-config-2026-12-08) · [Todo providers](#todo-providers-2026-12-09) · [Architecture](#architecture) · [Data model and rules](#data-model-and-rules) · [UI and gestures](#ui-and-gestures) · [Themes and visual](#themes-and-visual) · [Photos](#photos) · [Security](#security) · [Satellites](#satellites) · [CLI and Claude channel](#cli-and-claude-channel) · [Dates and times](#dates-and-times) · [Platform and device](#platform-and-device) · [Process](#process) · [Confirmed by the user](#decisions-confirmed-by-the-user-2026-12-04)
 
 ---
 
@@ -1841,6 +1841,69 @@ drafting the design are in its decision record.
   - The toolbar covers ~56 px at one edge; a tap on its empty strip flips it, so a card under it can always be reached.
 * **Source**: `app/ui/js/editmode.js`, `app/ui/js/editlayout.js` (`cardAt`, `naturalSpan`, `firstFree`, `placeAt`, `resizeGrid`, `cleanPlace`), `app/ui/js/app.js` (`editing()`), `app/ui/js/actions.js` (`{"edit": "layout"}`), `app/ui/js/chrome.js` (drawer), `app/ui/css/chrome.css` (`.edit-bar`); `tests/js/editlayout.test.mjs`, `tests/js/editmode.test.mjs`, `tests/js/actions.test.mjs`, `tests/js/chrome.test.mjs`, `tests/e2e/edit-layout.mjs` (step 5); `docs/config.md` ("Dashboards"), `docs/USER-GUIDE.md` ("Arranging a dashboard")
 
+## Todo providers (2026-12-09)
+
+### Todo providers: a core `todo` kind, per-node providers, merged and routed across nodes
+* **Status**: Accepted (built 2026-12-09/10 on `feat/todo`: f033e0f, 307ee89, 8de9fd0, b2b5ce8, cdd7f7e, plus the docs and `tests/e2e/todo.mjs`).
+* **Context**: The K88's Todo card was a `file` source (`md-checklist`) with `checklist.*` actions on one file on the tablet. Shaun, after being shown that:
+  > "oh, and as another todo: can we have the todo cards sort checked items to the bottom? and i need to figure out some easy way to update those cards :p where do they source the todo items from?"
+
+  Then, answering "How would you like to update todo items?":
+  > "can we have different todo sources? i would like if each satellite had a todo plugin that could merge items from different sources -- jira, a text file, a google keep note, whatever... each plugin should adhere to a sort of ABC that defines methods for reading and completing items. ideally, we could also define parents so that we could have nested checkboxes. to start with, i'd just have a text file on libre, a text file on the work laptop, and a text file on the tablet. my main dashboard would use the tablet + libre as sources for its todo list (merged), and the work dashboard would just use the work laptop's text file. configure those text files to live wherever you like, but the plugin should read a config to determine where any text files live. when addinxg new items in the browser for a card that is merging sources, i would have the card define a specific source for new todo items. not all todo sources need support new entries (e.g.: if we have the work laptop supplying jira as a source, it would be more than i card to tackle right now trying to figure out a sane way to add a new todo item and have it added to a board and add details... so something like `work:jira` would simply not be a valid target for new todo items. `work:text` would be -- it would add a new row to the text file). lastly: we need some way to remove items fro mthe list. idk if we want to start tracking timestamps (creation, checked, etc...) with a timer for when they get removed or just delete them from the source or what... i think timestamps would be ideal? but we need some way to remove them"
+* **Decision**:
+  - **Shape** (Shaun's pick, "Core todo kind + providers"): a core `todo` source kind and `app/todo/`: a `TodoProvider` base class (`read`, `set_done`; optional `add`, `remove`, `archive`; capability flags `can_add`, `can_remove`, `can_archive`), an `Item` model (`id`, `text`, `done`, `parent`, `created`, `done_at`, `url`, `provider`), and a built-in `text` provider (a markdown checklist, two-space nesting, `<!-- id: c: d: -->` metadata, atomic writes). Plugin providers export `PROVIDER = <subclass>`. Each node (satellites included) configures its own providers in a `todo` settings group (`todo.providers`, `todo.archiveAfter`), editable in `/settings`.
+  - **Merging and routing:** a `todo` source with `from: ["<node>:<provider>", ...]` merges providers across nodes on the home; `addTo` names where new top-level items go and must be in `from` and able to add (checked on save against each node's `GET /api/todo/providers`); toggle, remove and sub-item adds go to the item's own provider, on its own node, through new `/api/todo/*` routes with the node token.
+  - **Removal** (Shaun's pick, "Archive after a delay"): a finished top-level tree is archived `archiveAfter` (24 h) after its newest `d:`, into `<name>.done.md`; a provider that can't archive hides it instead. Remove (long-press → Remove, confirmed) deletes an item and its subtree.
+  - **Nesting** (Shaun's pick, "Parent cascades, auto-completes"): checking a parent checks its descendants; checking the last open child checks the parent, recursively; unchecking a child unchecks its ancestors. Parents show `done/total` of their direct children.
+  - **Adding** (Shaun's pick, "➕ row when focused"): the `todo` view has a ➕ row (a real `<input>`) while the card is focused; Enter adds to `addTo` and keeps the field open. Long-press → Add sub-item asks through a generic `input` action (`{"input": LABEL, "then": ACTION}`, `{{input}}`).
+  - **Order:** open items first (file order; providers in `from` order), then done items, newest first, at every level of the tree. This answers "sort checked items to the bottom" for todo cards, so the generic sort `as: "bool"` first proposed for it was dropped.
+  - **Scope by YMGNI** (the orchestrator's estimates, the table approved by Shaun): in: plugin providers (`PROVIDER = …`), `url` on items (Open in the menu), the generic `input` action; out: due dates and priorities (the comment has room for more `key:value`), editing an item's text on the tablet, two-way sync (each provider's business), drag reordering.
+  - **Mechanics (the orchestrator's, plan open questions 1–15, all accepted as recommended):**
+    1. New node routes (`GET /api/todo/providers`, `POST /api/todo/read`, `POST /api/todo/providers/{name}/{op}`) over the existing pairing, transport and node-token auth, rather than the `/run` route (which needs a source id on the satellite).
+    2. A comment id is kept whatever happens to the text; a line without one gets `t` + 5 base36 chars of `sha1(text)` (`-2`, `-3` for repeats), written on the next deckwall write, never by a read; a duplicate comment id keeps the first; actions carry ids only; a stale id fails with `item not found (the list changed); refreshing`.
+    3. Every write is read-modify-write under one process-wide lock shared with the `checklist.*` builtins (`FILE_LOCK`), then an atomic replace; other lines, line endings and a BOM are kept byte for byte. **An editor holding a stale copy can still overwrite the card's changes when it saves: documented, not prevented.**
+    4. Archiving happens on read (no scheduler task); a done item without `d:` gets `d:<now>` on the first read, which starts its timer; those are the only writes a read makes.
+    5. `c:`/`d:` are local time to the minute (`2026-12-09T22:00`); the wire carries epoch seconds, shown only through `units`; the one file-format `strftime` is allow-listed in `tests/test_units_guard.py`.
+    6. Shape checks in `validate()`; the capability check (`can_add`) in the API's config save, which can reach other nodes (cached 30 s, 3 s timeout); an offline node saves with a warning.
+    7. A remote add/toggle/remove needs the kiosk or a login, decided by the **target provider** (a todo source has no `node`); local providers follow the normal rules. Text is cleaned (no CR/LF or `<!--`/`-->`, ≤ 500 chars, non-empty), ids and provider names are pattern-checked, and the provider must be in the source's `from`.
+    8. Views may export default row rules (`ITEM_ON`), placed before the card's `items.on` so a card's rule wins; a built-in `todo-item` menu is used when no `menus/todo-item` exists; the ➕ row asks `app.js` to run its action through a bubbling `card-action` event.
+    9. The `input` action: `{"input": LABEL | {label, placeholder?, value?}, "then": ACTION}`, a bottom sheet with a real `<input>`; Cancel or empty text runs nothing; `then` sees `{{input}}`.
+    10. Cascade within one provider only; **unchecking a parent leaves its children as they are** (tapping it again re-checks them); the base computes every `(id, done)` change and hands them to `set_done_many` (one write in the text provider).
+    11. Progress counts direct children; order applies at every level; the archive unit is a finished top-level tree, aged by its newest `done_at`; remove deletes a subtree without archiving it.
+    12. A plugin module is valid with `KIND` + `fetch`, with `PROVIDER`, or both; provider kinds are their own namespace (`text` reserved); a provider is instantiated per operation from the current module (hot reload).
+    13. `DEFAULT_SETTINGS["todo"] = {"providers": {}, "archiveAfter": "24h"}`, both keys `roles: ["home", "satellite"]`, in a new `Todo` settings group shown on satellites too; a relative `path` is under the data dir.
+    14. Migration of the three nodes after the v0.11.0 release (the orchestrator's to do; not part of this build).
+    15. No shared JS rules: cascade, progress, archive and order run only in Python; the client's optimistic toggle flips only the tapped row, and the refresh brings the rest.
+  - **Further calls made while building (the orchestrator's, in reviews):** the ➕ row sits at the **top** of the list; offline `addTo` makes it read-only (not disabled), so focus, keyboard and text stay; text typed in it travels as `{{input}}` so a typed `{{…}}` is stored literally; `home:x` and `<this node>:x` are one provider (naming both is refused; without `from`, `addTo` must be local); a remote read gives up after 8 s; a satellite's reply is validated as a tree (unique ids, known parents, no cycles, ≤ 2000 items, ≤ 16 levels) before it reaches the merge; fenced code blocks are skipped by the text parser.
+* **Decided by**: Shaun: the ask; the four multiple-choice picks (Shape "Core todo kind + providers", Removal "Archive after a delay", Nesting "Parent cascades, auto-completes", Adding "➕ row when focused"); the design's sections 1–3 and the YMGNI table, each approved with "looks good :)" (section 2 carried the order that dropped `as: "bool"`). Orchestrator (Claude): the YMGNI estimates and in/out calls, the plan's open questions 1–15 (resolved 2026-12-09) including #3 and #10, and the further calls above.
+* **Rationale**: Shaun's: the ask, quoted above. For the picks:
+  - Shape: his words ask for providers behind a common interface ("each plugin should adhere to a sort of ABC that defines methods for reading and completing items") on each node ("i would like if each satellite had a todo plugin that could merge items from different sources"); why a core kind rather than a plugin: TBD.
+  - Removal: "i think timestamps would be ideal? but we need some way to remove them"; why archiving after a delay rather than deleting: TBD.
+  - Nesting: "ideally, we could also define parents so that we could have nested checkboxes."; why cascading and auto-completing parents: TBD.
+  - Adding: the `addTo` part is his ("i would have the card define a specific source for new todo items", "something like `work:jira` would simply not be a valid target for new todo items"); why a ➕ row when focused: TBD.
+
+  Claude's (the orchestrator's):
+  - Core rather than plugin-only: plugins can't share helper modules, so the shared contract (`TodoProvider`, the rules) has to live in core for every provider to subclass it.
+  - The rules live once in the base, so a new provider (jira, Keep) only reads and writes; cascade, progress, archive and order can't drift between providers.
+  - #1: a `node:` source needs a source configured on the satellite, but the ask names providers (`work:text`) with nothing configured there; new routes over the same pairing and token add no new exposure (a satellite already requires its token on every route).
+  - #2: ids must survive hand edits of the text once stamped, and a read must never write the file under an editor; a text-derived id is stable until deckwall's first write stamps a real one.
+  - #3: no locking protocol exists that editors honour, so preventing the overwrite isn't possible; the lock still makes deckwall's own writers (and the old `checklist.*` source during the migration) safe against each other.
+  - #4: a todo list is polled while its card is in use, and nobody sees a list nobody reads, so archiving at the next read is harmless and needs no second timer that knows every provider.
+  - #5: the file stays readable when opened; display goes through `units` like every other time.
+  - #6: `validate()` can't reach the network and runs in an executor; blocking a save because a laptop is asleep would be worse than a warning, and actions re-check at run time.
+  - #7: the existing rule for satellite writes, applied per target because a todo source spans nodes; the text cleaning stops a typed line from forging another line or a metadata comment.
+  - #8: views had no way to run actions; default rules keep the card's own `items.on` in charge, and the built-in menu follows the built-in card sheet's pattern.
+  - #9: one component serves the sub-item prompt and any other card that wants text (the YMGNI "in" call).
+  - #10: unchecking a parent is often a mis-tap; leaving the children keeps the work recorded in them, and one more tap restores the parent and them.
+  - #11–#13: the smallest definitions that make `1/2`, archiving and per-node settings well defined; `{}` as the default avoids "unknown key" warnings for provider names.
+  - #15: the cascade arrives with the refresh that follows every action within 5 s anyway; a second implementation in JS would need a vector file to stay in step.
+  - ➕ row at the top: the on-screen keyboard covers the bottom of the K88's screen, so a row at the bottom of the list would be hidden by the keyboard it opens.
+  - `as: "bool"` dropped: the todo order already puts checked items at the bottom, at every level of the tree, which a flat sort over rows can't do for nested items, so the ask that motivated it is met without it.
+  - Read-only rather than disabled when `addTo` is offline: a disabled field loses focus and closes the keyboard, and the design says the row keeps the typed text.
+  - The 8 s remote read: below the 20 s source timeout, so one sleeping laptop can't time out the whole list and the other providers' items still arrive.
+  - Validating a satellite's reply: the satellite is paired, but its reply still feeds a tree walk; a malformed one must fail that provider, not the merge.
+* **Source**: `docs/plans/2026-12-09-todo-design.md` (the ask, sections 1–3, YMGNI table); `docs/plans/2026-12-09-todo.md` ("Open questions", resolved 2026-12-09; Batches A–F); `app/todo/`, `app/sources/todo.py`, `app/api.py` (`/api/todo/*`, the todo branch of source actions and config save), `app/nodes.py` (`todo_read`, `todo_act`, `todo_providers`), `app/plugins.py`, `app/ui/js/views/todo.js`, `app/ui/js/actions.js` (`input`), `app/ui/js/chrome.js` (`ask`, `todo-item`); `docs/config.md` ("Kinds" → `todo`, "Todo lists", "Todo cards"), `docs/api.md` ("Todo lists"), `docs/satellites.md`, `docs/USER-GUIDE.md`; `tests/e2e/todo.mjs`
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"
@@ -1877,3 +1940,10 @@ Confirmation isn't rationale: where he gave no reason, the entries above keep "u
 - the units scope pick, "Everything built-in" (picked from options Claude wrote);
 - the units approach pick, "Central formatter" (not typed values in data, not server pre-formatting);
 - YMGNI itself, beyond the rule's own wording.
+
+**Awaiting Shaun's rationale (2026-12-09, todo providers):**
+
+- the shape pick, "Core todo kind + providers", beyond "each plugin should adhere to a sort of ABC…" (why a core kind rather than a plugin);
+- the removal pick, "Archive after a delay" (why archiving after a delay rather than deleting at once);
+- the nesting pick, "Parent cascades, auto-completes" (why cascading and auto-completing parents);
+- the adding pick, "➕ row when focused" (why a ➕ row in the focused card).
