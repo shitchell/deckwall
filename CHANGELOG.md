@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.10.0 (2026-12-09)
+
+### Features
+
+- **units:** every surface formats through units (8fcd85c)
+- **units:** clock and units settings, prefs in every context, card override (e6334e8)
+- **units:** one formatter for time, date, temp, speed, precip, distance (55ec2f9)
+
+### Documentation
+
+- units implementation plan (fbe050e)
+- units design (24h clock and Imperial/Metric through one formatter) (f25d928)
+
+### Other
+
+- test+docs(units): drift guard, units e2e, kinds derived from the registry, docs (5509862)
+- status: open items after v0.9.1 (f0b3188)
+
 ## v0.9.1 (2026-12-09)
 
 ### Fixes
