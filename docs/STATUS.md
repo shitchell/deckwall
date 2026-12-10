@@ -6,6 +6,8 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 
 ## Open items (2026-12-09, after v0.9.1)
 
+- **All-day meetings in a table `time` column** (v0.10.0): a `type: "time"` column with `end` shows an all-day meeting as `00:00–00:00`; the calendar *view* handles `all_day`, the table doesn't. Until it does, the K88 Today card keeps the plugin's 24h `time` text (so it won't follow a 12h `clock`). Fix: honour a row's `all_day` (e.g. an `allDay` column option, routed through `units`), then move the Today card to `start`/`end`.
+
 - **1×2 Claude card on `work`** (Shaun's deferred item): the reserved `claude` card is full-screen today; needs a slot on `work` and addressable Claude cards.
 - **Unread ✓ (mark read)**: "looks good" (Shaun), but a real Graph mark-read of a chat and an email isn't confirmed yet.
 - **Dashboard pager smoothness** (measure on the K88 by eye, not from screenshots).
