@@ -1,12 +1,50 @@
 """``file`` sources, plus the markdown-checklist parser used by actions."""
 
+import os
 import re
+import tempfile
+import threading
 
 from app.sources import SourceError
 from app.sources.command import parse_text
 
 CHECK_RE = re.compile(r"^\s*[-*] \[([ xX])\](?: (.*?))?\r?$")
 BOM = "\ufeff"
+
+# One process-wide lock for read-modify-write of checklist files: the
+# ``checklist.*`` action builtins and the todo ``text`` provider share it, so the
+# two can't interleave on one file.
+FILE_LOCK = threading.Lock()
+
+
+def atomic_write(path, text):
+    # Write through symlinks, so a linked checklist stays a link.
+    path = os.path.realpath(path)
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except FileNotFoundError:
+        mode = None
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def newline_of(lines):
+    """The file's line ending: that of its first terminated line, else ``\\n``."""
+    for line in lines:
+        if line.endswith("\n"):
+            return "\r\n" if line.endswith("\r\n") else "\n"
+    return "\n"
 
 
 def split_lines(text):

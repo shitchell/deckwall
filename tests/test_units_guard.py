@@ -76,6 +76,9 @@ ALLOW = {
     ("examples/satellite-work/plugins/m365.py", "hour/minute composition"): (
         "_hm, the same legacy `time` text (see the hand-built HH:MM entry)"
     ),
+    ("app/todo/text.py", "strftime"): (
+        "file format (c:/d: stamps in the todo file's metadata comments), not display"
+    ),
     ("examples/satellite-work/plugins/m365.py", "strftime"): (
         "Graph API calendarView query bounds (UTC wire format), not display"
     ),
@@ -88,6 +91,7 @@ def _scanned_files():
         ("app/ui/js", (".js",)),
         ("app", (".py",)),
         ("app/sources", (".py",)),
+        ("app/todo", (".py",)),
     ):
         recurse = base == "app/ui/js"
         top = os.path.join(ROOT, base)

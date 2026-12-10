@@ -3,38 +3,20 @@
 import asyncio
 import inspect
 import os
-import tempfile
-import threading
 
 from app.sources import Redactor, SourceError, template_ctx
 from app.sources import http
-from app.sources.file import CHECK_RE, checklist_items, read_text, split_lines
+from app.sources.file import (
+    CHECK_RE,
+    FILE_LOCK,
+    atomic_write,
+    checklist_items,
+    newline_of,
+    read_text,
+    split_lines,
+)
 from app.sources.plugin import get_plugin
 from app.template import render_obj
-
-_file_lock = threading.Lock()
-
-
-def _atomic_write(path, text):
-    # Write through symlinks, so a linked checklist stays a link.
-    path = os.path.realpath(path)
-    try:
-        mode = os.stat(path).st_mode & 0o7777
-    except FileNotFoundError:
-        mode = None
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        if mode is not None:
-            os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
 
 
 def _find(items, args):
@@ -58,16 +40,9 @@ def _find(items, args):
     raise SourceError("no checklist item with %s %r" % (key, args[key]))
 
 
-def _newline(lines):
-    for line in lines:
-        if line.endswith("\n"):
-            return "\r\n" if line.endswith("\r\n") else "\n"
-    return "\n"
-
-
 def _edit_checklist(op, path, args):
     """Blocking; run in the executor. The lock serialises read-modify-write."""
-    with _file_lock:
+    with FILE_LOCK:
         if op == "add" and not os.path.exists(path):
             bom, text = "", ""
         else:
@@ -77,7 +52,7 @@ def _edit_checklist(op, path, args):
         if op == "add":
             if not args.get("text"):
                 raise SourceError("args.text is required")
-            nl = _newline(lines)
+            nl = newline_of(lines)
             pos = items[-1]["line"] + 1 if items else len(lines)
             if pos == len(lines) and lines and not lines[-1].endswith("\n"):
                 lines[-1] += nl
@@ -90,7 +65,7 @@ def _edit_checklist(op, path, args):
                 lines[i] = lines[i][: m.start(1)] + mark + lines[i][m.end(1) :]
             elif op == "remove":
                 del lines[i]
-        _atomic_write(path, bom + "".join(lines))
+        atomic_write(path, bom + "".join(lines))
         return checklist_items(lines)
 
 
