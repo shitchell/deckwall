@@ -323,7 +323,7 @@ Open `/settings` → **Appearance**.
 | Gestures | Long-press time, swipe distance | Gesture rules |
 | Nodes | Pair a satellite, node status | Discovery, device name and role |
 | Security | Set or clear the PIN | Session length, API tokens |
-| System | Backups and **Undo** | Logs, plugins and their errors, port, upload limit, extra host names, frame-rate overlay |
+| System | **Clock** (24-hour or 12-hour), **Units** (metric or imperial), backups and **Undo** | Logs, plugins and their errors, port, upload limit, extra host names, frame-rate overlay |
 
 Changes save as you make them. Each save shows a toast with **Undo**.
 
@@ -376,6 +376,22 @@ Details and every option: [config.md](config.md#update-cues).
 
 ## Clocks and dates
 
+- **24-hour or 12-hour, metric or imperial:** Settings → System → **Clock** and **Units**
+  (defaults: 24-hour and metric). Every built-in card follows them at once, without a
+  reload: clock cards, calendar meeting times, table time and temperature columns,
+  `|time` and `|temp` in titles and templates, and html cards.
+  - **One card different:** in the card's editor, under Advanced, set its own Clock or
+    Units ("System setting" follows the system). A `stack` section can set its own too.
+  - **An explicit format is kept:** `strftime:'%H:%M'` or a clock card's `format` stays
+    exactly as written. Leave the format out to follow the setting.
+  - **In your own text:** `{{ now | time }}`, `{{ data.temp | temp }}` (a °C number) or
+    `{{ data.temp | temp:F }}` (a °F one), `{{ data.wind | speed }}`. Keep the source's
+    numbers raw and let the card format them. See [config](config.md#templates).
+  - **html cards:** mark elements and the frame fills them in,
+    `<span data-temp="52" data-from="F"></span>` or `<b data-time="now"></b>`; scripts
+    can call `units.format('temp', 52, 'F')`. See [config](config.md#views).
+  - **Satellites** don't have these settings: format on the home's cards, not in a
+    satellite source's fields.
 - **A world clock card:**
   ```json
   {"id": "world", "view": "clock", "title": "World clock",

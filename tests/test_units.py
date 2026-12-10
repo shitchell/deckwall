@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 import unittest
 
@@ -139,6 +140,20 @@ class UnitsBehaviourTest(unittest.TestCase):
         finally:
             os.environ["TZ"] = "UTC"
             time.tzset()
+
+
+class KindParityTest(unittest.TestCase):
+    def test_js_and_python_have_the_same_kinds(self):
+        # A kind added in one language only would pass that language's vectors check.
+        with open(
+            os.path.join(ROOT, "app", "ui", "js", "units.js"), encoding="utf-8"
+        ) as f:
+            src = f.read()
+        block = src[
+            src.index("const KINDS = {") : src.index("};", src.index("const KINDS = {"))
+        ]
+        js = sorted(re.findall(r"^\s+(\w+): \{", block, re.M))
+        self.assertEqual(js, sorted(units.KINDS))
 
 
 if __name__ == "__main__":

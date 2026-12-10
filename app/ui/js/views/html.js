@@ -48,12 +48,13 @@ export function frameUnits(u, prefs) {
   });
 }
 
-// In the frame: fill every data-<kind> element (kinds: time, date, temp, speed, precip,
-// distance) with u.format; "now" (time/date) is the current time, re-filled on the
-// minute, or each second when a "now" element has data-variant="seconds". Exposes
-// u.fill() for frame scripts that add elements. Runs from its source text alone.
+// In the frame: fill every data-<kind> element, for each kind in u.KINDS (so a new kind
+// needs no edit here), with u.format; "now" on an `instant` kind (time, date) is the
+// current time, re-filled on the minute, or each second when a "now" element has
+// data-variant="seconds". Exposes u.fill() for frame scripts that add elements. Runs
+// from its source text alone.
 export function fillFrame(u) {
-  const KINDS = ['time', 'date', 'temp', 'speed', 'precip', 'distance'];
+  const KINDS = Object.keys(u.KINDS);
   const NUM = /^-?[0-9]+(\.[0-9]+)?$/;
   let timer = null;
   function fill() {
@@ -63,7 +64,7 @@ export function fillFrame(u) {
         const raw = el.getAttribute(`data-${kind}`);
         const variant = el.getAttribute('data-variant') || null;
         let v = raw;
-        if (kind === 'time' || kind === 'date') {
+        if (u.KINDS[kind].instant) {
           if (raw === 'now') {
             v = Math.floor(Date.now() / 1000);
             const each = variant === 'seconds' ? 1000 : 60000;

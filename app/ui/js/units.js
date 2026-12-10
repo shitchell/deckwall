@@ -189,8 +189,8 @@ export function createUnits() {
   const DISTANCE = { km: 1, mi: 1.609344, m: 0.001 }; // in km
 
   const KINDS = {
-    time: { units: [], variants: ['short', 'seconds'], fn: kTime },
-    date: { units: [], variants: ['long', 'short', 'weekday'], fn: kDate },
+    time: { units: [], variants: ['short', 'seconds'], instant: true, fn: kTime },
+    date: { units: [], variants: ['long', 'short', 'weekday'], instant: true, fn: kDate },
     temp: { units: ['C', 'F'], variants: ['unit'], fn: kTemp },
     speed: { units: Object.keys(SPEED), variants: [], fn: measure(SPEED, ['kmh', 'km/h'], ['mph', 'mph'], 0) },
     precip: { units: Object.keys(PRECIP), variants: [], fn: measure(PRECIP, ['mm', 'mm'], ['in', 'in'], 1) },

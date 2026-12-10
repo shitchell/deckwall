@@ -6,7 +6,8 @@ import { parseDuration, durationSeconds, fitFontSize, itemKey, toggleExpanded } 
 import { sparkPoints, sparkPath } from '../../app/ui/js/views/sparkline.js';
 import { Sequencer, screenUrl, cssUrl } from '../../app/ui/js/views/slideshow.js';
 import { tailLines } from '../../app/ui/js/views/logtail.js';
-import { buildSrcdoc, THEME_VARS, CSP, scriptJSON } from '../../app/ui/js/views/html.js';
+import { buildSrcdoc, THEME_VARS, CSP, scriptJSON, fillFrame } from '../../app/ui/js/views/html.js';
+import { KINDS as unitsKinds } from '../../app/ui/js/units.js';
 import vm from 'node:vm';
 import { normalizeItems } from '../../app/ui/js/views/list.js';
 import { columnsFor, agoText, statusKind, initialsOf, columnsToDrop } from '../../app/ui/js/views/table.js';
@@ -1625,4 +1626,39 @@ test('html srcdoc: the inlined head script holds no </script or <!-- (case-insen
   const inner = head.slice(open + '<script>'.length, close);
   assert.ok(!/<\/script/i.test(inner), 'a </script inside the inlined units script');
   assert.ok(!/<!--/.test(inner), 'a <!-- inside the inlined units script');
+});
+
+test('html frame: fillFrame fills a data-<kind> for every kind in the units registry', () => {
+  // A new kind needs no edit to the frame: the attribute list comes from u.KINDS.
+  const doc = installFakeDOM();
+  const body = doc.createElement('body');
+  const foo = mk(doc, body, { 'data-foo': '7' });
+  const at = mk(doc, body, { 'data-moment': 'now' });
+  const seen = [];
+  const u = {
+    KINDS: { foo: { units: [], variants: [] }, moment: { units: [], variants: [], instant: true } },
+    format: (kind, v) => {
+      seen.push([kind, typeof v]);
+      return `${kind}:${v === 7 || v === '7' ? 'seven' : 'now'}`;
+    },
+  };
+  const saved = [globalThis.document, globalThis.setTimeout];
+  globalThis.document = { readyState: 'complete', querySelectorAll: (sel) => body.querySelectorAll(sel) };
+  const timers = [];
+  globalThis.setTimeout = (fn, ms) => timers.push(ms);
+  try {
+    fillFrame(u);
+  } finally {
+    [globalThis.document, globalThis.setTimeout] = saved;
+  }
+  assert.equal(foo.textContent, 'foo:seven');
+  assert.equal(at.textContent, 'moment:now');
+  // an `instant` kind takes "now" as the current epoch seconds, and ticks
+  assert.deepEqual(seen.find(([k]) => k === 'moment'), ['moment', 'number']);
+  assert.equal(timers.length, 1);
+});
+
+test('units: time and date are the instant kinds (what the html frame reads "now" for)', () => {
+  const instant = Object.entries(unitsKinds).filter(([, s]) => s.instant).map(([k]) => k);
+  assert.deepEqual(instant.sort(), ['date', 'time']);
 });

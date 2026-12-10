@@ -401,7 +401,7 @@ is a single tag (`"{{data.items}}"`) keeps its type instead of becoming a string
 | `default:x` | `x` when the value is null or `""` |
 | `upper`, `lower` | case |
 | `round:N` | round to N places (default 0), half up |
-| `celsius` / `fahrenheit` | convert a temperature from °F / from °C (numbers only; chain `round` after) |
+| `celsius` / `fahrenheit` | convert a temperature from °F / from °C (numbers only; chain `round` after). Plain converters: they ignore the `units` setting; use `temp` to follow it |
 | `fixed:N` | a string with exactly N decimals |
 | `count` | length of a list, object or string; else 0 |
 | `json` | compact JSON |
@@ -409,9 +409,15 @@ is a single tag (`"{{data.items}}"`) keeps its type instead of becoming a string
 | `join:sep` | join a list (default `", "`) |
 | `breaks` | each line break becomes a markdown hard break (two spaces before it), so plain multi-line text such as meeting notes keeps its lines in a markdown template (`items.detail`, a `stack` header) |
 | `base64` | base64 of the UTF-8 text |
-| `strftime:FMT` | format a time in local time (default FMT `%Y-%m-%d %H:%M`) |
+| `strftime:FMT` | format a time in local time. Without FMT: `%Y-%m-%d` and the time as the `clock` pref shows it (`2023-11-14 22:13` / `2023-11-14 10:13 PM`). An explicit FMT is kept exactly |
 | `strftime_utc:FMT` | the same, in UTC |
 | `tz:ZONE` | pin a time to a zone for `strftime`, e.g. `tz:'Asia/Manila'` (below) |
+| `time:TOKENS` | a time (anything `strftime` takes) per the `clock` pref: `22:13` / `10:13 PM`. Variants `short` (`22` / `10p`, for hour labels), `seconds` (`22:13:20`) |
+| `date:TOKENS` | a date: `Tue 14 Nov`. Variants `long` (`Tuesday 14 November`), `short` (`14 Nov`), `weekday` (`Tue`). The same under either pref (no date-order setting yet) |
+| `temp:TOKENS` | a temperature per the `units` pref, whole degrees: `11°` / `52°`. From `C` (default) or `F`; variant `unit` (`11°C` / `52°F`) |
+| `speed:TOKENS` | `18 km/h` / `11 mph`, whole numbers. From `kmh` (default), `mph`, `ms`, `kn` |
+| `precip:TOKENS` | rain: `2.5 mm` / `0.1 in`, one decimal. From `mm` (default), `in` |
+| `distance:TOKENS` | `3.2 km` / `2 mi`, one decimal. From `km` (default), `mi`, `m` |
 
 Arguments may be quoted: `{{x | default:'n/a'}}`. Quote any argument with spaces:
 `{{ now | strftime:'%a %d %b, %H:%M' }}`.
@@ -442,6 +448,25 @@ actions, webhooks) an IANA name renders `""` and logs one warning per name; it i
 guessed as UTC. Fixed offsets work on both sides; use one there. (Vectors for IANA names
 are marked `js_only`.)
 
+**Clock and units.** The `time`, `date`, `temp`, `speed`, `precip` and `distance` filters
+format through one module (`app/units.py`, `app/ui/js/units.js`; vectors:
+`spec/units-vectors.json`), under the [settings](#settings) `clock` (`24h`/`12h`) and
+`units` (`metric`/`imperial`), or a card's own `options.clock` / `options.units`. Keep data
+raw (ISO times, plain numbers in the source's unit) and format it where it is shown, so
+rules such as `data.temp < 10` keep working. `TOKENS` is optional: comma-separated, each
+the unit the value is in or a variant, in any order: `{{data.temp|temp:F}}`,
+`{{data.temp|temp:F,unit}}`, `{{item.start|time:short}}`. Measurements round half away
+from zero; `-0` shows as `0`. An unknown token, or a value that doesn't parse, passes the
+value through unchanged. `time` and `date` read local time, or a `tz` value's own zone
+(`{{now|tz:'Asia/Manila'|time}}`). Every context has `settings.clock` and
+`settings.units` (the system's); a card's context also has `prefs.clock` and `prefs.units`
+(its own over the system's), and the filters use `prefs`, then `settings`, then the system
+setting. Templates on the server (source fields, actions, webhooks) use the home node's
+settings. **A satellite formats with its own settings,** which its settings page doesn't
+show (in practice the defaults, 24h and metric), so don't put `|time` or `|temp` in a
+satellite source's fields expecting the home's choice: send raw values and format them in
+the home's cards.
+
 A card whose title, chips or `template`-view `template` renders `now` (and any `clock`
 card) re-renders by itself: every second when such a tag's format has `%S` (or `%s`), otherwise on each
 minute boundary. One shared timer drives all such cards; it skips hidden cards and stops
@@ -455,12 +480,20 @@ while none is visible or the page is hidden. Example clock card:
   after it, e.g. HTTP Basic auth:
   `"Authorization": "Basic b64:{{secret:user}}:{{secret:pass}}"`.
 
-Contexts: source fields `{now, source}`; actions `{now, source, args, item}`; webhooks
-`{event}`; card title, chips, `open`/`toast` actions and action `args` get the card
+Contexts: source fields `{now, source, settings}`; actions `{now, source, settings, args,
+item}`; webhooks `{event, settings}`; card title, chips, `open`/`toast` actions and action `args` get the card
 context ([below](#rules-and-when), which includes `now`); the `template` view gets
-`{data, card, now}`; the slideshow caption gets `{item, data, card, now}`.
+`{data, card, now}`; the slideshow caption gets `{item, data, card, now}` (views' own
+templates also carry the card's `settings` and `prefs`).
 
 Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
+
+**Adding a kind** (say, pressure): one entry in `KINDS` in both `app/units.py` and
+`app/ui/js/units.js`, plus vectors in `spec/units-vectors.json`. The filter, the
+table column type and the html frame's `data-<kind>` attribute follow from it. The
+table column form in `spec/schemas/cards.json` (the Type select, and the `showIf` of
+`from`, `variant` and `end`) lists the kinds by hand; a test fails until the new one is
+added there (CONTRIBUTING "A unit kind").
 
 ## Cards
 
@@ -480,7 +513,7 @@ Vectors: `spec/template-vectors.json` (Python and JS pass the same file).
 | `source` | source id; its value is the view's `data` |
 | `title` | template |
 | `size` | `s` 1×1 (default), `w` 2×1, `t` 1×2, `l` 2×2; used by autoflow dashboards |
-| `options` | view options |
+| `options` | view options. Every view also takes `clock` (`24h`/`12h`) and `units` (`metric`/`imperial`): this card's own [clock and units](#templates), over the settings (the form's Clock and Units, under Advanced; empty = the system setting). Read from the card itself: a `focused` overlay's `clock`/`units` are ignored |
 | `chips` | rule spec; every matching chip shows: `{corner: tl|tr|bl|br (default tr), text (template), name, icon, style (merge rule spec)}` |
 | `style` | merge rule spec of CSS properties and `--vars` (camelCase is converted to kebab-case) |
 | `visible` | value rule spec; a falsy result hides the card and stops its view |
@@ -634,19 +667,19 @@ off-screen cards can change ([sources](#sources)).
 |---|---|---|
 | `text` | a string | `format: "markdown"` |
 | `template` | anything | `template` (rendered with `{data, card, now}`; re-renders by itself when it uses `now`, see [templates](#templates)), `format: "markdown"` |
-| `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime, default `%H:%M`), `showDate` (adds `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`: `"extra": "{{data[1].current.temperature_2m|round:0}}°"` (nothing shows until the source has data). `extra` may also be a value rule spec over the card context, e.g. a °C/°F switch: `["…|round:0}}°F", {"when": "ui.celsius", "value": "…|celsius|round:0}}°C"}]`; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
+| `clock` | none, or anything the zones' `extra` templates read | a world clock, one row per zone: `zones` (`[{label, tz}]`; `tz` as for the [`tz` filter](#templates); `label` defaults to the zone name's last part), `format` (strftime; absent: the card's `clock` pref, `19:24` / `7:24 PM`; set, it is kept exactly), `showDate` (adds the date, through the `date` kind: `Tue 14 Nov`), `showLocal` (a big local time on top), `hint` (default `true`: the offset from local, `+13h` / `-9h30` / `+0h`, and `today` / `tomorrow` / `yesterday`, on every row). A zone may add `extra`, a template rendered with `{data, zone, card, now}` and shown between the label and the time, e.g. a temperature from the card's `source`, in the card's units: `"extra": "{{data[1].current.temperature_2m|temp}}"` (`11°` / `52°`; nothing shows until the source has data). `extra` may also be a value rule spec over the card context; a card whose `options` mention `ui.` re-renders when `ui` changes. Ticks each minute, or each second when `format` has `%S` |
 | `bignum` | a number/string, or `{value, label, unit}` | `unit`, `label` (fallbacks) |
 | `list` | strings, or `{text|title, sub, id, done, url}`; or `{items: [...], ...}` (e.g. with a `total` for a chip) | `checklist` (also on when any item has a boolean `done`), `empty`, `lead` (a template per item with `{item, data, card}`, shown bold before the text, e.g. `{{item.key}}`; plain text), `sort` (display order; see [sorting rows](#sorting-rows)) |
-| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis, drop}]` (dotted keys ok; default: every key seen). `type`: `status` (a badge by value, case-insensitive: ✓ for `succeeded` `success` `successful` `passed` `pass` `ok` `done` `true`; ✗ for `failed` `failure` `fail` `error` `errored` `bad` `broken` `false`; ! for `partiallySucceeded` `partial` `warning` `warn` `unstable`; – for `canceled` `cancelled` `skipped` `aborted` `idle`; a spinner for `inProgress` `notStarted` `running` `queued` `pending` `started` `waiting` `cancelling` `postponed` or empty (one turn per `--spin-duration`, default 2s); a pulsing two-squares mark (`--pulse-duration`) for work running elsewhere, in the background: `background` `backgrounded` `delegated` `subagents`; a calm ASCII `>_` in the accent colour while a shell command runs: `shell` `background-shell`; the same `>_` in white on red when one is probably stuck: `stuck` `shell-stuck` `hung`; a small horizontal gauge, completely filled (one solid bar in the warn colour inside a text-coloured outline), when something is full, e.g. a Claude session's context: `full` `context-full`; the same gauge outline with a grey fill squeezing to about a third and back (`--pulse-duration`) while it compacts: `compacting` `compact`; ? for anything else), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below), `action` (a button per row that runs an action for that row; see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `empty`: text shown instead of the table when there are no rows (e.g. `No more meetings today`). `sub: "<key>"` shows that key's value as a muted, smaller second line under the cell's own (e.g. a chat's name under its sender; nothing when empty). `lines: n` wraps the cell but cuts it at `n` lines with `…` (the full text is the tooltip), for long text that should neither push other rows away nor shrink to one line. `drop: true` (or a number, a priority; `true` = 1) hides the whole column, header and cells, while the table lacks room: it overflows the card, or an `ellipsis` cell is cut short. Lower numbers go first (equal ones rightmost first), one column at a time until the rest fits; the column comes back when there is room again (re-measured on each render and when the card's width changes). E.g. `{"key": "host", "drop": true}` next to an `ellipsis` name column drops the host before the names get cut. `sort`: display order (see [sorting rows](#sorting-rows)). A table's last row has no bottom rule (the card's edge, or a `stack` divider, ends it) |
+| `table` | a list of objects, or `{items: [...], ...}` | `columns: ["key" | {key, label, type, strong, nowrap, ellipsis, drop}]` (dotted keys ok; default: every key seen). `type`: `status` (a badge by value, case-insensitive: ✓ for `succeeded` `success` `successful` `passed` `pass` `ok` `done` `true`; ✗ for `failed` `failure` `fail` `error` `errored` `bad` `broken` `false`; ! for `partiallySucceeded` `partial` `warning` `warn` `unstable`; – for `canceled` `cancelled` `skipped` `aborted` `idle`; a spinner for `inProgress` `notStarted` `running` `queued` `pending` `started` `waiting` `cancelling` `postponed` or empty (one turn per `--spin-duration`, default 2s); a pulsing two-squares mark (`--pulse-duration`) for work running elsewhere, in the background: `background` `backgrounded` `delegated` `subagents`; a calm ASCII `>_` in the accent colour while a shell command runs: `shell` `background-shell`; the same `>_` in white on red when one is probably stuck: `stuck` `shell-stuck` `hung`; a small horizontal gauge, completely filled (one solid bar in the warn colour inside a text-coloured outline), when something is full, e.g. a Claude session's context: `full` `context-full`; the same gauge outline with a grey fill squeezing to about a third and back (`--pulse-duration`) while it compacts: `compacting` `compact`; ? for anything else), `ago` (ISO time or epoch seconds as `1h13m ago`; the card re-renders each minute), `avatar` (`{name, image?, initials?}` or a name: the image, else coloured initials), `icon` (see below), `action` (a button per row that runs an action for that row; see below), and the units kinds `time`, `date`, `temp`, `speed`, `precip`, `distance` (see below). Typed columns shrink to their content; `label: ""` gives a nameless header. Per column: `strong: true` shows the text bold; `nowrap: true` keeps it on one line (e.g. an issue key never breaks at its dash); `ellipsis: true` keeps it on one line, gives it the width the other columns leave, and trails off with `…` when it doesn't fit (the full text is the tooltip; with an ellipsis column the other columns stay on one line too). `header: false` drops the header row. `empty`: text shown instead of the table when there are no rows (e.g. `No more meetings today`). `sub: "<key>"` shows that key's value as a muted, smaller second line under the cell's own (e.g. a chat's name under its sender; nothing when empty). `lines: n` wraps the cell but cuts it at `n` lines with `…` (the full text is the tooltip), for long text that should neither push other rows away nor shrink to one line. `drop: true` (or a number, a priority; `true` = 1) hides the whole column, header and cells, while the table lacks room: it overflows the card, or an `ellipsis` cell is cut short. Lower numbers go first (equal ones rightmost first), one column at a time until the rest fits; the column comes back when there is room again (re-measured on each render and when the card's width changes). E.g. `{"key": "host", "drop": true}` next to an `ellipsis` name column drops the host before the names get cut. `sort`: display order (see [sorting rows](#sorting-rows)). A table's last row has no bottom rule (the card's edge, or a `stack` divider, ends it) |
 | `counters` | anything the `value` templates read | a grid of equal tiles, an icon over a count; they wrap into new rows as the card narrows. `items: [{icon, value, label, when}]`: `icon` is a built-in name (`mail`, `chat`, `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`; generic line icons in the theme's `--accent`) or any text, such as an emoji or a short word; `value` is a template over the card context (`{data, card, source, ui, now}`), e.g. `{{data.mail.count}}`; `label` is the tooltip and accessible name (with the full count) and the tile's `data-key` (default: the item's index); `when` hides the tile when falsy. Or `each`: a dotted path over the card context to a list (e.g. `data.sources`) gives one tile per element instead of `items`, from `tile` (`{icon, value, label, when}`; every string a template, `when` an expression, all with the card context plus `item` (the element) and `index`). The default `tile` reads the [`sources` convention](satellites.md#the-sources-convention): `{"icon": "{{item.icon}}", "value": "{{item.count}}", "label": "{{item.label}}"}`. Each tile's `data-key` is the element's `id`/`key`/index, and a tapped tile's `item` is its element. `labels: true` shows the labels under the counts. `abbreviate` (default `true`: `1234` → `1.2k`, `34567890` → `35M`, up to `T`). `zero`: `dim` (default), `hide` or `show` for counts of 0. Text shows as it is; an empty value shows `–`. Each tile's shape picks its layout: a tall or square tile stacks the icon over the count; a tile at least 3:2 wide puts the icon beside the count, which then fills the tile's height. Counts shrink to fit (then ellipsize), never pushing tiles out of line. A tile is at least `--counter-min` wide (5.5em; set it in the card's `style` to change it). See the example below |
-| `stack` | anything holding a list | one section per element of a list, each a header over a child view of that element's data; the number of sections follows the data. `each`: a dotted path over the card context to the list (e.g. `data.sources`). `divider: true` draws a rule between sections. `section`: `header` (a markdown template with the card context plus `item`, the element, and `index`; rendered by the safe markdown renderer), `view` (any view but `stack`: one level of nesting), `data` (a dotted path on the element, `item.items` or `items`; absent: the element itself), `options` (the child view's options, e.g. a table's `columns` and `sort`), `empty` (text shown instead of the child view when its data has no rows; the header still shows). Rows in a section keep their own `data-item`/`data-key`, so the card's `items.on` rules and `items.detail` act on the touched row of that section. See the example below |
-| `calendar` | `{days: [{date, items}]}` (the [m365 plugin's calendar shape](satellites.md#outlook-calendar)), or that list of days | a month grid: a weekday header over one row of 7 day cells per week, from the first to the last day in `days`, padded to whole weeks with faint days of the months around (a month takes 4 to 6 rows, a week one; no days: the month of today). Each cell has the day number, then up to `maxPerDay` meeting lines (default 2), each the start time (from `time`; none for all-day meetings) and `subject` on one line, trailing off with `…`; more meetings show as `+N` beside the day number. In a cell narrower than 7.5em (a month card on the K88) the time is dropped so the subject keeps the room; the line's tooltip has both. Today (the screen's local date) has an accent ring, earlier days are dimmed, and so are ended meetings (`past: true` or `state: "past"`); a meeting with `now: true` is bold. `weekStart`: `mon` (default), `sun`, or any day name. `titles: false` shows each day's meeting count instead of lines, for a small card. Each meeting line carries `data-item`/`data-key` within its day (the cell's `data-scope` is `data.days.<i>.items`), so the card's `items.on` rules see the tapped meeting as `item`. The text scales with the card's width. See [calendar cards](#calendar-cards) |
+| `stack` | anything holding a list | one section per element of a list, each a header over a child view of that element's data; the number of sections follows the data. `each`: a dotted path over the card context to the list (e.g. `data.sources`). `divider: true` draws a rule between sections. `section`: `header` (a markdown template with the card context plus `item`, the element, and `index`; rendered by the safe markdown renderer), `view` (any view but `stack`: one level of nesting), `data` (a dotted path on the element, `item.items` or `items`; absent: the element itself), `options` (the child view's options, e.g. a table's `columns` and `sort`; its `clock`/`units` override the card's for that section's header and view), `empty` (text shown instead of the child view when its data has no rows; the header still shows). Rows in a section keep their own `data-item`/`data-key`, so the card's `items.on` rules and `items.detail` act on the touched row of that section. See the example below |
+| `calendar` | `{days: [{date, items}]}` (the [m365 plugin's calendar shape](satellites.md#outlook-calendar)), or that list of days | a month grid: a weekday header over one row of 7 day cells per week, from the first to the last day in `days`, padded to whole weeks with faint days of the months around (a month takes 4 to 6 rows, a week one; no days: the month of today). Each cell has the day number, then up to `maxPerDay` meeting lines (default 2), each the start time (`start` through the `time` kind, so it follows the `clock` pref; else the `HH:MM` before the dash in the plugin's `time`; none for all-day meetings) and `subject` on one line, trailing off with `…`; more meetings show as `+N` beside the day number. In a cell narrower than 7.5em (a month card on the K88) the time is dropped so the subject keeps the room; the line's tooltip has both (`start`–`end`). The weekday header comes from the `date` kind (`weekday`). Today (the screen's local date) has an accent ring, earlier days are dimmed, and so are ended meetings (`past: true` or `state: "past"`); a meeting with `now: true` is bold. `weekStart`: `mon` (default), `sun`, or any day name. `titles: false` shows each day's meeting count instead of lines, for a small card. Each meeting line carries `data-item`/`data-key` within its day (the cell's `data-scope` is `data.days.<i>.items`), so the card's `items.on` rules see the tapped meeting as `item`. The text scales with the card's width. See [calendar cards](#calendar-cards) |
 | `kv` | an object, or `[[k, v], ...]` | `rows` (`[{label, key}]`: only these, in order; `key` is a dotted path such as `teams.count`), `big` (large values: a card of a few headline numbers) |
 | `logtail` | a string or a list of lines | `maxLines` (200); sticks to the bottom unless scrolled up |
 | `image` | a URL, or `{src, fit}` | `fit` (any CSS object-fit: `cover`, `contain`, `fill`, `none`, `scale-down`; `data.fit` wins; default `contain`), `letterbox` (`black`/`transparent`/`blur`; default: no fill). Not affected by the `photos.*` settings; see [photo fit](#photo-fit) |
 | `slideshow` | album items `[{url, ...}]` | `interval` (`20s`, min 1 s), `duration` (crossfade, `1.2s`), `transition` (`fade` or `none`), `fit` (`cover`/`contain`, default: setting `photos.fit`), `letterbox` (`black`/`transparent`/`blur`, default: setting `photos.letterbox`), `order` (`sequential`/`shuffle`/`random`), `caption` (template with `{item, data, card}`) |
 | `sparkline` | numbers, or `[{t, v}]` | `showValue` (true), `unit`, `strokeWidth` (2) |
-| `html` | an HTML string | shown in a sandboxed iframe (scripts allowed, no network, no access to the app); theme vars are injected into `:root` |
+| `html` | an HTML string | shown in a sandboxed iframe (scripts allowed, no network, no access to the app); theme vars are injected into `:root`, and the card's clock and units prefs with `window.units` (see below) |
 
 A table `icon` column shows one of the built-in icons (the `counters` set: `mail`, `chat`,
 `bell`, `ticket`, `build`, `calendar`, `alert`, `check`, `star`, plus `circle` (hollow),
@@ -660,6 +693,38 @@ A table `icon` column shows one of the built-in icons (the `counters` set: `mail
   value itself shows as text. An empty or missing value shows nothing.
 
 The raw value is the icon's tooltip and accessible name. Icon columns shrink to their content.
+
+A table **units** column (`type`: `time`, `date`, `temp`, `speed`, `precip` or `distance`)
+shows its value through the [units filters](#templates) under the card's clock and units:
+
+- `from`: the unit the value is in (temp `C`/`F`, speed `kmh`/`mph`/`ms`/`kn`, precip
+  `mm`/`in`, distance `km`/`mi`/`m`; default the first);
+- `variant`: a form (time `short`/`seconds`, date `long`/`short`/`weekday`, temp `unit`);
+- `end: "<key>"`: a second value of that row shown after a dash, `09:00–09:30` (only when
+  both parse).
+
+The raw value is the cell's tooltip; an empty value shows nothing, an unparseable one
+shows as it is. E.g. `{"key": "start", "type": "time", "end": "end", "nowrap": true}`,
+`{"key": "temp", "type": "temp", "from": "F"}`.
+
+An **`html` card's frame** gets the card's clock and units prefs and a small copy of the
+formatter, so a page formats like the rest of the screen:
+
+- Elements with `data-time`, `data-date`, `data-temp`, `data-speed`, `data-precip` or
+  `data-distance` are filled in (`textContent`). The value is the attribute: an ISO time,
+  epoch seconds or `now` for time and date (`now` ticks each minute, or each second with
+  `data-variant="seconds"`), a plain number for the rest. `data-from` names the value's
+  unit and `data-variant` the form, as for table columns. An unparseable value shows as
+  written.
+- `window.units.format(kind, value, from, variant)` returns the text; `units.prefs` is
+  `{clock, units}`; `units.fill()` fills again after a script adds elements.
+- A change of the prefs (the settings or the card's own) reloads the frame.
+
+```html
+<div>Now <b data-time="now"></b>, <span data-temp="52" data-from="F"></span>,
+wind <span data-speed="4.2" data-from="ms"></span></div>
+<script>document.title = units.format('precip', 2.5) + ' · ' + units.prefs.units;</script>
+```
 
 A table `action` column puts a small button in every row:
 `{"type": "action", "icon": "check", "label": "Mark read", "do": <action>}`.
@@ -743,18 +808,20 @@ the agenda notes. A long-press on a meeting (focused) opens it directly.
      {"key": "state", "type": "icon", "label": "",
       "icons": {"now": "circle-half", "upcoming": "circle", "past": "circle-check"},
       "colors": {"now": "var(--accent)", "upcoming": "var(--muted)", "past": "var(--muted)"}},
-     {"key": "time", "nowrap": true},
+     {"key": "start", "type": "time", "end": "end", "nowrap": true},
      {"key": "subject", "strong": true, "ellipsis": true},
      {"key": "online", "type": "icon", "label": "", "icons": {"true": "video", "false": "users"}}]},
  "items": {
-   "detail": "[{{item.url_label}}]({{item.url}}) ∙ {{item.time}} ∙ {{item.where|default:'no location'}}  \n**Organizer:** {{item.organizer.name}} ∙ {{item.organizer.email}}  \n**Invitees ({{item.attendees|count}}):**  \n{{item.attendees_text|default:'none'|breaks}}\n\n{{item.notes|breaks}}",
+   "detail": "[{{item.url_label}}]({{item.url}}) ∙ {{item.start|time}}–{{item.end|time}} ∙ {{item.where|default:'no location'}}  \n**Organizer:** {{item.organizer.name}} ∙ {{item.organizer.email}}  \n**Invitees ({{item.attendees|count}}):**  \n{{item.attendees_text|default:'none'|breaks}}\n\n{{item.notes|breaks}}",
    "on": [{"gesture": "tap", "when": "card.focused", "do": "expand"},
           {"gesture": "longpress", "when": "card.focused", "do": {"open": "{{item.url}}"}}]}}
 ```
 
 The two trailing spaces end a markdown line (a hard break); `breaks` does the same for
 each line of the invitees and the notes. With `previews: false` on the source there are
-no notes, and the detail ends after the invitees.
+no notes, and the detail ends after the invitees. The times go through the `time` kind,
+so they follow the `clock` setting; the plugin's preformatted `time` (`09:00–09:30`,
+always 24-hour) still works as a plain column for older homes.
 
 **Week** (`"range": "week"`): one section per day, Monday to Sunday, empty days
 included, each a table of that day's meetings. The same `items` give it the same
@@ -763,10 +830,10 @@ details (a `stack` passes them to its tables).
 ```json
 {"id": "week", "source": "calendar-week", "title": "This week ∙ {{data.count}}", "view": "stack",
  "options": {"each": "data.days",
-   "section": {"header": "**{{item.label}}** ∙ {{item.count}}",
+   "section": {"header": "**{{item.date|date}}** ∙ {{item.count}}",
      "view": "table", "data": "item.items", "empty": "No meetings",
      "options": {"header": false, "columns": [
-       {"key": "time", "nowrap": true}, {"key": "subject", "strong": true, "ellipsis": true}]}}},
+       {"key": "start", "type": "time", "end": "end", "nowrap": true}, {"key": "subject", "strong": true, "ellipsis": true}]}}},
  "items": {"detail": "…as the day card…", "on": ["…as the day card…"]}}
 ```
 
@@ -998,6 +1065,7 @@ are `null`, never errors. A bad expression never matches (and is logged once).
 | `orientation` | `landscape` / `portrait` (from the screen's last report) |
 | `screen.dashboard`, `screen.manual`, `screen.focus`, `screen.show`, `screen.toast`, `screen.claude`, `screen.on` | screen state |
 | `dashboard.id` | the current dashboard |
+| `settings.clock`, `settings.units` | the system's clock (`24h`/`12h`) and units (`metric`/`imperial`); no other settings are in the context |
 | `battery`, `charging`, `online` | the screen's last client report (null when unknown) |
 | `node.<name>.online` | paired satellites |
 
@@ -1014,6 +1082,7 @@ the keys above plus
 | `ui.menu-icon.hot` | true briefly after any touch |
 | `ui.<anything>` | keys set by `set` / `toggle` actions |
 | `card.id`, `card.focused` | in a card's context |
+| `prefs.clock`, `prefs.units` | in a card's context: its own `options.clock`/`units` over the settings |
 | `data` | the card's source value |
 | `source.id`, `source.state`, `source.error`, `source.at` | the card's source status |
 | `item` | the tapped list/table element (gestures) |
@@ -1115,6 +1184,8 @@ where the default is an object means "use the default".
 | `sourceEvery` | `[]` | rule spec; when it yields a duration, it overrides every source's `every` (e.g. slow down while the screen is off) |
 | `sourceTimeout` | `"20s"` | |
 | `longPressMs` | `600` | |
+| `clock` | `"24h"` | `24h` (`19:24`) or `12h` (`7:24 PM`): how every built-in surface shows times (clock cards, calendar times, table `time` columns, `\|time` and format-less `\|strftime`, html cards' `data-time`). An explicit strftime format is kept. A card's `options.clock` overrides it. Not on a satellite's settings page (satellites keep the defaults; see [templates](#templates)) |
+| `units` | `"metric"` | `metric` (°C, km/h, mm, km) or `imperial` (°F, mph, in, mi): temperatures, speeds, rain and distances (`\|temp` and the others, table columns, html cards' `data-*`). A card's `options.units` overrides it. Not on a satellite's settings page |
 | `swipeMinPx` | `60` | |
 | `focus.mode` | `"zoom"` | `zoom` or `fullscreen` |
 | `focus.margin` | `48` | px kept clear around a zoomed card (values under 48 count as 48) |

@@ -90,3 +90,27 @@ test('time follows the local zone', () => {
     process.env.TZ = 'UTC';
   }
 });
+
+// Adding a kind: KINDS + vectors (both languages), plus the table column's lists in
+// spec/schemas/cards.json, which these tests point at. Everything else (template
+// filters, table column types, the html frame's data-* attributes) reads KINDS.
+const cards = JSON.parse(readFileSync(new URL('../../spec/schemas/cards.json', import.meta.url), 'utf8'));
+const kindNames = Object.keys(units.KINDS).sort();
+
+test('cards.json: the table column Type select offers every units kind', () => {
+  const offered = cards.defs.column.fields.type.options.map((o) => (typeof o === 'object' ? o.value : o));
+  const missing = kindNames.filter((k) => !offered.includes(k));
+  assert.deepEqual(missing, [], 'add these to spec/schemas/cards.json defs.column.fields.type.options');
+});
+
+test('cards.json: column fields shown for units kinds list exactly the kinds', () => {
+  const checked = [];
+  for (const [name, f] of Object.entries(cards.defs.column.fields)) {
+    const m = /^type =~ '\^\(([a-z|]+)\)\$'$/.exec(f.showIf || '');
+    if (!m || !m[1].split('|').some((k) => kindNames.includes(k))) continue;
+    assert.deepEqual(m[1].split('|').sort(), kindNames, `defs.column.fields.${name}.showIf`);
+    checked.push(name);
+  }
+  // a rewritten showIf must not make this pass by matching nothing
+  assert.deepEqual(checked.sort(), ['end', 'from', 'variant']);
+});

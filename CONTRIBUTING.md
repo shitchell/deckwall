@@ -42,6 +42,7 @@ Before you change any behaviour, read [`docs/DECISIONS.md`](docs/DECISIONS.md). 
 | `expr` | `when` expressions |
 | `rules` | last-match, merge |
 | `template` | `{{ }}` and filters |
+| `units` | times, dates and measurements under the `clock`/`units` prefs |
 | `pick` | JSON projection |
 | `sort` | row order (merge `sort`, table/list `options.sort`) |
 
@@ -93,6 +94,7 @@ docs/                     user + reference docs, DECISIONS.md, STATUS.md, plans/
 | **Naming rule** | "deckwall" only in human-facing strings, docs, `bin/deckwall`, `DECKWALL_*` env vars and config. Code identifiers, the package, cookies, wire event names and file formats stay neutral, so a rename is a mechanical grep. Single exception: `DISCOVERY_TAG = "deckwall-node"` in `app/nodes.py`. |
 | **DRY** | One implementation per behaviour. The CLI and the settings UI are **API clients**, never callers of server internals. Shared languages are tested against one vector file each. Form controls come from one factory (`registry.control()`); object editors from one renderer (`schemaform.js`) over `spec/schemas/`. |
 | **Registry rule** | Every `--*` CSS variable and every `DEFAULT_SETTINGS` key has an entry in `spec/registry.json`, with a matching default. See [adding a variable or setting](#a-theme-variable-or-a-setting). |
+| **Units rule** | Never format a time, date, temperature or other measurement yourself (`getHours()` for display, `toLocale*String`, `strftime` with a fixed format, a literal `°F`/`°C`, weekday or month name tables). Keep data raw and show it through `units` (`app/units.py`, `app/ui/js/units.js`; in templates the `time`/`date`/`temp`/… filters), with the prefs from the context (`prefsOf(ctx)` / `prefs_of(ctx)`), so the `clock` and `units` settings and a card's override reach it. A new metric is a `KINDS` entry plus vectors (see [a unit kind](#a-unit-kind)). `tests/test_units_guard.py` scans the code for ad-hoc formatting and fails on any hit not on its allow-list; an allow-list entry needs a reason. |
 | **Device quirk: no 3-stop gradients** | The K88's GPU (Adreno 405, WebView 106) draws any gradient with **exactly 3 colour stops** wrong: the first segment comes out in the middle colour. The implicitly padded `c 0, transparent 45%` counts as 3 stops. Use 2, or 4 or more. `tests/test_themes.py` rejects 3-stop gradients in built-in themes. |
 
 ## Device quirks (K88: Android 6, WebView 106, Adreno 405, Termux Python 3.8.0)
@@ -134,12 +136,12 @@ unzip -q chrome-linux.zip     # chrome-linux/chrome --version -> Chromium 106.0.
 scripts/test                                         # Python unittest (3.8.20) + node --test 'tests/js/**/*.test.mjs'
 ~/.pyenv/versions/3.8.20/bin/python -m unittest tests.test_config -v   # one module
 node --test tests/js/rules.test.mjs                  # one JS file (Node 22 takes globs/files, not dirs)
-tests/e2e/run-all.sh                                 # all 15 e2e scripts × {newest, c106}
+tests/e2e/run-all.sh                                 # all 16 e2e scripts × {newest, c106}
 tests/e2e/run-all.sh touch                           # only scripts whose name contains "touch"
 ```
 
 - **Unit tests** use no network: start a local stub server instead. They use TDD: write the test, watch it fail, implement, then watch it pass.
-- **E2E** (`tests/e2e/`) has fifteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
+- **E2E** (`tests/e2e/`) has sixteen scripts, documented in [`tests/e2e/README.md`](tests/e2e/README.md):
   - `screenshot.mjs` drives the demo, with network sources rewritten to a local stub, and covers the settings and albums pages.
   - `chrome-touch.mjs` checks the gestures with real touch input.
   - `theme-editor.mjs` covers the theme editor.
@@ -156,6 +158,7 @@ tests/e2e/run-all.sh touch                           # only scripts whose name c
   - `magnify.mjs` checks card `focus`: a `magnify` card (tapped or focused over the API) is centred, keeps its shape and layout, and fits the focus box (zoom and fullscreen, and again after a rotation); `focus: false` doesn't focus; `expand` is unchanged.
 
   - `settings-satellite.mjs` checks editing a satellite from the home's settings page, with a real satellite process: the "Editing:" selector and banner, only the satellite's groups, a satellite source built and edited with the form (its own plugin's options) and saved in the satellite's files, Test running on the satellite, `server.allowedHosts` and a secret saved on the satellite (not the home), the K88's 601 px width, and a non-kiosk write without a login refused.
+  - `units.mjs` checks the `clock` and `units` settings: flipped with the real selects in `/settings` → System, a `clock` card, a table's `time` and `temp` columns and an html card's `data-temp` / `data-time="now"` follow without a reload, and a card with `options.units` keeps its override.
   Every script fails on any console error. UI changes must pass on **both** builds. The PNGs in `tests/e2e/out/` are meant to be **looked at**, because some defects only show by eye.
 - **On the device:** after `scripts/deploy --adb-termux --worktree`, the Python suite runs on the tablet's Python 3.8.0 through `k88-tablet/tablet/tx`.
 
@@ -171,6 +174,7 @@ These keep the Python and JS implementations in step. Both test suites load the 
 | `spec/duration-vectors.json` | `test_duration_vectors.py` | `views.test.mjs` | `{"in", "seconds"}` |
 | `spec/registry-vectors.json` | `test_registry.py` | `registry.test.mjs` | `[kind, name, value, ok]`: the registry type checks must agree |
 | `spec/pick-vectors.json` | `test_pick.py` | (Python only; `pick` runs on the server) | |
+| `spec/units-vectors.json` | `test_units.py` | `units.test.mjs` | `{"name", "fn": "format", "kind", "in", "prefs", "from"?, "variant"?, "result"}` (`"in": {"zoned": [secs, off, name]}` stands for a `tz` value) or `{"name", "fn": "resolve_prefs", "options", "settings", "result"}` |
 | `spec/sort-vectors.json` | `test_sort_vectors.py` | `sorting.test.mjs` | `{"fn": "sort", "rows", "sort", "order"}` (source indexes) or `{"fn": "time", "in", "seconds"}` (`null` = unparseable); rules in `spec/sort.md` |
 
 **To add a case**, append it to the JSON file and run both suites. A behaviour change needs a vector, and the vector must pass in both languages. Never add a vector to just one side unless it is one of the `py_only`/`js_only` exceptions above.
@@ -228,6 +232,13 @@ ACTIONS = {"ack": ack}                             # optional: async def ack(opt
 3. The completeness tests (`tests/test_registry.py`, `tests/js/registry.test.mjs`) fail if any `--*` used in `app/ui/css/*.css` or any settings key lacks an entry, or if a default differs.
 
 The settings page and theme editor pick the new entry up automatically.
+
+### A unit kind
+A new measurement (pressure, say) that every surface should show under the `units` setting:
+1. Add one entry to `KINDS` in `app/units.py` and the same in `createUnits()` in `app/ui/js/units.js`: its source units (the first is the default), its variants and its function. For a linear unit, `_measure(...)` (Python) / `measure(...)` (JS) does it. Keep `createUnits()` self-contained: the html view inlines its source into the frame.
+2. Add vectors to `spec/units-vectors.json` (metric, imperial, each source unit, rounding, an unparseable value) and run both suites.
+3. The template filter (`|<kind>`), the table column type and the html frame's `data-<kind>` attribute come from `KINDS` by themselves (a kind that takes a time and `now`, like `time` and `date`, sets `instant: true` in the JS entry). One list is hand-kept: in `spec/schemas/cards.json`, add the kind to `defs.column.fields.type.options` (the column Type select) and to the `showIf` of `from`, `variant` and `end`. `tests/js/units.test.mjs` fails until you do, and `tests/test_units.py` fails if the two `KINDS` differ.
+4. Document it in `docs/config.md` (the Templates filter table, table units columns, the html frame).
 
 ### An API endpoint
 1. Add a handler in `build_router()` in `app/api.py`:

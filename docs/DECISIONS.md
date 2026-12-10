@@ -464,7 +464,7 @@ Contents: [Product and scope](#product-and-scope) · [Graphical config](#graphic
 * **Rationale**: "we can probably combine teams + outlook into one small 1x1 card?" Orchestrator: `kv` already shows labelled values; rows keep the items in the data for later cards.
 
 ### Bold leads, hard breaks, and a °C/°F toggle on the World card
-* **Status**: Accepted
+* **Status**: Accepted; the World card's `ui.celsius` toggle is to be superseded in the K88 config by the `units` setting (`|temp`; see [the units entry](#system-wide-24h-clock-and-imperialmetric-through-one-formatter-units)). The `celsius`/`fahrenheit` filters and the `card-tl/tr/bl/br` zones stay.
 * **Decision**:
   - `list` gains `lead`: a per-item template shown bold before the text (Jira: `{{item.key}}`). It is plain text, so issue titles never turn into markdown.
   - Markdown paragraphs honour hard breaks (two trailing spaces or `\`), and a markdown block has no outer margins. The Unread card is `Teams **n**` / `Outlook **n**`.
@@ -1018,6 +1018,46 @@ Contents: [Product and scope](#product-and-scope) · [Graphical config](#graphic
 
 ---
 
+### System-wide 24h clock and Imperial/Metric, through one formatter (`units`)
+* **Status**: Accepted (2026-12-09, branch `feat/units`; for v0.10.0)
+* **Context**: every surface formatted on its own: the `clock` view defaulted to `%H:%M`; templates used `strftime:FMT`, `celsius` and `fahrenheit`; the m365 plugin formats meeting times (`time: "09:00–09:30"`) and day labels on the satellite; the K88 World card switched °F/°C per screen with `ui.celsius`; the K88 weather card (an `html` card fed by a `command` source) formatted in Python.
+* **Decision**:
+  - Two settings, `clock` (`24h`/`12h`, default `24h`) and `units` (`metric`/`imperial`, default `metric`), basic, in the System group. Home node only (no satellite `roles`).
+  - One formatter, `app/units.py` and `app/ui/js/units.js`, kept identical by `spec/units-vectors.json`. A registry of kinds (`time`, `date`, `temp`, `speed`, `precip`, `distance`) turns a raw value, its source unit and the prefs into text. Adding a metric is a `KINDS` entry plus vectors.
+  - Data stays raw; only renderers format. An explicit format (`strftime:'%H:%M'`, a clock `format`) is kept. Unparseable input passes through.
+  - Prefs resolve per key: a `stack` section's `options.clock`/`units` > the card's > the settings > the defaults.
+  - Surfaces: template filters `time`, `date`, `temp`, `speed`, `precip`, `distance` (and format-less `strftime`); `settings.clock`/`settings.units` in every context, `prefs` in a card's; table column types of the same names with `from`, `variant` and `end`; the `clock` view (no `format`, `showDate`); the `calendar` view (start times, tooltip range, weekday header); `html` frames (`window.units`, `data-<kind>` attributes); the settings page's "last seen"/backup times; the updater's rate-limit message. Server-side templates use the home's settings (a satellite uses its own, in practice the defaults).
+  - A guard test (`tests/test_units_guard.py`) fails on new ad-hoc time, date and unit formatting outside an allow-list with reasons.
+  - **YMGNI scope** (Shaun's rule, below) put in: the per-card override; the `speed`, `precip` and `distance` kinds; the `date` kind. Left out: a per-screen override, rule-spec values for the two settings, locale languages.
+* **Decided by**: Shaun: the ask, the defaults, the YMGNI rule, and two multiple-choice picks: scope **"Everything built-in"** (the clock view, calendar meeting times, template time and temperature filters, html cards such as the K88 weather card, and the World card's temperatures) and approach **"Central formatter"** (not typed values in data, not server pre-formatting). Orchestrator (Claude): the YMGNI estimates and in/out calls (approved by Shaun: "awesome :)"), and the plan's open questions below.
+* **Rationale**: Shaun's:
+  - the ask: "can we have a system-level setting for both 24H and Imperial/Metric?"
+  - sent while the design was being explored: "and then make sure anywhere that uses time/temperature (or any future metric) uses some standard object / class / typing / functions so that it inherits the change automatically?"
+  - defaults: "we'll use my preference for defaults :p 24H and metric :)"
+  - scope (he replaced YAGNI with this rule): "i actually prefer YMGNI: look at the ratio of 1) how cheap it is now vs 2) how much future flexibility it buys us vs 3) how likely the future flexibility is to come up. something like `(effortSavedLater * probabilityOfNeedingFutureFlexibility) / effortNow`. if that ratio is big enough, then go ahead and add it now."
+  - the scope and approach picks: TBD (picked from options Claude wrote; the option texts are not his rationale).
+
+  Orchestrator's (Claude's), the YMGNI calls, as `(saved later × likelihood) / cost now`:
+  - per-card override **in**: small now (every call already goes through one resolver), large later (every call site touched again), medium likelihood;
+  - `speed`, `precip`, `distance` **in**: tiny each, medium saved, medium-high likelihood (wind and rain amounts are the next weather fields);
+  - `date` **in**: small now, large later (date code spreads and the guard can't see it), medium likelihood (a date-order setting becomes one line);
+  - per-screen override **out**: trivial to add later through the one resolver, small saving, low likelihood; rule-spec values for the settings **out**: small and low; locale languages **out**: large cost, very low likelihood.
+
+  Orchestrator's (Claude's), the plan's open questions (`docs/plans/2026-12-09-units.md`), all accepted as recommended:
+  1. Group `System`, no new "Region" group: the design names System, and a new group would add a rail entry for two settings.
+  2. The frame global is `window.units`, not `deckwall.fmt`: the naming rule keeps "deckwall" out of identifiers, and a frame global is a contract card authors write against.
+  3. A filter's one argument is comma-separated tokens, each a unit or a variant, in any order (`temp:F,unit`); an unknown token passes the value through. Filters take one argument; tables and html keep separate `from`/`variant`.
+  4. `date` variants: default `Tue 9 Dec`, `long`, `short` and `weekday` (`Tue`), the last for the calendar header, so day labels go through `date` instead of an allow-listed name table.
+  5. `time` `short` in 24h pads (`09`), like `%H`; 12h is `9a`/`12p`/`12a`.
+  6. Rounding: `temp`, `speed` whole; `precip`, `distance` one decimal with `.0` dropped; half away from zero on the shortest decimal form (the `round`/`fixed` rule); `-0` shows `0`; imperial has no `ft`.
+  7. A table column `end: "<key>"` (`09:00–09:30`): beyond the design, taken under Shaun's YMGNI rule (cheap now, likely for meeting-style tables). A meeting ending at midnight shows `00:00` / `12:00 AM`.
+  8. The settings page's times and the updater's message go through `units` too, and the guard also catches `toLocaleString(`: the ask was "anywhere that uses time".
+  9. Filters get the template context as a third argument; prefs come from `ctx.prefs`, else `ctx.settings`, else a module-level system value the app sets from its settings; views build sub-contexts through one helper (`subContext`). A context that forgets the prefs then still follows the system setting, never a hard-coded default.
+  10. The card form's override: shared `pref.clock`/`pref.units` defs (empty = "System setting", advanced) referenced from every `options.<view>`, and `COMMON_OPTION_KEYS` in `views/index.js` for the form test.
+  11. The visible change is accepted: the clock's date line becomes `Tue 9 Dec` (was `Tue 09 Dec`), one look with the calendar's day labels.
+  12. One ISO/epoch parser, moved from `template` into `units` (DRY; the template vectors guard the move); `units` recognises a `tz` value by shape, so it imports nothing from `template`.
+* **Source**: `docs/plans/2026-12-09-units-design.md` (f25d928), `docs/plans/2026-12-09-units.md` (fbe050e); commits 55ec2f9, e6334e8, 8fcd85c; `app/units.py`, `app/ui/js/units.js`, `spec/units-vectors.json`; `docs/config.md` ("Templates", "Views", "Settings")
+
 ## Platform and device
 
 ### Sideload everything; no Play Store login
@@ -1127,6 +1167,14 @@ Contents: [Product and scope](#product-and-scope) · [Graphical config](#graphic
 * **Source**: global CLAUDE.md; design §7 preamble
 
 ---
+
+### YMGNI replaces YAGNI for scope calls
+* **Status**: Accepted (2026-12-09; a general rule for future work, first applied to the `units` scope)
+* **Context**: while the `units` design was explored (`docs/plans/2026-12-09-units-design.md`), the "also in scope" list (per-card override, more kinds, a `date` kind, per-screen override, locale languages) was being cut with YAGNI. Shaun replaced that rule.
+* **Decision**: decide whether to add flexibility now by the ratio `(effortSavedLater × probabilityOfNeedingFutureFlexibility) / effortNow`; if it is big enough, add it now. The estimates and in/out calls for each item are written down with the decision that uses them (as in [the units entry](#system-wide-24h-clock-and-imperialmetric-through-one-formatter-units)).
+* **Decided by**: Shaun.
+* **Rationale**: Shaun's: "i actually prefer YMGNI: look at the ratio of 1) how cheap it is now vs 2) how much future flexibility it buys us vs 3) how likely the future flexibility is to come up. something like `(effortSavedLater * probabilityOfNeedingFutureFlexibility) / effortNow`. if that ratio is big enough, then go ahead and add it now." Rationale beyond the rule itself: TBD.
+* **Source**: `docs/plans/2026-12-09-units-design.md` ("The ask", "YMGNI scope review")
 
 ## Claude-sessions status, merge, and update cues (2026-12-06)
 
@@ -1823,3 +1871,9 @@ Confirmation isn't rationale: where he gave no reason, the entries above keep "u
 - `show` temporary by default;
 - the CLI server-resolution order;
 - read-only presets.
+
+**Awaiting Shaun's rationale (2026-12-09, units):**
+
+- the units scope pick, "Everything built-in" (picked from options Claude wrote);
+- the units approach pick, "Central formatter" (not typed values in data, not server pre-formatting);
+- YMGNI itself, beyond the rule's own wording.
