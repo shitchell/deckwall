@@ -35,6 +35,7 @@ from app.plugins import PluginManager
 from app.scheduler import Scheduler
 from app.screen import CLAUDE, Screen
 from app.sources import SourceContext, run_source
+from app.todo.service import TodoService
 from app.updater import Updater
 from app.webhooks import Webhooks
 
@@ -308,6 +309,10 @@ class App:
         self.nodes = Nodes(
             self.store, self.bus, self.role, self.port, settings=self.settings
         )
+        self.todo = TodoService(
+            self.settings, self.plugins, self.source_ctx, nodes=self.nodes
+        )
+        self.source_ctx.todo = self.todo
         self.screen = None
         self.scheduler = Scheduler(
             self.store,

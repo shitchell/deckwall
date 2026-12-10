@@ -661,6 +661,168 @@ class EventsAndActionsTest(ApiTestBase):
         )
 
 
+class TodoSourceActionsTest(ApiTestBase):
+    settings = {
+        "node": {"name": "k88"},
+        "todo": {"providers": {"text": {"kind": "text", "path": "t.md"}}},
+    }
+    files = {"t.md": "- [ ] Milk <!-- id:mk01 -->\n"}
+
+    def test_implicit_toggle_flips_and_emits(self):
+        self.put("sources", "t", {"id": "t", "kind": "todo"})
+        value = self.req("POST", "/api/sources/t/refresh")[2]["value"]
+        self.assertEqual(value["items"][0]["key"], "k88:text/mk01")
+
+        def trigger():
+            status, _, body = self.req(
+                "POST",
+                "/api/sources/t/actions/toggle",
+                {"args": {"provider": "k88:text", "id": "mk01"}},
+            )
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["result"]["changes"], [{"id": "mk01", "done": True}])
+
+        t = threading.Timer(0.3, trigger)
+        t.start()
+        events = self.srv.sse("/api/events?when=type%20==%20'action.done'", count=1)
+        t.join()
+        ev = events[0]["data"]
+        self.assertEqual((ev["source"], ev["action"]), ("t", "toggle"))
+        with open(os.path.join(self.srv.data_dir, "t.md")) as f:
+            self.assertIn("- [x] Milk", f.read())
+        values = self.req("GET", "/api/values")[2]
+        self.assertTrue(values["t"]["value"]["items"][0]["done"])
+
+    def test_add_remove_and_errors(self):
+        self.put("sources", "t", {"id": "t", "kind": "todo"})
+        status, _, body = self.req(
+            "POST", "/api/sources/t/actions/add", {"args": {"text": "Eggs"}}
+        )
+        self.assertEqual(status, 200, body)
+        new = body["result"]["id"]
+        status, _, body = self.req(
+            "POST",
+            "/api/sources/t/actions/remove",
+            {"args": {"provider": "k88:text", "id": new}},
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.req("POST", "/api/sources/t/actions/nope", {})[0], 404)
+        status, _, body = self.req(
+            "POST",
+            "/api/sources/t/actions/toggle",
+            {"args": {"provider": "k88:text", "id": "gone1"}},
+        )
+        self.assertEqual(status, 502)
+        self.assertIn("item not found", body["error"])
+
+    def test_actions_key_is_refused(self):
+        status, _, body = self.req(
+            "PUT",
+            "/api/config/sources/t",
+            {"id": "t", "kind": "todo", "actions": {"go": {"url": "http://x"}}},
+        )
+        self.assertEqual(status, 422, body)
+
+
+class TodoRoutesTest(ApiTestBase):
+    settings = {
+        "node": {"name": "k88"},
+        "todo": {
+            "providers": {
+                "text": {"kind": "text", "path": "t.md"},
+                "bad": {"kind": "nope"},
+            }
+        },
+    }
+    files = {"t.md": "- [ ] Milk <!-- id:mk01 -->\n"}
+
+    def test_providers(self):
+        status, _, body = self.req("GET", "/api/todo/providers")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["node"], "k88")
+        self.assertEqual([p["name"] for p in body["providers"]], ["text", "bad"])
+        self.assertTrue(body["providers"][0]["can_add"])
+        self.assertIn("unknown todo provider kind", body["providers"][1]["error"])
+
+    def test_read(self):
+        status, _, body = self.req("POST", "/api/todo/read", {})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["node"], "k88")
+        self.assertIsInstance(body["at"], float)
+        self.assertEqual(body["providers"]["text"]["items"][0]["key"], "k88:text/mk01")
+        self.assertEqual(body["providers"]["bad"]["state"], "error")
+        body = self.req("POST", "/api/todo/read", {"providers": ["text"]})[2]
+        self.assertEqual(list(body["providers"]), ["text"])
+        for bad in ({"providers": "text"}, {"providers": ["../x"]}, {"providers": [3]}):
+            self.assertEqual(self.req("POST", "/api/todo/read", bad)[0], 400, bad)
+
+    def test_ops(self):
+        def trigger():
+            status, _, body = self.req(
+                "POST", "/api/todo/providers/text/toggle", {"args": {"id": "mk01"}}
+            )
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["result"]["changes"], [{"id": "mk01", "done": True}])
+
+        t = threading.Timer(0.3, trigger)
+        t.start()
+        events = self.srv.sse("/api/events?when=type%20==%20'action.done'", count=1)
+        t.join()
+        ev = events[0]["data"]
+        self.assertEqual(
+            (ev["source"], ev["provider"], ev["action"]), (None, "text", "toggle")
+        )
+        status, _, body = self.req(
+            "POST", "/api/todo/providers/text/add", {"args": {"text": "Eggs"}}
+        )
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["ok"])
+        new = body["result"]["id"]
+        status, _, body = self.req(
+            "POST", "/api/todo/providers/text/remove", {"args": {"id": new}}
+        )
+        self.assertEqual(status, 200, body)
+
+    def test_op_errors(self):
+        post = lambda path, body=None: self.req("POST", path, body or {})
+        self.assertEqual(post("/api/todo/providers/zz/toggle")[0], 404)
+        self.assertEqual(post("/api/todo/providers/text/explode")[0], 404)
+        self.assertEqual(post("/api/todo/providers/Bad%20Name/toggle")[0], 400)
+        status, _, body = post(
+            "/api/todo/providers/text/toggle", {"args": {"id": "gone1"}}
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("item not found", body["error"])
+        self.assertEqual(post("/api/todo/providers/text/toggle", {"args": "x"})[0], 400)
+        ev = self.req(
+            "GET", "/api/events/recent?limit=1&when=type%20==%20'action.failed'"
+        )[2][0]
+        self.assertEqual((ev["provider"], ev["source"]), ("text", None))
+
+    def test_satellite_needs_the_node_token(self):
+        sat = TestServer(
+            role="satellite",
+            settings=self.settings,
+            files=self.files,
+        )
+        self.addCleanup(sat.close)
+        bearer = {"Authorization": "Bearer " + sat.app.generated_node_token}
+        self.assertEqual(sat.request("GET", "/api/todo/providers")[0], 401)
+        self.assertEqual(sat.request("POST", "/api/todo/read", {})[0], 401)
+        self.assertEqual(
+            sat.request(
+                "POST", "/api/todo/providers/text/toggle", {"args": {"id": "mk01"}}
+            )[0],
+            401,
+        )
+        self.assertEqual(
+            sat.request("GET", "/api/todo/providers", headers=bearer)[0], 200
+        )
+        status, _, body = sat.request("POST", "/api/todo/read", {}, headers=bearer)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(body["providers"]["text"]["items"]), 1)
+
+
 class InUseExpansionTest(ApiTestBase):
     """in_use_sources adds merge inputs and cue cards' sources (plan 2026-12-06,
     change 3)."""

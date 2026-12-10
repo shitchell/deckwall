@@ -44,6 +44,7 @@ from app.config import (
     KINDS,
     ReadOnlyError,
     ValidationError,
+    check_id,
     node_token_secret,
     patch_obj,
     validate,
@@ -57,7 +58,9 @@ from app.sources import (
     timeout_of,
 )
 from app.scheduler import is_local_node
-from app.sources.actions import invoke
+from app.sources.actions import invoke, source_actions
+from app.todo import TodoError
+from app.todo.service import OPS as TODO_OPS
 from app import node_config, update_api
 
 LIVE_TYPES = (
@@ -768,7 +771,8 @@ def build_router(app):
         if not isinstance(args, dict):
             raise HTTPError(400, "args must be an object")
         src = await source_or_404(id)
-        if name not in (src.get("actions") or {}):
+        actions = source_actions(src)
+        if name not in actions:
             raise HTTPError(404, "source %r has no action %r" % (id, name))
         node = src.get("node")
         local = is_local_node(node, await run(app.settings))
@@ -786,13 +790,64 @@ def build_router(app):
                 )
         except SourceError as e:
             raise HTTPError(502, str(e))
-        spec = src["actions"][name]
+        spec = actions[name]
         if isinstance(spec, dict) and spec.get("refresh") is False:
             return ok(result=json_safe(result))
         # Let the UI see the effect: refresh the source, but don't hang on it.
         task = asyncio.ensure_future(app.scheduler.refresh(id))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
         await asyncio.wait({task}, timeout=ACTION_REFRESH_WAIT)
+        return ok(result=json_safe(result))
+
+    # --- todo providers (this node's; a home reaches a satellite's here) -----
+
+    def todo_name(name):
+        try:
+            return check_id(name)
+        except ValueError:
+            raise HTTPError(400, "invalid todo provider name")
+
+    @route("GET", "/api/todo/providers")
+    async def todo_providers(req):
+        return Response.json(
+            {"node": app.todo.node_name(), "providers": app.todo.describe()}
+        )
+
+    @route("POST", "/api/todo/read")
+    async def todo_read(req):
+        names = body_obj(req).get("providers")
+        if names is not None:
+            if not isinstance(names, list):
+                raise HTTPError(400, "providers must be a list of names")
+            names = [todo_name(n) for n in names]
+        providers = await app.todo.read_local(names)
+        return Response.json(
+            json_safe(
+                {
+                    "node": app.todo.node_name(),
+                    "providers": providers,
+                    "at": time.time(),
+                }
+            )
+        )
+
+    @route("POST", "/api/todo/providers/{name}/{op}")
+    async def todo_op(req):
+        name, op = todo_name(req.params["name"]), req.params["op"]
+        if op not in TODO_OPS:
+            raise HTTPError(404, "unknown todo operation %r" % op)
+        if name not in app.todo.configs():
+            raise HTTPError(404, "no todo provider %r" % name)
+        args = body_obj(req).get("args") or {}
+        event = {"source": None, "provider": name, "action": op, "args": args}
+        try:
+            if not isinstance(args, dict):
+                raise TodoError("args must be an object")
+            result = await app.todo.act_local(name, op, args)
+        except TodoError as e:
+            app.bus.emit("action.failed", error=str(e), **event)
+            raise HTTPError(400, str(e))
+        app.bus.emit("action.done", result=json_safe(result), **event)
         return ok(result=json_safe(result))
 
     @route("GET", "/api/values")

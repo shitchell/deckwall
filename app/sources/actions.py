@@ -18,6 +18,17 @@ from app.sources.file import (
 from app.sources.plugin import get_plugin
 from app.template import render_obj
 
+# A todo source's actions are built in (app/todo/service.py ``act``).
+TODO_ACTIONS = ("toggle", "add", "remove")
+
+
+def source_actions(src):
+    """``{name: spec}``: the actions a source has (a todo source's are implicit)."""
+    if src.get("kind") == "todo":
+        return {name: {} for name in TODO_ACTIONS}
+    actions = src.get("actions")
+    return actions if isinstance(actions, dict) else {}
+
 
 def _find(items, args):
     """The item named by ``args.id`` and/or ``args.text``. With both, both must
@@ -105,6 +116,10 @@ async def _plugin(src, name, args, ctx):
 
 async def _dispatch(src, name, args, ctx, item):
     ctx.refresh_settings()  # action templates see a hand-edited clock/units too
+    if src.get("kind") == "todo":
+        if ctx.todo is None:
+            raise SourceError("todo lists aren't available here")
+        return await ctx.todo.act(src, name, args)
     spec = (src.get("actions") or {}).get(name)
     if not isinstance(spec, dict):
         raise SourceError("source %r has no action %r" % (src.get("id"), name))

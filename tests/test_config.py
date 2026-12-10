@@ -596,6 +596,83 @@ class TestValidateMerge(unittest.TestCase):
         self.assertEqual(errs("sources", obj), [])
 
 
+class TestValidateTodo(unittest.TestCase):
+    BASE = {"id": "t", "kind": "todo"}
+
+    def assertRejected(self, extra, needle):
+        obj = dict(self.BASE, **extra)
+        e = errs("sources", obj)
+        self.assertTrue(any(needle in m for m in e), (obj, e))
+
+    def test_valid(self):
+        self.assertEqual(errs("sources", self.BASE), [])
+        full = dict(
+            self.BASE, **{"from": ["k88:text", "libre:my_list-2"], "addTo": "k88:text"}
+        )
+        self.assertEqual(errs("sources", full), [])
+        self.assertEqual(errs("sources", dict(self.BASE, addTo="home:text")), [])
+
+    def test_from_shape(self):
+        for bad in ([], "k88:text", None, {"a": 1}):
+            self.assertRejected({"from": bad}, "from must be a non-empty list")
+        for bad in ("text", "K88:text", "k88:", ":text", "a:b:c", 3, "k88 :text"):
+            self.assertRejected(
+                {"from": ["k88:text", bad]}, 'from[1] must be "node:provider"'
+            )
+        self.assertRejected({"from": ["a:b", "a:b"]}, "from[1] is a duplicate")
+
+    def test_add_to(self):
+        self.assertRejected({"addTo": "nope"}, 'addTo must be "node:provider"')
+        self.assertRejected({"addTo": 5}, 'addTo must be "node:provider"')
+        self.assertRejected(
+            {"from": ["a:b"], "addTo": "a:c"}, "addTo must be one of from"
+        )
+
+    def test_node_and_actions_refused(self):
+        self.assertRejected(
+            {"node": "work"}, "node: a todo source reaches each provider's node itself"
+        )
+        self.assertRejected(
+            {"actions": {}},
+            "actions: todo sources have toggle, add and remove built in",
+        )
+
+
+class TestTodoNodeChecks(TmpStoreCase):
+    """Checks that need this node's name: done by ``Store.put``."""
+
+    def setUp(self):
+        super().setUp()
+        self.store.put_settings({"node": {"name": "k88"}})
+
+    def rejected(self, obj, needle):
+        with self.assertRaises(ValidationError) as cm:
+            self.store.put("sources", "t", dict({"id": "t", "kind": "todo"}, **obj))
+        self.assertTrue(any(needle in m for m in cm.exception.errors), cm.exception)
+
+    def test_two_refs_to_one_local_provider(self):
+        self.rejected(
+            {"from": ["k88:text", "home:text"]},
+            "from[1] names the same provider as from[0]",
+        )
+        self.rejected(
+            {"from": ["home:a", "libre:a", "k88:a"]},
+            "from[2] names the same provider as from[0]",
+        )
+        ok = {"id": "t", "kind": "todo", "from": ["k88:a", "libre:a", "home:b"]}
+        self.store.put("sources", "t", ok)
+
+    def test_add_to_without_from_must_be_local(self):
+        self.rejected({"addTo": "libre:text"}, "addTo must be on this node")
+        for ok in ("home:text", "k88:text"):
+            self.store.put("sources", "t", {"id": "t", "kind": "todo", "addTo": ok})
+
+    def test_home_alone_needs_no_node_name(self):
+        self.store.put_settings({})
+        self.rejected({"from": ["home:a", "home:a"]}, "from[1]")
+        self.rejected({"addTo": "k88:text"}, "addTo must be on this node")
+
+
 class TestValidateCard(TmpStoreCase):
     def test_valid(self):
         self.assertEqual(

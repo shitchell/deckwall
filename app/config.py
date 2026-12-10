@@ -27,7 +27,18 @@ from app import registry as _registry
 from app.sorting import sort_errors
 
 KINDS = ("sources", "cards", "dashboards", "themes", "webhooks", "menus")
-SOURCE_KINDS = ("http", "command", "file", "static", "album", "plugin", "merge")
+SOURCE_KINDS = (
+    "http",
+    "command",
+    "file",
+    "static",
+    "album",
+    "plugin",
+    "merge",
+    "todo",
+)
+# A todo provider reference: "<node>:<provider name>".
+TODO_REF_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}:[a-z0-9][a-z0-9_-]{0,63}$")
 CARD_SIZES = ("s", "w", "t", "l")
 # Card update cues. These mirror SOUNDS and HIGHLIGHT_STYLES in app/ui/js/cues/rules.js
 # (tests/test_config.py checks they match).
@@ -326,6 +337,66 @@ def _validate_merge(obj, errors):
         errors.append("node: merge runs on the node that defines it")
 
 
+def _validate_todo(obj, errors):
+    """Shapes only: whether ``addTo`` can add is checked on save by the API, which
+    can reach the providers (plan 2026-12-09-todo, open question 6)."""
+    refs = obj.get("from")
+    if "from" in obj:
+        if not isinstance(refs, list) or not refs:
+            errors.append("from must be a non-empty list")
+            refs = None
+        else:
+            for i, ref in enumerate(refs):
+                if not isinstance(ref, str) or not TODO_REF_RE.match(ref):
+                    errors.append('from[%d] must be "node:provider"' % i)
+                elif ref in refs[:i]:
+                    errors.append("from[%d] is a duplicate" % i)
+    if "addTo" in obj:
+        add_to = obj["addTo"]
+        if not isinstance(add_to, str) or not TODO_REF_RE.match(add_to):
+            errors.append('addTo must be "node:provider"')
+        elif refs and add_to not in refs:
+            errors.append("addTo must be one of from")
+    if "node" in obj:
+        errors.append("node: a todo source reaches each provider's node itself")
+    if "actions" in obj:
+        errors.append("actions: todo sources have toggle, add and remove built in")
+
+
+def todo_node_errors(obj, node_name):
+    """Checks on a todo source that need this node's name (``Store.put``):
+    ``home:x`` and ``<node_name>:x`` are the same provider, and without ``from``
+    the list is this node's own, so ``addTo`` must be on this node."""
+    if not isinstance(obj, dict) or obj.get("kind") != "todo":
+        return []
+    local = ("home", node_name) if node_name else ("home",)
+
+    def split(ref):
+        if not isinstance(ref, str) or not TODO_REF_RE.match(ref):
+            return None
+        node, _sep, name = ref.partition(":")
+        return name, node in local
+
+    errors = []
+    refs = obj.get("from")
+    if isinstance(refs, list) and refs:
+        first = {}  # local provider name -> index of its first ref
+        for i, ref in enumerate(refs):
+            got = split(ref)
+            if got is None or not got[1]:
+                continue
+            j = first.setdefault(got[0], i)
+            if j != i and refs[j] != ref:  # an exact repeat is "a duplicate"
+                errors.append("from[%d] names the same provider as from[%d]" % (i, j))
+    elif "addTo" in obj:
+        got = split(obj["addTo"])
+        if got is not None and not got[1]:
+            errors.append(
+                "addTo must be on this node (home:<provider>) when from is empty"
+            )
+    return errors
+
+
 def _validate_source(obj, errors):
     kind = obj.get("kind")
     if kind not in SOURCE_KINDS:
@@ -351,6 +422,8 @@ def _validate_source(obj, errors):
             errors.append("plugin source needs plugin")
     elif kind == "merge":
         _validate_merge(obj, errors)
+    elif kind == "todo":
+        _validate_todo(obj, errors)
     _check_duration_or_rule(obj, "every", errors, rule_ok=True)
     _check_duration_or_rule(obj, "timeout", errors, rule_ok=False)
     _validate_pick(obj.get("pick"), "pick", errors)
@@ -933,6 +1006,9 @@ class Store:
                 k: v for k, v in obj.items() if k not in ("builtin", "base", "preset")
             }
         errors = validate(kind, obj)
+        if kind == "sources" and isinstance(obj, dict) and obj.get("kind") == "todo":
+            node_name = (self.settings().get("node") or {}).get("name")
+            errors.extend(todo_node_errors(obj, node_name))
         if isinstance(obj, dict) and obj.get("id") != id:
             errors.append("id %r does not match %r" % (obj.get("id"), id))
         if errors:

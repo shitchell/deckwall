@@ -75,7 +75,20 @@ class SchemaFilesTest(unittest.TestCase):
         self.assertEqual(v["merge"]["fields"]["sort"]["type"], "sort")
         self.assertEqual(src["fields"]["actions"]["value"]["type"], "sourceAction")
         self.assertEqual(src["fields"]["every"]["of"]["type"], "duration")
-        self.assertNotIn('"todo"', json.dumps(src))
+        for path, node in walk(src):  # no placeholder "todo" keys left in a node
+            self.assertNotIn("todo", node, path)
+
+    def test_todo_variant(self):
+        src = schemas.load()["sources"]
+        todo = src["variants"]["todo"]["fields"]
+        self.assertEqual(todo["from"]["type"], "list")
+        self.assertEqual(todo["from"]["item"]["type"], "string")
+        self.assertEqual(todo["addTo"]["type"], "string")
+        self.assertTrue(todo["from"].get("help"))
+        self.assertTrue(todo["addTo"].get("help"))
+        # A todo source can't have node or actions (app/config.py _validate_todo).
+        self.assertIn("todo", src["fields"]["node"]["showIf"])
+        self.assertIn("todo", src["fields"]["actions"]["showIf"])
 
 
 class CardsSchemaTest(unittest.TestCase):

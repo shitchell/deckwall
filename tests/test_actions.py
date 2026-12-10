@@ -303,3 +303,31 @@ class PluginActionTest(ActionTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TodoActionsTest(unittest.TestCase):
+    def test_source_actions(self):
+        from app.sources.actions import TODO_ACTIONS, source_actions
+
+        self.assertEqual(TODO_ACTIONS, ("toggle", "add", "remove"))
+        self.assertEqual(sorted(source_actions({"kind": "todo"})), sorted(TODO_ACTIONS))
+        spec = {"go": {"url": "http://x"}}
+        self.assertEqual(source_actions({"kind": "http", "actions": spec}), spec)
+        self.assertEqual(source_actions({"kind": "http"}), {})
+        self.assertEqual(source_actions({"kind": "http", "actions": []}), {})
+
+    def test_invoke_routes_to_the_todo_service(self):
+        calls = []
+
+        class Svc:
+            async def act(self, src, name, args):
+                calls.append((src["id"], name, args))
+                return {"ok": 1}
+
+        events = []
+        ctx = SourceContext(emit=lambda t, **d: events.append((t, d)), todo=Svc())
+        src = {"id": "t", "kind": "todo"}
+        out = asyncio.run(invoke(src, "add", {"text": "x"}, ctx))
+        self.assertEqual(out, {"ok": 1})
+        self.assertEqual(calls, [("t", "add", {"text": "x"})])
+        self.assertEqual(events[0][0], "action.done")

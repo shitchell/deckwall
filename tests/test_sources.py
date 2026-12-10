@@ -545,6 +545,134 @@ class StaticAndPluginTest(unittest.TestCase):
         self.assertIsNone(SourceContext(data_dir=self.tmp).secrets("a"))
 
 
+class TodoSourceTest(unittest.TestCase):
+    NOW = 1765400000.0
+
+    def setUp(self):
+        from app.todo.service import TodoService
+
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.write(
+            "a.md",
+            "- [x] Done top <!-- id:dt01 d:2025-12-10T20:00 -->\n"
+            "- [ ] Move house <!-- id:k3f9 c:2025-12-09T22:00 -->\n"
+            "  - [x] Book van <!-- id:p01x d:2025-12-10T08:00 -->\n"
+            "  - [ ] Pack <!-- id:pk01 -->\n",
+        )
+        self.write("b.md", "- [ ] Other <!-- id:ot01 -->\n")
+        self.settings = {
+            "node": {"name": "k88"},
+            "todo": {
+                "providers": {
+                    "a": {"kind": "text", "path": "a.md"},
+                    "b": {"kind": "text", "path": "b.md"},
+                }
+            },
+        }
+        self.ctx = SourceContext(data_dir=self.tmp)
+        self.ctx.todo = TodoService(
+            lambda: self.settings, None, self.ctx, clock=lambda: self.NOW
+        )
+
+    def write(self, name, text):
+        with open(os.path.join(self.tmp, name), "w") as f:
+            f.write(text)
+
+    def test_value_shape(self):
+        src = {"id": "t", "kind": "todo", "from": ["k88:a"], "addTo": "k88:a"}
+        v = run(run_source(src, self.ctx))
+        first = v["items"][0]
+        self.assertEqual(
+            first,
+            {
+                "key": "k88:a/k3f9",
+                "id": "k3f9",
+                "provider": "k88:a",
+                "text": "Move house",
+                "done": False,
+                "parent": None,
+                "depth": 0,
+                "created": time.mktime((2025, 12, 9, 22, 0, 0, 0, 0, -1)),
+                "done_at": None,
+                "url": None,
+                "progress": {"done": 1, "total": 2},
+                "offline": False,
+                "can_add": True,
+                "can_remove": True,
+            },
+        )
+        # Open first (children under their parent), then done newest first.
+        self.assertEqual(
+            [i["id"] for i in v["items"]], ["k3f9", "pk01", "p01x", "dt01"]
+        )
+        self.assertEqual([i["depth"] for i in v["items"]], [0, 1, 1, 0])
+        self.assertIsNone(v["items"][1]["progress"])
+        self.assertEqual(
+            v["providers"],
+            [
+                {
+                    "provider": "k88:a",
+                    "state": "ok",
+                    "error": None,
+                    "at": self.NOW,
+                    "count": 4,
+                }
+            ],
+        )
+        self.assertEqual(v["addTo"], "k88:a")
+        self.assertTrue(v["canAdd"])
+        self.assertEqual(v["addToState"], "ok")
+        self.assertEqual((v["open"], v["done"], v["total"]), (2, 2, 4))
+        self.assertFalse(v["multi"])
+
+    def test_merge_in_from_order(self):
+        src = {"id": "t", "kind": "todo", "from": ["home:b", "k88:a"]}
+        v = run(run_source(src, self.ctx))
+        self.assertEqual(
+            [i["key"] for i in v["items"][:2]], ["home:b/ot01", "k88:a/k3f9"]
+        )
+        self.assertTrue(v["multi"])
+        self.assertIsNone(v["addTo"])
+        self.assertFalse(v["canAdd"])
+        self.assertIsNone(v["addToState"])
+
+    def test_refs_to_the_same_local_provider_collapse(self):
+        src = {"id": "t", "kind": "todo", "from": ["k88:a", "home:a"]}
+        v = run(run_source(src, self.ctx))
+        self.assertEqual([p["provider"] for p in v["providers"]], ["k88:a"])
+        self.assertEqual(len(v["items"]), 4)
+        self.assertFalse(v["multi"])
+
+    def test_without_from_lists_local_providers(self):
+        v = run(run_source({"id": "t", "kind": "todo"}, self.ctx))
+        self.assertEqual([p["provider"] for p in v["providers"]], ["k88:a", "k88:b"])
+        self.assertEqual(v["addTo"], "k88:a")
+        self.assertTrue(v["canAdd"])
+        self.assertTrue(v["multi"])
+
+    def test_failing_provider_keeps_the_others(self):
+        self.settings["todo"]["providers"]["a"] = {"kind": "nope"}
+        src = {"id": "t", "kind": "todo", "from": ["k88:a", "k88:b"], "addTo": "k88:a"}
+        v = run(run_source(src, self.ctx))
+        self.assertEqual([i["id"] for i in v["items"]], ["ot01"])
+        self.assertEqual(v["providers"][0]["state"], "error")
+        self.assertIn("unknown todo provider kind", v["providers"][0]["error"])
+        self.assertEqual(v["addToState"], "error")
+        self.assertFalse(v["canAdd"])
+
+    def test_remote_provider_not_yet(self):
+        src = {"id": "t", "kind": "todo", "from": ["libre:text", "k88:b"]}
+        v = run(run_source(src, self.ctx))
+        self.assertEqual(v["providers"][0]["state"], "error")
+        self.assertIn("libre", v["providers"][0]["error"])
+        self.assertEqual([i["id"] for i in v["items"]], ["ot01"])
+
+    def test_no_service(self):
+        with self.assertRaisesRegex(SourceError, "todo"):
+            run(run_source({"id": "t", "kind": "todo"}, SourceContext()))
+
+
 class AlbumSourceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()

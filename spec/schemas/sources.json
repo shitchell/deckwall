@@ -201,6 +201,24 @@
         },
         "limit": {"type": "number", "label": "Limit", "min": 1, "step": 1, "help": "At most this many rows, after sorting."}
       }
+    },
+    "todo": {
+      "label": "Todo list",
+      "fields": {
+        "from": {
+          "type": "list",
+          "label": "From",
+          "addLabel": "Add provider",
+          "item": {"type": "string", "label": "Provider", "placeholder": "k88:text"},
+          "help": "Todo providers to merge, as node:provider (a provider is a key of that node's todo.providers setting; this node's own name, or home, means this node). Empty: every provider on this node."
+        },
+        "addTo": {
+          "type": "string",
+          "label": "Add to",
+          "placeholder": "k88:text",
+          "help": "Where the card's new top-level items go: one of From, and a provider that can add items. Empty with From empty: this node's first provider that can add."
+        }
+      }
     }
   },
   "fields": {
@@ -230,13 +248,14 @@
       "type": "node",
       "label": "Run on",
       "rerender": true,
-      "showIf": "kind != 'merge'",
+      "showIf": "kind !~ '^(merge|todo)$'",
       "help": "A paired satellite runs it with its own credentials and plugins."
     },
     "actions": {
       "type": "map",
       "label": "Actions",
       "level": "advanced",
+      "showIf": "kind != 'todo'",
       "keyLabel": "Action name",
       "value": {
         "type": "sourceAction",

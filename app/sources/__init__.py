@@ -26,6 +26,7 @@ KINDS = {
     "album": ("album", None),
     "plugin": ("plugin", "options"),
     "merge": ("merge", None),
+    "todo": ("todo", None),
 }
 
 
@@ -58,6 +59,7 @@ class SourceContext:
         plugins=None,
         data_dir=".",
         settings=None,
+        todo=None,
     ):
         if secrets is None:
             secrets = store.secrets.get if store is not None else (lambda name: None)
@@ -71,6 +73,8 @@ class SourceContext:
         # The App's settings() (stat-cached): called before a source's fields are
         # rendered, so a hand-edited settings.json reaches units.system() (|time, ...).
         self.settings = settings
+        # The node's TodoService (app/todo/service.py), set by the App.
+        self.todo = todo
 
     def refresh_settings(self):
         if self.settings is not None:
