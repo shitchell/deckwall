@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.11.0 (2026-12-10)
+
+### Features
+
+- **todo:** the todo card view (cdd7f7e)
+- **todo:** todo settings on every node, the input action, todo-item menu (b2b5ce8)
+- **todo:** providers across nodes, addTo checked on save, plugin providers (8de9fd0)
+- **todo:** the todo source kind, TodoService and the /api/todo routes (307ee89)
+- **todo:** TodoProvider base, shared rules and the text provider (f033e0f)
+
+### Documentation
+
+- todo providers implementation plan (6c6f2f5)
+- todo providers design (c39653c)
+
+### Other
+
+- docs+test(todo): docs, the todo e2e, and an empty from means absent (99764a9)
+- status: all-day meetings in table time columns (after v0.10.0) (313e72b)
+
 ## v0.10.0 (2026-12-09)
 
 ### Features
