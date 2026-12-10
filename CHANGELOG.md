@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11.1 (2026-12-10)
+
+### Fixes
+
+- **todo:** no fill behind the Add item row (fc48376)
+
 ## v0.11.0 (2026-12-10)
 
 ### Features
