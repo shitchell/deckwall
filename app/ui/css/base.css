@@ -710,23 +710,13 @@ body[data-focus-mode] .card.focused.magnify {
   padding: 0.2em 0 0.4em;
 }
 
-/* The ➕ row stays at the top of a scrolled list. It needs an opaque fill so rows don't
-   show through: the card's own fill per style; glass (see-through) gets the solid card
-   colour, its fallback. */
+/* The ➕ row stays at the top of a scrolled list. No fill of its own (Shaun, 2026-12-10:
+   the card-coloured box behind it looked square and off-centre): rows scroll under it. */
 .view-todo .add-row {
   position: -webkit-sticky;
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--card-bg);
-}
-
-.card[data-card-style="tonal"] .view-todo .add-row {
-  background: var(--surface-2);
-}
-
-.card[data-card-style="outlined"] .view-todo .add-row {
-  background: var(--surface-1);
 }
 
 .view-todo .loading {
