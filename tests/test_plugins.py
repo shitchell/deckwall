@@ -116,6 +116,7 @@ class LoadTest(PluginTestBase):
                     "actions": ["star"],
                     "file": path,
                     "error": None,
+                    "provider": None,
                 }
             ],
         )
@@ -343,6 +344,115 @@ class ReviewFixTest(PluginTestBase):
             release.set()
             del builtins._plugin_test_gate, builtins._plugin_test_release
         self.assertEqual(self.fetch("slow")["value"], "s")
+
+
+def provider_src(kind, text="Remote item", extra=""):
+    return (
+        textwrap.dedent(
+            """
+        from app.todo import Item, TodoProvider
+
+        class P(TodoProvider):
+            KIND = %r
+
+            async def read(self):
+                return [Item("a1", %r)]
+
+            async def set_done(self, id, done):
+                pass
+        %s
+        PROVIDER = P
+        """
+        )
+        % (kind, text, extra)
+    )
+
+
+class ProviderPluginTest(PluginTestBase):
+    """``PROVIDER = …`` plugins (plan 2026-12-09-todo, Task 10)."""
+
+    def test_provider_only_plugin_loads(self):
+        path = self.write("jira.py", provider_src("jira-todo"))
+        self.pm.load_all()
+        cls = self.pm.provider("jira-todo")
+        self.assertEqual(cls.KIND, "jira-todo")
+        self.assertFalse(cls.can_add)
+        self.assertIsNone(self.pm.get("jira-todo"))  # not a source kind
+        self.assertIsNone(self.pm.provider("nope"))
+        self.assertEqual(
+            self.pm.list(),
+            [
+                {
+                    "kind": None,
+                    "options": {},
+                    "actions": [],
+                    "file": path,
+                    "error": None,
+                    "provider": "jira-todo",
+                }
+            ],
+        )
+
+    def test_source_and_provider_in_one_file(self):
+        self.write("both.py", plugin_src("src", "v") + provider_src("prov"))
+        self.pm.load_all()
+        self.assertEqual(self.fetch("src")["value"], "v")
+        self.assertEqual(self.pm.provider("prov").KIND, "prov")
+        e = self.entry("both.py")
+        self.assertEqual((e["kind"], e["provider"], e["error"]), ("src", "prov", None))
+
+    def test_bad_providers(self):
+        cases = {
+            "obj.py": ("PROVIDER = object\n", "subclass of app.todo.TodoProvider"),
+            "inst.py": (
+                "from app.todo import TodoProvider\nPROVIDER = TodoProvider('x', {}, None)\n",
+                "subclass of app.todo.TodoProvider",
+            ),
+            "nokind.py": (
+                "from app.todo import TodoProvider\nclass P(TodoProvider):\n    pass\nPROVIDER = P\n",
+                "PROVIDER.KIND",
+            ),
+            "text.py": (provider_src("text"), "reserved"),
+        }
+        for name, (src, _msg) in cases.items():
+            self.write(name, src)
+        self.pm.load_all()
+        for name, (_src, msg) in cases.items():
+            e = self.entry(name)
+            self.assertIn(msg, e["error"] or "", name)
+            self.assertIsNone(e["provider"], name)
+        self.assertIsNone(self.pm.provider("text"))
+
+    def test_module_kind_without_fetch_still_needs_fetch(self):
+        self.write("half.py", "KIND = 'half'\n")
+        self.pm.load_all()
+        self.assertIn("async def fetch", self.entry("half.py")["error"])
+
+    def test_duplicate_provider_kind(self):
+        self.write("a.py", provider_src("dup", "from a"))
+        self.write("b.py", provider_src("dup", "from b"))
+        self.pm.load_all()
+        self.assertIsNone(self.entry("a.py")["error"])
+        self.assertEqual(
+            self.entry("b.py")["error"],
+            "duplicate provider KIND 'dup' (already provided by a.py)",
+        )
+        items = run(self.pm.provider("dup")("x", {}, None).read())
+        self.assertEqual(items[0].text, "from a")
+
+    def test_reload_swaps_the_provider_and_a_failed_one_keeps_it(self):
+        self.write("p.py", provider_src("p", "v1"))
+        self.pm.load_all()
+        old = self.pm.provider("p")
+        self.write("p.py", provider_src("p", "v2"))
+        self.pm.poll()
+        new = self.pm.provider("p")
+        self.assertIsNot(old, new)
+        self.assertEqual(run(new("x", {}, None).read())[0].text, "v2")
+        self.write("p.py", "PROVIDER = (\n")
+        self.pm.poll()
+        self.assertIs(self.pm.provider("p"), new)
+        self.assertIn("SyntaxError", self.entry("p.py")["error"])
 
 
 class SourceIntegrationTest(PluginTestBase):

@@ -1456,6 +1456,206 @@ class RemoteWriteGuardTest(unittest.TestCase):
             self.assertFalse(api_mod.is_loopback(req(host)), host)
 
 
+class TodoAcrossNodesTest(unittest.TestCase):
+    """A home's todo source over a satellite's provider (plan 2026-12-09-todo,
+    Task 9): reads merge, actions go to the owning node, and an action on a
+    satellite's provider needs the kiosk or a login (open question 7)."""
+
+    SAT_TODO = "- [ ] Remote milk <!-- id:rm01 -->\n"
+    HOME_TODO = "- [ ] Local tea <!-- id:lt01 -->\n"
+
+    def setUp(self):
+        providers = {"text": {"kind": "text", "path": "t.md"}, "bad": {"kind": "nope"}}
+        self.sat = TestServer(
+            role="satellite",
+            settings={"node": {"name": "libre"}, "todo": {"providers": providers}},
+            files={"t.md": self.SAT_TODO},
+        )
+        self.addCleanup(lambda: self.sat_up and self.sat.close())
+        self.sat_up = True
+        self.home = TestServer(
+            settings={
+                "node": {"name": "k88"},
+                "todo": {"providers": {"text": {"kind": "text", "path": "t.md"}}},
+            },
+            files={"t.md": self.HOME_TODO},
+        )
+        self.addCleanup(self.home.close)
+        token = self.sat.app.generated_node_token
+        pair = {"name": "libre", "url": self.sat.url, "token": token}
+        self.assertEqual(self.home.request("POST", "/api/nodes/pair", pair)[0], 201)
+        self.src = {
+            "id": "tm",
+            "kind": "todo",
+            "from": ["k88:text", "libre:text"],
+            "addTo": "libre:text",
+        }
+        status, _, body = self.home.request("PUT", "/api/config/sources/tm", self.src)
+        self.assertEqual(status, 200, body)
+
+    def sat_file(self):
+        with open(os.path.join(self.sat.data_dir, "t.md")) as f:
+            return f.read()
+
+    def home_file(self):
+        with open(os.path.join(self.home.data_dir, "t.md")) as f:
+            return f.read()
+
+    def act(self, name, args, headers=None):
+        return self.home.request(
+            "POST", "/api/sources/tm/actions/" + name, {"args": args}, headers=headers
+        )
+
+    REMOTE = [
+        ("toggle", {"provider": "libre:text", "id": "rm01"}),
+        ("add", {"text": "Remote bread"}),  # no parent: addTo, on libre
+        ("add", {"text": "Kid", "parent": "rm01", "provider": "libre:text"}),
+        ("remove", {"provider": "libre:text", "id": "rm01"}),
+    ]
+
+    def test_read_merges_the_satellites_items(self):
+        status, _, body = self.home.request("POST", "/api/sources/tm/refresh")
+        self.assertEqual(status, 200, body)
+        v = body["value"]
+        self.assertEqual(
+            [i["key"] for i in v["items"]], ["k88:text/lt01", "libre:text/rm01"]
+        )
+        self.assertEqual([p["state"] for p in v["providers"]], ["ok", "ok"])
+        self.assertTrue(v["canAdd"])
+
+    def test_remote_todo_actions_without_kiosk_or_login_are_refused(self):
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            for name, args in self.REMOTE:
+                status, _, body = self.act(name, args)
+                self.assertEqual(status, 403, (name, args, body))
+                self.assertEqual(
+                    body["error"], "remote actions need the kiosk or a login"
+                )
+            # A provider the list doesn't have (work isn't even a node) is a 400.
+            status, _, body = self.act("toggle", {"provider": "work:text", "id": "x1"})
+            self.assertEqual(status, 400, body)
+            # A local provider's action keeps today's behaviour: open to the LAN.
+            status, _, body = self.act("toggle", {"provider": "k88:text", "id": "lt01"})
+            self.assertEqual(status, 200, body)
+        self.assertEqual(self.sat_file(), self.SAT_TODO)
+        self.assertIn("- [x] Local tea", self.home_file())
+
+    def test_a_local_alias_is_local(self):
+        # from has k88:text; home:text names the same (local) provider.
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            status, _, body = self.act(
+                "toggle", {"provider": "home:text", "id": "lt01"}
+            )
+            self.assertEqual(status, 200, body)
+        self.assertIn("- [x] Local tea", self.home_file())
+
+    def test_the_target_is_resolved_once(self):
+        seen = []
+        real = self.home.app.todo.act
+
+        async def spy(src, name, args, target=None):
+            seen.append(target)
+            return await real(src, name, args, target=target)
+
+        self.home.app.todo.act = spy
+        status, _, body = self.act("toggle", {"provider": "libre:text", "id": "rm01"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(seen, [("libre:text", False)])
+
+    def test_remote_todo_actions_from_the_kiosk_run_on_the_satellite(self):
+        for name, args in self.REMOTE:
+            status, _, body = self.act(name, args)
+            self.assertEqual(status, 200, (name, args, body))
+        text = self.sat_file()
+        self.assertIn("Remote bread", text)
+        self.assertNotIn("Remote milk", text)  # removed with its new kid
+        self.assertNotIn("Kid", text)
+        self.assertEqual(self.home_file(), self.HOME_TODO)
+
+    def test_remote_todo_actions_with_an_api_token_are_allowed(self):
+        token = self.home.request("POST", "/api/auth/tokens", {"name": "cli"})[2]
+        headers = {"Authorization": "Bearer " + token["token"]}
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            status, _, body = self.act(
+                "toggle", {"provider": "libre:text", "id": "rm01"}, headers
+            )
+            self.assertEqual(status, 200, body)
+        self.assertIn("- [x] Remote milk", self.sat_file())
+
+    def test_remote_todo_actions_with_a_pin_login_are_allowed(self):
+        self.home.app.auth.iterations = 1000
+        self.home.request("POST", "/api/auth/pin", {"pin": "9999"})
+        self.home.cookies.clear()
+        self.assertEqual(
+            self.home.request("POST", "/api/login", {"pin": "9999"})[0], 200
+        )
+        with mock.patch.object(api_mod, "is_loopback", return_value=False):
+            status, _, body = self.act("add", {"text": "Logged in"})
+            self.assertEqual(status, 200, body)
+        self.assertIn("Logged in", self.sat_file())
+
+    def test_offline_satellite(self):
+        self.home.request("POST", "/api/sources/tm/refresh")
+        self.sat.close()
+        self.sat_up = False
+        v = self.home.request("POST", "/api/sources/tm/refresh")[2]["value"]
+        remote = [i for i in v["items"] if i["provider"] == "libre:text"]
+        self.assertEqual([i["id"] for i in remote], ["rm01"])
+        self.assertTrue(remote[0]["offline"])
+        self.assertEqual(v["providers"][1]["state"], "offline")
+        self.assertEqual(v["addToState"], "offline")
+        self.assertFalse(v["canAdd"])
+        status, _, body = self.act("add", {"text": "Later"})
+        self.assertEqual(status, 502, body)
+        self.assertEqual(body["error"], "libre is offline")
+
+    def test_save_checks_add_to(self):
+        src = dict(self.src, id="t2", **{"from": ["libre:bad"], "addTo": "libre:bad"})
+        status, _, body = self.home.request("PUT", "/api/config/sources/t2", src)
+        self.assertEqual(status, 422, body)
+        self.assertIn("addTo: libre:bad can't add items", body["details"])
+        src = dict(self.src, id="t2", **{"from": ["libre:zz"]})
+        src.pop("addTo")
+        status, _, body = self.home.request("PUT", "/api/config/sources/t2", src)
+        self.assertEqual(status, 422, body)
+        self.assertIn("from: libre has no todo provider 'zz'", body["details"])
+        self.assertIsNone(
+            self.home.request("GET", "/api/config/sources/t2")[2].get("id")
+        )
+        # A bad shape is reported by validation, without asking any node.
+        src = dict(self.src, id="t2", **{"from": ["Nope:x"]})
+        src.pop("addTo")
+        status, _, body = self.home.request("PUT", "/api/config/sources/t2", src)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["details"], ['from[0] must be "node:provider"'])
+
+    def test_read_only_is_checked_before_asking_any_node(self):
+        from app.config import ReadOnlyError
+
+        def read_only(kind, id):
+            raise ReadOnlyError("read-only")
+
+        asked = []
+
+        async def check(obj):
+            asked.append(obj)
+            return [], []
+
+        self.home.app.store._check_writable = read_only
+        self.home.app.todo.check_source = check
+        status, _, body = self.home.request("PUT", "/api/config/sources/tm", self.src)
+        self.assertEqual(status, 409, body)
+        self.assertEqual(asked, [])
+
+    def test_save_with_an_offline_node_warns(self):
+        self.sat.close()
+        self.sat_up = False
+        self.home.app.nodes._todo_providers.clear()  # the listing is cached 30 s
+        status, _, body = self.home.request("PUT", "/api/config/sources/tm", self.src)
+        self.assertEqual(status, 200, body)
+        self.assertIn("addTo: node libre is offline; not checked", body["warnings"])
+
+
 class ActionRefreshTest(ApiTestBase):
     files = {"todo.md": TODO}
 

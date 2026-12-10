@@ -283,6 +283,35 @@ class FinishedTreesTest(unittest.TestCase):
         self.assertEqual(finished_trees([I("r", done=True)], 10, 1000), [])
 
 
+class DefensiveWalkTest(unittest.TestCase):
+    """The rules never recurse: a cycle or a very deep chain (only a bad remote
+    reply or a bug could make one) can't raise RecursionError or loop forever."""
+
+    def cyclic(self):
+        return [I("x"), I("a", parent="b"), I("b", parent="a"), I("s", parent="s")]
+
+    def test_cycles_terminate_and_keep_every_item_once(self):
+        items = self.cyclic()
+        self.assertEqual(sorted(ids(order(items))), ["a", "b", "s", "x"])
+        self.assertEqual(set(depth_of(items)), {"a", "b", "s", "x"})
+        progress(items)
+        finished_trees(items, 0, 100)
+        self.assertEqual(cascade(items, "a", True)[0], ("a", True))
+        cascade(items, "a", False)
+        cascade(items, "s", True)
+
+    def test_very_deep_chain(self):
+        n = 5000
+        items = [I("n0")] + [I("n%d" % k, parent="n%d" % (k - 1)) for k in range(1, n)]
+        self.assertEqual(ids(order(items)), ["n%d" % k for k in range(n)])
+        self.assertEqual(depth_of(items)["n%d" % (n - 1)], n - 1)
+        self.assertEqual(len(cascade(items, "n0", True)), n)
+        self.assertEqual(len(cascade(items, "n%d" % (n - 1), False)), 1)
+        for i in items:
+            i.done, i.done_at = True, 1
+        self.assertEqual(len(finished_trees(items, 0, 100)[0]), n)
+
+
 class CleanTextTest(unittest.TestCase):
     def test_newlines_dropped(self):
         self.assertEqual(clean_text("a\nb"), "ab")

@@ -320,7 +320,7 @@ class TodoActionsTest(unittest.TestCase):
         calls = []
 
         class Svc:
-            async def act(self, src, name, args):
+            async def act(self, src, name, args, target=None):
                 calls.append((src["id"], name, args))
                 return {"ok": 1}
 

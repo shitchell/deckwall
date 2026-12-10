@@ -18,6 +18,11 @@
 - ``plugins_remote(node)`` GETs the node's ``/api/plugins`` (short timeout, cached for
   ``PLUGINS_TTL``, a failure for ``PLUGINS_FAIL_TTL``), so the settings page can show a
   satellite plugin's options. File paths are dropped; option types are normalised.
+- Todo (plan 2026-12-09-todo): ``todo_read(node, names)`` POSTs ``/api/todo/read``,
+  ``todo_act(node, name, op, args)`` POSTs ``/api/todo/providers/<name>/<op>`` and
+  ``todo_providers(node)`` GETs ``/api/todo/providers`` (cached as ``plugins_remote``).
+  A node that can't be reached raises ``NodeUnreachable`` (a ``SourceError``); an older
+  node without these routes raises "node <n> doesn't support todo (update it)".
 - ``forward(node, method, path, body)`` sends any request to the node with its token
   and returns ``(status, body)`` with the token scrubbed: the home's proxy to a
   satellite's config (``app/node_config.py``).
@@ -56,6 +61,13 @@ RUN_WORKERS = 4  # threads for remote runs
 PLUGINS_TIMEOUT = 3.0  # listing a satellite's plugins (the settings page waits on it)
 PLUGINS_TTL = 30.0  # seconds a satellite's plugin list is reused
 PLUGINS_FAIL_TTL = 10.0  # seconds a failed listing is reused (an offline node)
+# A todo read, per node: below a todo source's 20 s timeout, so the other providers'
+# items (and an offline node's last good ones) still come back.
+TODO_TIMEOUT = 8.0
+TODO_ACT_TIMEOUT = 20.0  # a todo toggle/add/remove on a node
+# httpd.Router's own errors: the route doesn't exist there (an older version).
+ROUTER_MISS = ("not found", "method not allowed")
+TODO_UNSUPPORTED = "node %s doesn't support todo (update it)"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -72,6 +84,14 @@ _opener = urllib.request.build_opener(_NoRedirect)
 def node_urlopen(req, timeout):
     """``urlopen`` for requests to a node: no redirects (see ``_NoRedirect``)."""
     return _opener.open(req, timeout=timeout)
+
+
+class NodeUnreachable(SourceError):
+    """The node couldn't be reached (down, timed out): it is offline."""
+
+
+class NodeNotPaired(SourceError):
+    """No node of that name is paired with this one."""
 
 
 def _local_hostname():
@@ -130,6 +150,8 @@ class Nodes:
         self._send_warned = False
         self._plugins = {}  # paired name -> (expires, plugins list or SourceError)
         self._plugins_inflight = {}  # paired name -> the Task listing its plugins now
+        self._todo_providers = {}  # as _plugins, for GET /api/todo/providers
+        self._todo_inflight = {}
 
     # --- identity / settings -------------------------------------------
 
@@ -364,14 +386,14 @@ class Nodes:
 
     # --- remote runs ----------------------------------------------------
 
-    def _post_blocking(self, node, path, payload):
+    def _post_blocking(self, node, path, payload, timeout=RUN_TIMEOUT):
         """POST JSON ``payload`` to ``path`` on paired ``node`` with its token.
 
         Returns ``(kind, result)``: ``("ok", decoded body)``, ``("http", (status,
         message))`` or ``("down", message)``. Blocking; run it in ``self._pool``."""
         info = self.paired().get(node)
         if info is None:
-            raise SourceError("unknown node %r (not paired)" % node)
+            raise NodeNotPaired("unknown node %r (not paired)" % node)
         token = self.store.secrets.get(node_token_secret(node))
         url = info["url"].rstrip("/") + path
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -380,7 +402,7 @@ class Nodes:
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with node_urlopen(req, RUN_TIMEOUT) as resp:
+            with node_urlopen(req, timeout) as resp:
                 body = resp.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as e:
             return "http", (e.code, _error_message(e.read(4096)))
@@ -394,20 +416,30 @@ class Nodes:
         except (ValueError, UnicodeDecodeError):
             return "http", (200, "node %s sent an invalid response" % node)
 
-    async def _post(self, node, path, payload):
+    async def _post(self, node, path, payload, timeout=RUN_TIMEOUT, http_error=None):
         """``_post_blocking`` in the pool, with online tracking and error mapping;
-        returns the decoded body, which must be an object."""
+        returns the decoded body, which must be an object. ``timeout`` is the socket
+        timeout and the total deadline; ``http_error(status, message)`` may return the
+        ``SourceError`` for an HTTP error (None: the default message)."""
         loop = asyncio.get_running_loop()
-        kind, result = await loop.run_in_executor(
-            self._pool, self._post_blocking, node, path, payload
+        call = loop.run_in_executor(
+            self._pool, self._post_blocking, node, path, payload, timeout
         )
+        try:
+            kind, result = await asyncio.wait_for(call, timeout)
+        except asyncio.TimeoutError:
+            kind, result = "down", "node %s unreachable: timed out after %gs" % (
+                node,
+                timeout,
+            )
         if kind == "down":
             self.mark_failed(node)
-            raise SourceError(result)
+            raise NodeUnreachable(result)
         self.mark_seen(node)
         if kind == "http":
             status, message = result
-            raise SourceError("node %s: HTTP %d: %s" % (node, status, message))
+            err = http_error(status, message) if http_error else None
+            raise err or SourceError("node %s: HTTP %d: %s" % (node, status, message))
         if not isinstance(result, dict):
             raise SourceError("node %s sent an invalid response" % node)
         return result
@@ -452,15 +484,19 @@ class Nodes:
 
     def _get_plugins_blocking(self, node):
         """GET ``/api/plugins`` on ``node``: ``(kind, result)`` as ``_post_blocking``."""
+        return self._get_blocking(node, "/api/plugins")
+
+    def _get_blocking(self, node, path):
+        """GET ``path`` on ``node`` (``PLUGINS_TIMEOUT``): ``(kind, result)``."""
         info = self.paired().get(node)
         if info is None:
-            raise SourceError("unknown node %r (not paired)" % node)
+            raise NodeNotPaired("unknown node %r (not paired)" % node)
         token = self.store.secrets.get(node_token_secret(node))
         headers = {"Accept": "application/json"}
         if token:
             headers["Authorization"] = "Bearer " + token
         req = urllib.request.Request(
-            info["url"].rstrip("/") + "/api/plugins", headers=headers, method="GET"
+            info["url"].rstrip("/") + path, headers=headers, method="GET"
         )
         try:
             with node_urlopen(req, PLUGINS_TIMEOUT) as resp:
@@ -483,30 +519,40 @@ class Nodes:
         a total deadline of ``PLUGINS_TIMEOUT``. Raises ``SourceError`` when it can't
         list them.
         """
+        return await self._cached(
+            self._plugins, self._plugins_inflight, node, self._fetch_plugins
+        )
+
+    async def _cached(self, cache, inflight, node, fetch):
+        """``fetch(node)``'s result from ``cache`` (``{node: (expires, value or
+        SourceError)}``, filled by ``fetch``), sharing one in-flight Task per node."""
         with self._lock:
-            hit = self._plugins.get(node)
+            hit = cache.get(node)
         if hit is not None and hit[0] > self.clock():
             if isinstance(hit[1], SourceError):
                 raise hit[1]
             return copy.deepcopy(hit[1])
         loop = asyncio.get_running_loop()
-        task = self._plugins_inflight.get(node)
+        task = inflight.get(node)
         if task is None or task.done() or task.get_loop() is not loop:
-            task = loop.create_task(self._fetch_plugins(node))
-            self._plugins_inflight[node] = task
+            task = loop.create_task(fetch(node))
+            inflight[node] = task
 
             def forget(t, node=node):
-                if self._plugins_inflight.get(node) is t:
-                    del self._plugins_inflight[node]
+                if inflight.get(node) is t:
+                    del inflight[node]
 
             task.add_done_callback(forget)
         return copy.deepcopy(await asyncio.shield(task))
 
-    async def _fetch_plugins(self, node):
+    async def _get(self, node, blocking):
+        """``blocking(node)`` in the pool with a total deadline of
+        ``PLUGINS_TIMEOUT`` and online tracking: ``(kind, result)``; ``kind`` "down"
+        comes with a ``NodeUnreachable`` message."""
         loop = asyncio.get_running_loop()
         try:
             kind, result = await asyncio.wait_for(
-                loop.run_in_executor(self._pool, self._get_plugins_blocking, node),
+                loop.run_in_executor(self._pool, blocking, node),
                 PLUGINS_TIMEOUT,
             )
         except asyncio.TimeoutError:
@@ -514,13 +560,19 @@ class Nodes:
                 node,
                 PLUGINS_TIMEOUT,
             )
-        # (a SourceError here means not paired: nothing to cache)
-        out = None
         if kind == "down":
             self.mark_failed(node)
-            err = SourceError(result)
         else:
             self.mark_seen(node)
+        return kind, result
+
+    async def _fetch_plugins(self, node):
+        # (a SourceError from _get means not paired: nothing to cache)
+        kind, result = await self._get(node, self._get_plugins_blocking)
+        out = None
+        if kind == "down":
+            err = NodeUnreachable(result)
+        else:
             if kind == "http":
                 err = SourceError("node %s: HTTP %d: %s" % ((node,) + tuple(result)))
             elif not isinstance(result, list):
@@ -545,6 +597,85 @@ class Nodes:
                 self._plugins[node] = (now + PLUGINS_FAIL_TTL, err)
             else:
                 self._plugins[node] = (now + PLUGINS_TTL, out)
+        if err is not None:
+            raise err
+        return out
+
+    # --- todo providers on a node ----------------------------------------
+
+    @staticmethod
+    def _todo_http_error(node):
+        def mapped(status, message):
+            if status in (404, 405) and message in ROUTER_MISS:
+                return SourceError(TODO_UNSUPPORTED % node)
+            if status in (400, 404):  # the node's own refusal, safe to show
+                return SourceError("%s: %s" % (node, message))
+            return None
+
+        return mapped
+
+    async def todo_read(self, node, names):
+        """Read providers ``names`` on ``node``: ``{name: {state, error, items,
+        can_add, can_remove}}`` as that node's ``POST /api/todo/read`` gives it."""
+        result = await self._post(
+            node,
+            "/api/todo/read",
+            {"providers": list(names)},
+            timeout=TODO_TIMEOUT,
+            http_error=self._todo_http_error(node),
+        )
+        providers = result.get("providers")
+        if not isinstance(providers, dict):
+            raise SourceError("node %s sent an invalid todo list" % node)
+        return providers
+
+    async def todo_act(self, node, name, op, args):
+        """Run ``op`` (toggle/add/remove) on provider ``name`` of ``node``; returns
+        the operation's ``result``."""
+        path = "/api/todo/providers/%s/%s" % (
+            urllib.parse.quote(name, safe=""),
+            urllib.parse.quote(op, safe=""),
+        )
+        result = await self._post(
+            node,
+            path,
+            {"args": args or {}},
+            timeout=TODO_ACT_TIMEOUT,
+            http_error=self._todo_http_error(node),
+        )
+        return result.get("result")
+
+    async def todo_providers(self, node):
+        """``node``'s todo providers as its ``GET /api/todo/providers`` lists them
+        (``[{name, kind, can_add, can_remove, can_archive, error}]``). Cached as
+        ``plugins_remote``."""
+        return await self._cached(
+            self._todo_providers, self._todo_inflight, node, self._fetch_todo
+        )
+
+    async def _fetch_todo(self, node):
+        blocking = lambda n: self._get_blocking(n, "/api/todo/providers")
+        kind, result = await self._get(node, blocking)
+        out = None
+        if kind == "down":
+            err = NodeUnreachable(result)
+        elif kind == "http":
+            err = self._todo_http_error(node)(*result) or SourceError(
+                "node %s: HTTP %d: %s" % ((node,) + tuple(result))
+            )
+        else:
+            listed = result.get("providers") if isinstance(result, dict) else None
+            if not isinstance(listed, list):
+                err = SourceError("node %s sent an invalid todo provider list" % node)
+            else:
+                err = None
+                out = [p for p in listed if isinstance(p, dict)]
+        now = self.clock()
+        with self._lock:
+            if err is not None:
+                self._todo_providers[node] = (now + PLUGINS_FAIL_TTL, err)
+            else:
+                self._todo_providers[node] = (now + PLUGINS_TTL, out)
         if err is not None:
             raise err
         return out

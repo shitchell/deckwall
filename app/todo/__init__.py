@@ -114,11 +114,40 @@ def _children(items):
     return roots, kids
 
 
-def _subtree(item, kids):
-    out = [item]
-    for c in kids.get(_key(item), []):
-        out.extend(_subtree(c, kids))
+def _preorder(starts, kids, arrange=None, seen=None):
+    """``[(item, depth)]``: each start and its descendants, children right after
+    their parent (``arrange(siblings)`` orders each group). Iterative, and each
+    item is visited once (``seen``: object ids), so a cycle or a deep chain can't
+    recurse or loop forever."""
+    arrange = arrange or (lambda group: group)
+    seen = set() if seen is None else seen
+    out = []
+    stack = [(i, 0) for i in reversed(arrange(starts))]
+    while stack:
+        item, d = stack.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        out.append((item, d))
+        for c in reversed(arrange(kids.get(_key(item), []))):
+            stack.append((c, d + 1))
     return out
+
+
+def _walk(items, arrange=None):
+    """``_preorder`` from the roots; items no root reaches (only a parent cycle
+    does that) then start their own trees, in input order."""
+    roots, kids = _children(items)
+    seen = set()
+    out = _preorder(roots, kids, arrange, seen)
+    for i in items:
+        if id(i) not in seen:
+            out.extend(_preorder([i], kids, arrange, seen))
+    return out
+
+
+def _subtree(item, kids):
+    return [i for i, _d in _preorder([item], kids)]
 
 
 def cascade(items, id, done):
@@ -140,7 +169,11 @@ def cascade(items, id, done):
                 state[d.id] = True
                 changes.append((d.id, True))
     node = target
+    climbed = {target.id}
     while node.parent is not None and node.parent in by_id:
+        if node.parent in climbed:  # a parent cycle: stop
+            break
+        climbed.add(node.parent)
         parent = by_id[node.parent]
         if done:
             if state[parent.id] or not all(
@@ -168,17 +201,7 @@ def progress(items):
 
 def depth_of(items):
     """``{item.key: depth}`` (0 = top level)."""
-    roots, kids = _children(items)
-    out = {}
-
-    def walk(i, d):
-        out[i.key] = d
-        for c in kids.get(_key(i), []):
-            walk(c, d + 1)
-
-    for r in roots:
-        walk(r, 0)
-    return out
+    return {i.key: d for i, d in _walk(items)}
 
 
 def _siblings(group):
@@ -192,16 +215,7 @@ def _siblings(group):
 def order(items):
     """Open siblings first in input (file) order, then done siblings newest
     ``done_at`` first (missing last), at every level; children follow their parent."""
-    roots, kids = _children(items)
-    out = []
-
-    def walk(group):
-        for i in _siblings(group):
-            out.append(i)
-            walk(kids.get(_key(i), []))
-
-    walk(roots)
-    return out
+    return [i for i, _d in _walk(items, _siblings)]
 
 
 def finished_trees(items, older_than, now):

@@ -114,12 +114,12 @@ async def _plugin(src, name, args, ctx):
     return result
 
 
-async def _dispatch(src, name, args, ctx, item):
+async def _dispatch(src, name, args, ctx, item, todo_target=None):
     ctx.refresh_settings()  # action templates see a hand-edited clock/units too
     if src.get("kind") == "todo":
         if ctx.todo is None:
             raise SourceError("todo lists aren't available here")
-        return await ctx.todo.act(src, name, args)
+        return await ctx.todo.act(src, name, args, target=todo_target)
     spec = (src.get("actions") or {}).get(name)
     if not isinstance(spec, dict):
         raise SourceError("source %r has no action %r" % (src.get("id"), name))
@@ -132,8 +132,9 @@ async def _dispatch(src, name, args, ctx, item):
     return await http.request(rendered, src)
 
 
-async def invoke(src, name, args, ctx, item=None):
+async def invoke(src, name, args, ctx, item=None, todo_target=None):
     """Run ``src.actions[name]`` and emit ``action.done`` / ``action.failed``.
+    ``todo_target``: a todo action's ``(ref, local)``, already resolved.
 
     Resolved secrets are scrubbed from the error (raised and emitted)."""
     args = args or {}
@@ -144,7 +145,7 @@ async def invoke(src, name, args, ctx, item=None):
         event["item"] = item
     try:
         try:
-            result = await _dispatch(src, name, args, ctx, item)
+            result = await _dispatch(src, name, args, ctx, item, todo_target)
         except (SourceError, asyncio.CancelledError):
             raise
         except Exception as e:

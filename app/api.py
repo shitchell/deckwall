@@ -586,6 +586,23 @@ def build_router(app):
     async def put_obj(req):
         kind = kind_of(req)
         data = req.json() if req.body else None
+        todo_warnings = []
+        if (
+            kind == "sources"
+            and isinstance(data, dict)
+            and data.get("kind") == "todo"
+            and not validate(kind, data)  # a bad shape: Store.put says so
+        ):
+            # Whether addTo can add needs the providers, here and on other nodes
+            # (plan 2026-12-09-todo, open question 6). Not for a save that would
+            # be refused anyway.
+            try:
+                await run(app.store._check_writable, kind, req.params["id"])
+            except ReadOnlyError as e:
+                raise HTTPError(409, str(e))
+            errors, todo_warnings = await app.todo.check_source(data)
+            if errors:
+                raise HTTPError(422, "validation failed", errors)
         try:
             result = await run(app.store.put, kind, req.params["id"], data)
         except ReadOnlyError as e:
@@ -594,6 +611,9 @@ def build_router(app):
             raise HTTPError(422, "validation failed", e.errors)
         except ValueError as e:
             raise HTTPError(400, str(e))
+        if todo_warnings:
+            result = dict(result, warnings=list(result.get("warnings") or []))
+            result["warnings"].extend(todo_warnings)
         return Response.json(result)
 
     @route("DELETE", "/api/config/{kind}/{id}")
@@ -776,12 +796,28 @@ def build_router(app):
             raise HTTPError(404, "source %r has no action %r" % (id, name))
         node = src.get("node")
         local = is_local_node(node, await run(app.settings))
-        if not local:
+        todo_target = None
+        if src.get("kind") == "todo":
+            # A todo source has no node: each action's target provider decides
+            # (plan 2026-12-09-todo, open question 7). A provider on another node is
+            # a satellite write, so it needs the kiosk or a login.
+            try:
+                todo_target = app.todo.target(src, name, args)
+            except TodoError as e:
+                raise HTTPError(400, str(e))
+            if not todo_target[1]:
+                require_kiosk_or_login(req)
+        elif not local:
             require_kiosk_or_login(req)
         try:
             if local:
                 result = await invoke(
-                    src, name, args, app.source_ctx, item=data.get("item")
+                    src,
+                    name,
+                    args,
+                    app.source_ctx,
+                    item=data.get("item"),
+                    todo_target=todo_target,
                 )
             else:
                 # The satellite holds the credentials/plugin: run it there.

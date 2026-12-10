@@ -3,6 +3,7 @@
 import asyncio
 import http.server
 import json
+import re
 import shutil
 import socket
 import tempfile
@@ -225,6 +226,137 @@ class NodesTest(unittest.TestCase):
                 asyncio.run(self.nodes.plugins_remote("libre"))
         self.assertLess(time.monotonic() - start, 1.2)
         self.assertIn("timed out", str(cm.exception))
+
+    # --- todo (plan 2026-12-09-todo, Task 7) ---------------------------------
+
+    def test_todo_read(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        items = [{"id": "a1", "text": "Milk", "done": False}]
+        stub.reply = (
+            200,
+            {
+                "node": "libre",
+                "providers": {"my list": {"state": "ok", "items": items}},
+                "at": 5.0,
+            },
+        )
+        self.nodes.pair("libre", stub.url, "secret-token")
+        got = asyncio.run(self.nodes.todo_read("libre", ["my list"]))
+        self.assertEqual(got, {"my list": {"state": "ok", "items": items}})
+        self.assertEqual(stub.calls, [("/api/todo/read", "Bearer secret-token")])
+        self.assertEqual(stub.bodies, [{"providers": ["my list"]}])
+        self.assertEqual(self.events(), [("node.online", "libre")])
+
+    def test_todo_read_bad_reply_and_timeout(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        stub.reply = (200, {"providers": ["not", "a", "map"]})
+        self.nodes.pair("libre", stub.url, "t")
+        with self.assertRaisesRegex(SourceError, "invalid"):
+            asyncio.run(self.nodes.todo_read("libre", ["text"]))
+        self.assertEqual(nodes_mod.TODO_TIMEOUT, 8.0)
+        slow = lambda *a, **kw: time.sleep(1.5) or ("ok", {"providers": {}})
+        self.nodes._post_blocking = slow
+        start = time.monotonic()
+        with mock.patch.object(nodes_mod, "TODO_TIMEOUT", 0.3):
+            with self.assertRaises(nodes_mod.NodeUnreachable) as cm:
+                asyncio.run(self.nodes.todo_read("libre", ["text"]))
+        self.assertLess(time.monotonic() - start, 1.2)
+        self.assertIn("timed out", str(cm.exception))
+
+    def test_todo_read_offline_is_unreachable(self):
+        stub = StubSatellite()
+        url = stub.url
+        stub.close()
+        self.nodes.pair("libre", url, "secret-token")
+        with self.assertRaises(nodes_mod.NodeUnreachable) as cm:
+            asyncio.run(self.nodes.todo_read("libre", ["text"]))
+        self.assertIsInstance(cm.exception, SourceError)
+        self.assertIn("unreachable", str(cm.exception))
+        self.assertNotIn("secret-token", str(cm.exception))
+
+    def test_todo_calls_to_an_older_satellite_say_update_it(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        self.nodes.pair("libre", stub.url, "t")
+        stub.reply = (405, {"error": "method not allowed"})  # POST to the UI mount
+        stub.get_reply = (404, {"error": "not found"})
+        msg = "node libre doesn't support todo (update it)"
+        with self.assertRaisesRegex(SourceError, r"^%s$" % re.escape(msg)):
+            asyncio.run(self.nodes.todo_read("libre", ["text"]))
+        with self.assertRaisesRegex(SourceError, r"^%s$" % re.escape(msg)):
+            asyncio.run(self.nodes.todo_act("libre", "text", "toggle", {"id": "a"}))
+        with self.assertRaisesRegex(SourceError, r"^%s$" % re.escape(msg)):
+            asyncio.run(self.nodes.todo_providers("libre"))
+
+    def test_todo_act(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        stub.reply = (200, {"ok": True, "result": {"id": "n1"}})
+        self.nodes.pair("libre", stub.url, "secret-token")
+        got = asyncio.run(self.nodes.todo_act("libre", "my list", "add", {"text": "x"}))
+        self.assertEqual(got, {"id": "n1"})
+        self.assertEqual(
+            stub.calls, [("/api/todo/providers/my%20list/add", "Bearer secret-token")]
+        )
+        self.assertEqual(stub.bodies, [{"args": {"text": "x"}}])
+        # The satellite's own refusal comes back as its message.
+        stub.reply = (400, {"error": "item not found (the list changed); refreshing"})
+        with self.assertRaisesRegex(
+            SourceError, r"^libre: item not found \(the list changed\); refreshing$"
+        ):
+            asyncio.run(self.nodes.todo_act("libre", "text", "toggle", {"id": "a"}))
+        stub.reply = (404, {"error": "no todo provider 'zz'"})
+        with self.assertRaisesRegex(SourceError, "^libre: no todo provider 'zz'$"):
+            asyncio.run(self.nodes.todo_act("libre", "zz", "toggle", {"id": "a"}))
+
+    def test_todo_act_offline_is_unreachable(self):
+        stub = StubSatellite()
+        url = stub.url
+        stub.close()
+        self.nodes.pair("libre", url, "t")
+        with self.assertRaises(nodes_mod.NodeUnreachable):
+            asyncio.run(self.nodes.todo_act("libre", "text", "toggle", {"id": "a"}))
+        with self.assertRaises(SourceError):
+            asyncio.run(self.nodes.todo_act("ghost", "text", "toggle", {"id": "a"}))
+
+    def test_todo_providers_cached(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        listed = [{"name": "text", "kind": "text", "can_add": True}]
+        stub.get_reply = (200, {"node": "libre", "providers": listed})
+        self.nodes.pair("libre", stub.url, "secret-token")
+        got = asyncio.run(self.nodes.todo_providers("libre"))
+        self.assertEqual(got, listed)
+        got[0]["can_add"] = False  # a deep copy: the cache is untouched
+        self.assertEqual(stub.gets, [("/api/todo/providers", "Bearer secret-token")])
+        self.assertEqual(asyncio.run(self.nodes.todo_providers("libre")), listed)
+        self.assertEqual(len(stub.gets), 1)
+        self.clock.t += nodes_mod.PLUGINS_TTL + 1
+        asyncio.run(self.nodes.todo_providers("libre"))
+        self.assertEqual(len(stub.gets), 2)
+        # The plugin listing has its own cache.
+        stub.get_reply = (200, [])
+        self.assertEqual(asyncio.run(self.nodes.plugins_remote("libre")), [])
+
+    def test_todo_providers_failures(self):
+        stub = StubSatellite()
+        self.addCleanup(stub.close)
+        stub.get_reply = (200, {"providers": "nope"})
+        self.nodes.pair("libre", stub.url, "t")
+        with self.assertRaisesRegex(SourceError, "invalid"):
+            asyncio.run(self.nodes.todo_providers("libre"))
+        self.assertEqual(len(stub.gets), 1)
+        with self.assertRaises(SourceError):  # cached briefly
+            asyncio.run(self.nodes.todo_providers("libre"))
+        self.assertEqual(len(stub.gets), 1)
+        gone = StubSatellite()
+        url = gone.url
+        gone.close()
+        self.nodes.pair("off", url, "t")
+        with self.assertRaises(nodes_mod.NodeUnreachable):
+            asyncio.run(self.nodes.todo_providers("off"))
 
     def test_plugins_remote_caches_a_failure_briefly(self):
         stub = StubSatellite()
