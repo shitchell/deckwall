@@ -257,7 +257,10 @@ export function renderCard(el, card, ctx) {
   const frame = ensureFrame(el);
   const title = card.title ? renderTpl(card.title, ctx) : '';
   frame.title.textContent = title;
-  frame.title.hidden = !title;
+  // showTitle (true | false | a rule spec, like `visible`): hides the title bar only;
+  // the title stays the card's name (menus, the edit-layout tray, settings).
+  const showTitle = card.showTitle === undefined ? true : truthy(resolve_value(card.showTitle, ctx, true));
+  frame.title.hidden = !title || !showTitle;
   renderChips(frame, card.chips, ctx);
   // Body cache key: anything besides card/data that views may read (focus, theme vars,
   // the global photos settings in ctx.photos).

@@ -384,6 +384,7 @@ A **source** fetches data. A **card** shows it. A **dashboard** places cards. Fo
     "options": {"unit": "°C"}, "style": [{"when": "data.temp > 32", "--card-bg": "#6b2a1d"}]}
    ```
    `bignum` wants a number or `{value, unit, label}`. With the `pick` above, use `"view": "template"` with `"template": "{{data.temp}}°C"`, or pick a bare number: `"pick": "$.current.temperature_2m"`.
+   To drop the title bar (a clock or a photo that needs every pixel), turn off the card's **Show the title**, or set `"showTitle": false`. The title still names the card in its menu and in settings. Rules work: `[false, {"when": "card.focused", "value": true}]` shows it only while the card is focused ([config.md → cards](config.md#cards)).
 3. **Put it on a dashboard:** in Settings → Dashboards → Advanced, pick the dashboard, add `weather` to its **Cards** and **Save**. On a dashboard with a grid layout, give it a place on the screen: open edit mode (long-press a card, or the drawer's **Edit layout**), then tap `weather` in the **Cards** tray (it goes to the first free spot) or drag it onto the grid. See [Arranging a dashboard](#arranging-a-dashboard).
 
 **Other source kinds:**

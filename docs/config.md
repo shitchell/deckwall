@@ -109,7 +109,7 @@ satellite's. An older satellite without its own schemas is edited with the home'
 **Cards** (Cards → Advanced → Cards, or a card sheet's **Edit card**, which opens
 `/settings#cards/<id>`): one form for the whole card, saved with one **Save**.
 
-- The common fields: Title (a template), **View**, Source, then the view's **Options**,
+- The common fields: Title (a template), Show the title (a switch; rules work), **View**, Source, then the view's **Options**,
   Size, Chips, Style, Gestures (`on`), Rows (`items`: row gestures, the row detail and
   Several expanded rows), **While focused**, **Update cues**, and under Advanced,
   Focusing (`focus`) and Visible (a rule). The id is shown but can't be changed.
@@ -610,6 +610,7 @@ added there (CONTRIBUTING "A unit kind").
 | `view` | required; one of the views below |
 | `source` | source id; its value is the view's `data` |
 | `title` | template |
+| `showTitle` | `true` (default), `false`, or a value rule spec of booleans: `false` hides the title bar and the body takes its space. The title still names the card (its menu's `{{card.title}}`, the edit-layout tray, settings). Re-evaluated like `visible` (focus, `ui.*`, data), e.g. `[false, {"when": "card.focused", "value": true}]` shows it only while focused. An empty title is hidden either way. Chips and the menu icon are unaffected |
 | `size` | `s` 1×1 (default), `w` 2×1, `t` 1×2, `l` 2×2; used by autoflow dashboards |
 | `options` | view options. Every view also takes `clock` (`24h`/`12h`) and `units` (`metric`/`imperial`): this card's own [clock and units](#templates), over the settings (the form's Clock and Units, under Advanced; empty = the system setting). Read from the card itself: a `focused` overlay's `clock`/`units` are ignored |
 | `chips` | rule spec; every matching chip shows: `{corner: tl|tr|bl|br (default tr), text (template), name, icon, style (merge rule spec)}` |
@@ -618,8 +619,16 @@ added there (CONTRIBUTING "A unit kind").
 | `on` | gesture rules, tried before `settings.gestures` |
 | `items` | for the card's list/table rows (`data-item`): `on` gesture rules for a touched row, tried before the card's own `on` rules; `detail` a markdown template shown under an expanded row (see [row details](#gestures-and-actions)); `expandMany` (bool) allows several expanded rows at once |
 | `cues` | sounds, highlights and toasts when the card's source value changes; see [update cues](#update-cues) |
-| `focused` | an overlay applied while the card is focused: `{view, title, options, chips, items, style}` (all optional); see [focused overlay](#focused-overlay) |
+| `focused` | an overlay applied while the card is focused: `{view, title, showTitle, options, chips, items, style}` (all optional); see [focused overlay](#focused-overlay) |
 | `focus` | what focusing the card does: `"expand"` (default: the card fills the focus box and its view lays out again in it), `"magnify"` (the card keeps its grid size and layout and is scaled up, centred, to the largest size that fits the focus box, keeping its shape: for clocks, numbers and small templates that only gain dead space when expanded), or `false` (a tap doesn't focus it, and the card sheet doesn't offer "Focus"; other gestures still work, and an explicit `screen.focus` from the API still focuses it). The focus box is `settings.focus.mode` / `focus.margin`. Not overridable in `focused` |
+
+A clock with no title bar, whose title shows only while it is focused (the title still
+names it in its menu and in settings):
+
+```json
+{"id": "clock", "view": "clock", "title": "World clock",
+ "showTitle": [false, {"when": "card.focused", "value": true}]}
+```
 
 ### Focused overlay
 
@@ -628,7 +637,7 @@ deep-merged over the card for as long as the card is focused, the same way setti
 overlay their defaults: objects merge key by key (recursively), while lists and plain
 values replace. Unfocusing shows the card as it was.
 
-- **Allowed keys:** `view`, `title`, `options`, `chips`, `items` and `style`, with the same
+- **Allowed keys:** `view`, `title`, `showTitle`, `options`, `chips`, `items` and `style`, with the same
   types as on the card.
 - **Fixed keys:** `id`, `source`, `size`, `visible` and `cues` can't be overridden. A save
   with any of them (or any other key) in `focused` is rejected. The data, the card's place
@@ -1194,7 +1203,7 @@ are `null`, never errors. A bad expression never matches (and is logged once).
 **Server side** (`settings.dashboard`, `settings.sourceEvery`, source `every`): the keys
 above, with `ui` = `{}`.
 
-**Client side** (theme, card `style`/`visible`/`chips`, chrome styles, gesture rules):
+**Client side** (theme, card `style`/`visible`/`showTitle`/`chips`, chrome styles, gesture rules):
 the keys above plus
 
 | key | |

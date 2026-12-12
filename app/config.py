@@ -503,14 +503,52 @@ def _validate_cues(cues, errors):
 
 # A card's ``focused`` overlay: the keys it may set (deep-merged over the card while
 # it is focused, app/ui/js/focused.js) and the ones it may never touch.
-FOCUSED_KEYS = ("chips", "items", "options", "style", "title", "view")
+FOCUSED_KEYS = ("chips", "items", "options", "showTitle", "style", "title", "view")
 FOCUSED_FIXED = ("id", "source", "size", "visible", "cues", "focus")
 # card.focus: what a tap that focuses the card does (absent = "expand").
 FOCUS_MODES = ("expand", "magnify", False)
 
 
+def _validate_bool_rule(obj, key, errors, prefix=""):
+    """``obj[key]``: true, false, or a value rule spec whose values are booleans
+    (``[false, {"when": "card.focused", "value": true}]``, or a lone {when, value})."""
+    if key not in obj:
+        return
+    v = obj[key]
+    where = prefix + key
+    if isinstance(v, bool):
+        return
+    if isinstance(v, dict):
+        rules = [(where, v)]
+    elif isinstance(v, list):
+        rules = [("%s[%d]" % (where, i), el) for i, el in enumerate(v)]
+    else:
+        errors.append("%s must be true, false or a rule spec of booleans" % where)
+        return
+    for at, el in rules:
+        if isinstance(el, bool):
+            continue
+        if not isinstance(el, dict):
+            errors.append("%s must be true, false or {when, value}" % at)
+            continue
+        when = el.get("when")
+        if when is not None:
+            if not isinstance(when, str):
+                errors.append("%s.when must be a string" % at)
+                continue
+            if when:
+                try:
+                    _expr.parse(when)
+                except _expr.ExprError as e:
+                    errors.append("%s.when: %s" % (at, e))
+                    continue
+        if not isinstance(el.get("value"), bool):
+            errors.append("%s.value must be a boolean" % at)
+
+
 def _validate_card_fields(obj, errors, prefix=""):
     """Type checks shared by a card and its ``focused`` overlay."""
+    _validate_bool_rule(obj, "showTitle", errors, prefix)
     for key, typ, label in (
         ("view", str, "a string"),
         ("title", str, "a string"),

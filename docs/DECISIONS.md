@@ -1904,6 +1904,20 @@ drafting the design are in its decision record.
   - Validating a satellite's reply: the satellite is paired, but its reply still feeds a tree walk; a malformed one must fail that provider, not the merge.
 * **Source**: `docs/plans/2026-12-09-todo-design.md` (the ask, sections 1–3, YMGNI table); `docs/plans/2026-12-09-todo.md` ("Open questions", resolved 2026-12-09; Batches A–F); `app/todo/`, `app/sources/todo.py`, `app/api.py` (`/api/todo/*`, the todo branch of source actions and config save), `app/nodes.py` (`todo_read`, `todo_act`, `todo_providers`), `app/plugins.py`, `app/ui/js/views/todo.js`, `app/ui/js/actions.js` (`input`), `app/ui/js/chrome.js` (`ask`, `todo-item`); `docs/config.md` ("Kinds" → `todo`, "Todo lists", "Todo cards"), `docs/api.md` ("Todo lists"), `docs/satellites.md`, `docs/USER-GUIDE.md`; `tests/e2e/todo.mjs`
 
+## Card title bar (2026-12-11)
+
+### `showTitle`: hide a card's title bar without removing its title
+* **Status**: Accepted (built 2026-12-11 on `feat/show-title`)
+* **Context**: Shaun asked (2026-12-11): "can we add an option to cards to hide their title?" A card's title bar was shown whenever its title was non-empty, but removing the title to drop the bar also removed the card's name from its menu (`{{card.title}}`), the edit-layout tray and the settings lists.
+* **Decision**:
+  - A card key `showTitle`: `true` (default; absent = shown), `false`, or a value rule spec of booleans over the card context, resolved on every render like `visible` (e.g. `[false, {"when": "card.focused", "value": true}]`). Off hides `.card-title` (`hidden`); the body takes the space; chips and the menu icon are unaffected; an empty title stays hidden either way.
+  - Allowed in the `focused` overlay (a display key, like `title`).
+  - Validation is strict (`app/config.py` `_validate_bool_rule`): a boolean, a lone `{when, value}`, or a list of booleans and `{when?, value}`; every `value` a boolean, every `when` a string that parses. Anything else is a 422 naming the element.
+  - Form: "Show the title", a `rule` of `bool` (default on) right after Title, as `visible` is presented.
+* **Decided by**: Shaun (the feature, through the orchestrator's brief; rationale TBD); the orchestrator (Claude) for the key's shape (bool or value rule spec, focused overlay allowed if the pattern allows it); implementer (Claude, a subagent) for the strict validation and the form placement.
+* **Rationale**: the feature itself: Shaun's, TBD. Claude's (the orchestrator's), for the shape: hiding the bar is a separate switch from the title text so the card keeps its name in menus and settings; it takes a value rule spec, like `visible`, so one key covers both "always hidden" and "shown only while focused" at almost no extra cost (the rule resolver already exists). Claude's (the implementer's): strict booleans rather than any truthy value (as `visible` is unvalidated) so a typo such as `"false"` (a truthy string) is refused on save instead of silently showing the title; placed after Title in the form (not under Advanced) because it is about the title and is one of the common reasons to open a card's form.
+* **Source**: `app/ui/js/card.js` (`renderCard`), `app/ui/js/focused.js` (`FOCUSED_KEYS`), `app/config.py` (`_validate_bool_rule`, `FOCUSED_KEYS`), `spec/schemas/cards.json`; `tests/js/card-title.test.mjs`, `tests/js/cardform.test.mjs`, `tests/js/focused.test.mjs`, `tests/test_config.py` (`test_show_title`), `tests/test_schemas.py`; `docs/config.md` ("Cards", "Focused overlay"), `docs/USER-GUIDE.md` ("Adding cards and sources")
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"

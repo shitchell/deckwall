@@ -774,6 +774,47 @@ class TestValidateCard(TmpStoreCase):
             ["focused.focus can't be overridden"],
         )
 
+    def test_show_title(self):
+        def card(**kw):
+            return errs("cards", dict({"id": "c", "view": "clock"}, **kw))
+
+        for ok in (
+            True,
+            False,
+            [False, {"when": "card.focused", "value": True}],
+            [True, {"when": "", "value": False}, {"value": True}],
+            {"when": "ui.compact", "value": False},
+            [],
+        ):
+            self.assertEqual(card(showTitle=ok), [], ok)
+        msg = "showTitle must be true, false or a rule spec of booleans"
+        for bad in ("yes", 1, 0, None, "false", {"value": "no"}):
+            out = card(showTitle=bad)
+            self.assertEqual(len(out), 1, bad)
+            self.assertTrue(out[0].startswith("showTitle"), out)
+        self.assertEqual(card(showTitle="yes"), [msg])
+        self.assertEqual(card(showTitle=None), [msg])
+        self.assertEqual(card(showTitle=1), [msg])
+        cases = [
+            ([1], "showTitle[0] must be true, false or {when, value}"),
+            (["x", True], "showTitle[0] must be true, false or {when, value}"),
+            ([True, {"when": "card.focused"}], "showTitle[1].value must be a boolean"),
+            ([True, {"when": "x", "value": 1}], "showTitle[1].value must be a boolean"),
+            ([True, {"when": 3, "value": True}], "showTitle[1].when must be a string"),
+            ({"value": "no"}, "showTitle.value must be a boolean"),
+        ]
+        for spec, msg in cases:
+            self.assertEqual(card(showTitle=spec), [msg], spec)
+        out = card(showTitle=[True, {"when": "card.(", "value": False}])
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("showTitle[1].when: "), out)
+        # Allowed in the focused overlay too, checked the same way.
+        self.assertEqual(card(focused={"showTitle": True}), [])
+        self.assertEqual(
+            card(focused={"showTitle": "no"}),
+            ["focused.showTitle must be true, false or a rule spec of booleans"],
+        )
+
     def test_focused_overlay(self):
         def card(focused):
             return errs("cards", {"id": "c", "view": "table", "focused": focused})
@@ -813,9 +854,9 @@ class TestValidateCard(TmpStoreCase):
             card({"on": [], "bogus": 1}),
             [
                 "focused.bogus is not allowed (allowed: chips, items, options, "
-                "style, title, view)",
+                "showTitle, style, title, view)",
                 "focused.on is not allowed (allowed: chips, items, options, "
-                "style, title, view)",
+                "showTitle, style, title, view)",
             ],
         )
 

@@ -14,6 +14,15 @@
       "placeholder": "none",
       "help": "Templates work, e.g. Jira ∙ {{data.total}}."
     },
+    "showTitle": {
+      "type": "rule",
+      "label": "Show the title",
+      "of": {
+        "type": "bool",
+        "default": true
+      },
+      "help": "Off hides the title bar (the title still names the card); rules work, e.g. only while focused."
+    },
     "view": {
       "type": "select",
       "label": "View",
@@ -220,6 +229,14 @@
           "type": "template",
           "label": "Title",
           "placeholder": "the card's"
+        },
+        "showTitle": {
+          "type": "rule",
+          "label": "Show the title",
+          "of": {
+            "type": "bool",
+            "default": true
+          }
         },
         "options": {
           "type": "ref",

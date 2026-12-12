@@ -1,12 +1,12 @@
 // A card's `focused` overlay (docs/config.md, "Focused overlay"): while the card is
 // focused, the card shown is the card deep-merged with `card.focused`, so focus can show
-// an entirely different view, title, chips, style, options or item rules without hidden
-// DOM. Only FOCUSED_KEYS apply; id, source, size, visible and cues stay the card's own
+// an entirely different view, title (or title bar: showTitle), chips, style, options or
+// item rules without hidden DOM. Only FOCUSED_KEYS apply; id, source, size, visible and cues stay the card's own
 // (app/config.py rejects them in `focused`), so the data and in-use logic don't change.
 // Everything that reads a card for display or gestures goes through effectiveCard(); the
 // cues manager keeps the base card, so focus never resets its baselines.
 
-export const FOCUSED_KEYS = Object.freeze(['view', 'title', 'options', 'chips', 'items', 'style']);
+export const FOCUSED_KEYS = Object.freeze(['view', 'title', 'showTitle', 'options', 'chips', 'items', 'style']);
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 

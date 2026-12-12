@@ -74,7 +74,7 @@ test('effectiveCard: id, source, size, visible and cues are never overridden', (
   assert.deepEqual([e.id, e.source, e.size, e.visible, e.cues], ['x', 's', 'small', true, { sound: 'a' }]);
   assert.equal(e.title, 'T');
   assert.equal('on' in e, false); // only the allowed keys apply
-  assert.deepEqual([...FOCUSED_KEYS].sort(), ['chips', 'items', 'options', 'style', 'title', 'view']);
+  assert.deepEqual([...FOCUSED_KEYS].sort(), ['chips', 'items', 'options', 'showTitle', 'style', 'title', 'view']);
 });
 
 test('effectiveCard: memoised per (card, focused), so identity is stable', () => {

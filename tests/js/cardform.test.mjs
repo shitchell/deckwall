@@ -423,6 +423,27 @@ test("focused: unset switches and selects show the card's value; setting one sto
   assert.match(q(byPath(root, 'focused.view'), '.field-select').textContent, /Same as the card \(Table\)/);
 });
 
+test('showTitle: a switch (on by default) with rules; off stores false; a rule spec round-trips', () => {
+  let m = make({ id: 's', view: 'text', title: 'T' });
+  const sw = q(byPath(m.root, 'showTitle'), '.field-switch');
+  assert.equal(sw.checked, true, 'absent shows as on (the default)');
+  sw.checked = false;
+  fire(sw, 'change');
+  assert.equal(JSON.stringify(m.last()), JSON.stringify({ id: 's', view: 'text', title: 'T', showTitle: false }));
+  const ruled = { id: 's', view: 'text', title: 'T', showTitle: [false, { when: 'card.focused', value: true }] };
+  m = make(ruled);
+  assert.ok(byPath(m.root, 'showTitle').classList.contains('sf-rule-rows-mode'));
+  assert.equal(JSON.stringify(m.form.value()), JSON.stringify(ruled));
+  assert.deepEqual(m.form.invalid(), []);
+  // The focused overlay has it too; unset, it shows the card's value.
+  m = make({ id: 's', view: 'text', title: 'T', showTitle: false });
+  const fsw = q(byPath(m.root, 'focused.showTitle'), '.field-switch');
+  assert.equal(fsw.checked, false, "the card's showTitle: false shows through");
+  fsw.checked = true;
+  fire(fsw, 'change');
+  assert.deepEqual(m.last().focused, { showTitle: true });
+});
+
 // ------------------------------------------------------------------ Phase 3 review fixes
 
 const modeBtn = (root, m) => walk(byPath(root, 'cues'), (e) => e.getAttribute?.('data-mode') === m)[0];
