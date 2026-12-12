@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11.2 (2026-12-11)
+
+### Features
+
+- **cards:** showTitle hides a card's title bar, keeping its name (51ce7b6)
+
 ## v0.11.1 (2026-12-10)
 
 ### Fixes
