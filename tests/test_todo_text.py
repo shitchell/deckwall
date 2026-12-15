@@ -489,6 +489,84 @@ class ProviderTest(unittest.TestCase):
         )
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "todo.done.md")))
 
+    def test_read_completes_parent_of_hand_checked_children(self):
+        self.write(
+            "# H\n"
+            "- [ ] Skill <!-- id:pppp c:2026-12-09T22:00 -->\n"
+            "  - [x] One <!-- id:aaaa d:2026-12-11T08:00 -->\n"
+            "  - [x] Two <!-- id:bbbb d:2026-12-11T09:10 -->\n"
+            "  - [x] Three <!-- id:cccc d:2026-12-10T12:00 -->\n"
+        )
+        got = run(self.provider().items(now=NOW, archive_after=86400))
+        self.assertTrue(got[0].done)
+        self.assertEqual(got[0].done_at, T(2026, 12, 11, 9, 10))
+        self.assertEqual(
+            self.text(),
+            "# H\n"
+            "- [x] Skill <!-- id:pppp c:2026-12-09T22:00 d:2026-12-11T09:10 -->\n"
+            "  - [x] One <!-- id:aaaa d:2026-12-11T08:00 -->\n"
+            "  - [x] Two <!-- id:bbbb d:2026-12-11T09:10 -->\n"
+            "  - [x] Three <!-- id:cccc d:2026-12-10T12:00 -->\n",
+        )
+
+    def test_read_completes_nested_parents(self):
+        self.write(
+            "- [ ] G <!-- id:gggg -->\n"
+            "  - [ ] P <!-- id:pppp -->\n"
+            "    - [x] C <!-- id:cccc d:2026-12-11T07:00 -->\n"
+            "  - [x] Q <!-- id:qqqq d:2026-12-11T06:00 -->\n"
+        )
+        run(self.provider().items(now=NOW, archive_after=86400))
+        self.assertEqual(
+            self.text(),
+            "- [x] G <!-- id:gggg d:2026-12-11T07:00 -->\n"
+            "  - [x] P <!-- id:pppp d:2026-12-11T07:00 -->\n"
+            "    - [x] C <!-- id:cccc d:2026-12-11T07:00 -->\n"
+            "  - [x] Q <!-- id:qqqq d:2026-12-11T06:00 -->\n",
+        )
+
+    def test_read_leaves_parent_with_open_child_and_done_parent_alone(self):
+        doc = (
+            "- [ ] P <!-- id:pppp -->\n"
+            "  - [x] A <!-- id:aaaa d:2026-12-11T07:00 -->\n"
+            "  - [ ] B <!-- id:bbbb -->\n"
+            "- [x] D <!-- id:dddd d:2026-12-11T07:00 -->\n"
+            "  - [ ] E <!-- id:eeee -->\n"
+        )
+        self.write(doc)
+        run(self.provider().items(now=NOW, archive_after=86400))
+        self.assertEqual(self.text(), doc)
+
+    def test_read_completion_is_idempotent(self):
+        self.write(
+            "- [ ] P <!-- id:pppp -->\n  - [x] A <!-- id:aaaa d:2026-12-11T07:00 -->\n"
+        )
+        run(self.provider().items(now=NOW, archive_after=86400))
+        with mock.patch("app.todo.text.atomic_write") as write:
+            got = run(self.provider().items(now=NOW, archive_after=86400))
+        write.assert_not_called()
+        self.assertTrue(got[0].done)
+
+    def test_read_completion_write_failure_still_returns_done_parent(self):
+        doc = (
+            "- [ ] P <!-- id:pppp -->\n  - [x] A <!-- id:aaaa d:2026-12-11T07:00 -->\n"
+        )
+        self.write(doc)
+        with mock.patch(
+            "app.todo.text.atomic_write",
+            side_effect=PermissionError(13, "Permission denied", self.path),
+        ):
+            with self.assertLogs("app.todo", "WARNING"):
+                got = run(self.provider().items(now=NOW, archive_after=86400))
+        self.assertTrue(got[0].done)
+        self.assertEqual(self.text(), doc)
+
+    def test_complete_parents_rechecks_under_lock(self):
+        doc = "- [ ] P <!-- id:pppp -->\n  - [ ] A <!-- id:aaaa -->\n"
+        self.write(doc)  # A was reopened since the read that chose P
+        run(self.provider().complete_parents({"pppp": NOW}))
+        self.assertEqual(self.text(), doc)
+
     def test_archive_skips_tree_changed_since_read(self):
         self.write("- [ ] Old <!-- id:oooo d:2026-12-10T08:00 -->\n")
         run(self.provider().archive([["oooo"]], {}))

@@ -244,6 +244,8 @@ class JiraTodo(TodoProvider):
     # async def remove(self, id)            -> delete id and its subtree
     # async def archive(self, trees, stamps) -> ids archived (see the docstring)
     # async def set_done_many(self, changes, now=None)  -> override to write once
+    # async def complete_parents(self, stamps) -> store parents a read found complete
+    #     ({id: done_at}); default: shown done, not stored (a read never calls set_done)
 
 
 PROVIDER = JiraTodo

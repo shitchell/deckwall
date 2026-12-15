@@ -1452,13 +1452,20 @@ These run once, in the server, for every provider (a plugin provider gets them t
   the last open sub-item checks its parent, and so on upwards; unchecking an item
   unchecks every item above it. **Unchecking a parent leaves its sub-items as they
   are**: tap it again to check them all.
+- **A parent whose sub-items are all done is done**, also when they were checked outside
+  deckwall (the file edited by hand or by another tool): the next read marks it done,
+  bottom-up through nested items, with `d:` set to its newest sub-item's `d:` (the read
+  time when none has one), so its archive timer counts from that sub-item. The `text`
+  provider writes that `[x]` and `d:` into the file; a plugin provider without
+  `complete_parents` shows the parent done without storing it. The reverse doesn't
+  happen on read: **a done parent with an open sub-item stays as it is**.
 - **Progress:** an item with sub-items carries `progress` (`1/2` on the card), counting
   its direct sub-items.
 - **Archive:** a top-level item and all its sub-items, all done, whose most recent `d:`
   is at least `archiveAfter` old, is archived the next time the list is read (every poll
   of a `todo` source that is in use; no separate timer). A done item without `d:` (one
   checked by hand) gets `d:` set to the time deckwall first reads it, so its timer starts
-  then; that and archiving are the only writes a read makes. A provider that can't
+  then; that, completing parents (above) and archiving are the only writes a read makes. A provider that can't
   archive just stops showing the tree after `archiveAfter`.
 - **Order:** see the [`todo` source](#kinds).
 
@@ -1469,6 +1476,10 @@ These run once, in the server, for every provider (a plugin provider gets them t
   writes its own copy over deckwall's (no locking protocol exists that editors honour).
   Reload the file in the editor before editing it if the card was used meanwhile.
 - **Unchecking a parent leaves its sub-items checked** (above).
+- **A parent checked by hand stays checked when a sub-item is open** (one added or
+  reopened later, or never checked): on read deckwall can't tell which side changed, so
+  it changes neither. Only the other direction (all sub-items done → parent done) is
+  applied on read.
 - **The count may lag a moment.** A tap flips only the tapped row at once; the cascade,
   the new order, the parent's `1/2` and chips such as `{{data.open}}` follow with the
   refresh after the action.

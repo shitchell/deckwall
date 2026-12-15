@@ -372,6 +372,26 @@ class TextProvider(TodoProvider):
         self._save(parsed, self._render(parsed, drop))
         return sorted(drop)
 
+    def _complete_parents(self, stamps):
+        parsed = self._load()
+        entries = parsed.entries
+        changed = False
+        # Bottom-up (descendants follow their parent in the file), re-checking
+        # each against the file as it is now, under the lock.
+        for k in range(len(entries) - 1, -1, -1):
+            item = entries[k]["item"]
+            if item.id not in stamps or item.done:
+                continue
+            kids = [e for e in _subtree(entries, k)[1:] if e["item"].parent == item.id]
+            if kids and all(e["item"].done for e in kids):
+                item.done, item.done_at = True, stamps[item.id]
+                changed = True
+        if changed:
+            self._save(parsed, self._render(parsed))
+
+    async def complete_parents(self, stamps):
+        await self._locked(self._complete_parents, dict(stamps))
+
     def archive_path(self):
         """``<stem>.done.md`` beside the real file (a symlink's target)."""
         return os.path.splitext(os.path.realpath(self.path))[0] + ".done.md"

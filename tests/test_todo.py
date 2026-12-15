@@ -461,6 +461,98 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(p.calls, [])
         self.assertEqual(ids(got), ids(tree()))
 
+    # -- a parent whose children are all done is done on read -----------------
+
+    def _writer(self, items):
+        """A provider that records ``complete_parents`` (it can persist)."""
+        p = FakeProvider(items)
+
+        async def complete_parents(stamps):
+            p.calls.append(("complete_parents", dict(stamps)))
+
+        p.complete_parents = complete_parents
+        return p
+
+    def test_items_completes_parent_of_all_done_children(self):
+        p = self._writer(
+            [
+                I("p"),
+                I("c1", parent="p", done=True, done_at=50),
+                I("c2", parent="p", done=True, done_at=70),
+            ]
+        )
+        got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertTrue(got["p"].done)
+        self.assertEqual(got["p"].done_at, 70)
+        self.assertEqual(p.calls, [("complete_parents", {"p": 70})])
+
+    def test_items_completes_nested_parents_bottom_up(self):
+        p = self._writer(
+            [
+                I("g"),
+                I("p", parent="g"),
+                I("c", parent="p", done=True, done_at=30),
+                I("q", parent="g", done=True, done_at=20),
+            ]
+        )
+        got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertEqual((got["p"].done, got["p"].done_at), (True, 30))
+        self.assertEqual((got["g"].done, got["g"].done_at), (True, 30))
+        self.assertEqual(p.calls, [("complete_parents", {"p": 30, "g": 30})])
+
+    def test_items_parent_with_an_open_child_stays_open(self):
+        p = self._writer(
+            [I("p"), I("c1", parent="p", done=True, done_at=50), I("c2", parent="p")]
+        )
+        got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertFalse(got["p"].done)
+        self.assertEqual(p.calls, [])
+
+    def test_items_leaf_untouched(self):
+        p = self._writer([I("a"), I("b", done=True, done_at=5)])
+        got = run(p.items(now=100, archive_after=86400))
+        self.assertEqual([(i.done, i.done_at) for i in got], [(False, None), (True, 5)])
+        self.assertEqual(p.calls, [])
+
+    def test_items_does_not_reopen_done_parent_with_open_child(self):
+        p = self._writer([I("p", done=True, done_at=50), I("c", parent="p")])
+        got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertEqual((got["p"].done, got["p"].done_at), (True, 50))
+        self.assertFalse(got["c"].done)
+        self.assertEqual(p.calls, [])
+
+    def test_items_completion_without_child_stamps_uses_now(self):
+        p = FakeProvider([I("p"), I("c", parent="p", done=True)])
+        got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertEqual((got["p"].done, got["p"].done_at), (True, 100))
+
+    def test_items_read_only_provider_gets_derived_done_without_writes(self):
+        p = FakeProvider([I("p"), I("c", parent="p", done=True, done_at=50)])
+        got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertEqual((got["p"].done, got["p"].done_at), (True, 50))
+        self.assertEqual(p.calls, [])  # no set_done / set_done_many on a read
+
+    def test_items_survives_a_failing_completion_write(self):
+        p = FakeProvider([I("p"), I("c", parent="p", done=True, done_at=50)])
+
+        async def boom(stamps):
+            raise PermissionError(13, "Permission denied", "/secret/path/todo.md")
+
+        p.complete_parents = boom
+        with self.assertLogs("app.todo", "WARNING") as logs:
+            got = {i.id: i for i in run(p.items(now=100, archive_after=86400))}
+        self.assertEqual((got["p"].done, got["p"].done_at), (True, 50))
+        self.assertNotIn("/secret", "\n".join(logs.output))
+
+    def test_completed_parent_archives_after_newest_child(self):
+        items = [I("p"), I("c", parent="p", done=True, done_at=1000)]
+        p = FakeProvider(items, can_archive=True)
+        self.assertEqual(
+            ids(run(p.items(now=1000 + 86399, archive_after=86400))), ["p", "c"]
+        )
+        p = FakeProvider(items, can_archive=True)
+        self.assertEqual(run(p.items(now=1000 + 86400, archive_after=86400)), [])
+
     def test_required_methods(self):
         p = TodoProvider("x", {}, None)
         with self.assertRaises(NotImplementedError):

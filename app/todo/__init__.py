@@ -232,6 +232,25 @@ def finished_trees(items, older_than, now):
     return out
 
 
+def completed_parents(items, now):
+    """``{id: done_at}``: open items that have children, all done, within one
+    provider. Applied bottom-up, so a parent completed here counts as a done child
+    of its own parent. ``done_at`` is the newest child's (``now`` when no child has
+    one). The reverse (a done parent with an open child) is left alone."""
+    _roots, kids = _children(items)
+    state = {_key(i): (i.done, i.done_at) for i in items}
+    out = {}
+    for item, _d in sorted(_walk(items), key=lambda pair: -pair[1]):
+        cs = kids.get(_key(item))
+        if item.done or not cs or not all(state[_key(c)][0] for c in cs):
+            continue
+        stamps = [state[_key(c)][1] for c in cs if state[_key(c)][1] is not None]
+        ts = max(stamps) if stamps else now
+        state[_key(item)] = (True, ts)
+        out[item.id] = ts
+    return out
+
+
 class TodoProvider:
     """A todo backend. ``name`` is its key in ``settings.todo.providers``,
     ``config`` that entry (a dict), ``ctx`` the ``SourceContext``."""
@@ -275,13 +294,23 @@ class TodoProvider:
         it actually archived (None: all of ``trees``); only those are hidden."""
         raise TodoError("%s can't archive items" % self.KIND)
 
+    async def complete_parents(self, stamps):
+        """Mark the open items in ``stamps`` (``{id: done_at}``, bottom-up order)
+        done with that ``done_at``, each only if all its children are (still) done.
+        Called by ``items()`` when a read finds a parent whose children were all
+        checked outside deckwall. The default writes nothing: the read shows the
+        parents done anyway (derived), and a read never calls ``set_done``."""
+        return None
+
     # -- template methods (the shared rules) ---------------------------------
 
     async def items(self, now=None, archive_after=86400):
-        """Read, start the archive timer of done items without ``done_at``, and
-        archive (or, without ``can_archive``, hide) finished trees that are old."""
+        """Read, mark done the parents whose children are all done, start the
+        archive timer of done items without ``done_at``, and archive (or, without
+        ``can_archive``, hide) finished trees that are old."""
         now = time.time() if now is None else now
         items = await self.read()
+        await self._finish_parents(items, now)
         if self.can_archive:
             stamps = {i.id: now for i in items if i.done and i.done_at is None}
             for i in items:
@@ -305,6 +334,25 @@ class TodoProvider:
             if archived is not None:
                 gone = set(archived)
         return [i for i in items if i.id not in gone]
+
+    async def _finish_parents(self, items, now):
+        """The cascade's "last open child checks the parent", also on read: the
+        children may have been checked outside deckwall (the file edited by hand)."""
+        stamps = completed_parents(items, now)
+        if not stamps:
+            return
+        for i in items:
+            if i.id in stamps:
+                i.done, i.done_at = True, stamps[i.id]
+        try:
+            await self.complete_parents(stamps)
+        except Exception as e:
+            # A failed write must not break the read: log, show them done anyway.
+            log.warning(
+                "todo provider %s: completing parents failed: %s",
+                self.name,
+                e if isinstance(e, TodoError) else type(e).__name__,
+            )
 
     async def _known(self, id):
         check_item_id(id)

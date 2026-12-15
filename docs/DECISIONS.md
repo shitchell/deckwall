@@ -1956,6 +1956,25 @@ drafting the design are in its decision record.
   - Claude's (the implementer's), *`"always"` and `"off"` values:* the setting rule needs an off switch; `"always"` is the other obvious answer and costs one branch, since the proof is what makes a switch safe.
 * **Source**: `docs/plans/2026-12-15-node-follow-design.md`; `app/nodes.py` (`on_packet`, `follow`, `node_address`), `app/auth.py` (`prove_mac`, `node_proof`, `begin_prove`), `app/api.py` (`POST /api/node/prove`, the guard), `app/httpd.py` (`Request.local`), `app/config.py` / `spec/registry.json` (`discovery.follow`); `tests/test_nodes.py` (`FollowTest`), `tests/test_auth.py`, `tests/test_api.py` (`NodeProveTest`, `NodeFollowIntegrationTest`), `tests/test_httpd.py`; `docs/api.md` ("Following a node to a new address"), `docs/satellites.md` ("Moving to another network"), `docs/config.md`
 
+## Todo: a parent whose sub-items are all done is done on read (2026-12-15)
+
+### The "last open child checks the parent" rule also holds on read, one direction only
+* **Status**: Accepted (built 2026-12-15 on `fix/todo-parent-on-read`)
+* **Context**: the cascade ran only inside a deckwall toggle. Sub-items checked by editing the file directly (other Claude sessions editing the work satellite's list) never completed their parent. Shaun (2026-12-15):
+  > "for the todo list, i believe if all subtasks are done, a parent task should be marked done? ... i have a "Create a farmhand Claude skill: ..." todo item with 3 child tasks in the work satellite, and though all children are marked done, the parent is not"
+* **Decision**:
+  - **Completion on read** (the orchestrator, Claude): `TodoProvider.items()`, in the shared base, so every provider, marks done each open item that has sub-items, all done (bottom-up, so nested trees resolve), before archiving. A provider persists it through an optional `complete_parents(stamps)` hook; the `text` provider re-reads the file under the lock, re-checks each parent, and writes its `[x]` and `d:` in one write. Without the hook (plugin providers by default) the parent is shown done (derived) and nothing is written; a read never calls `set_done`. A failed write is logged and the read still returns the corrected list.
+  - **One direction only** (the orchestrator): a done parent with an open sub-item stays as it is on read.
+  - **`done_at` = the newest sub-item's** (the orchestrator), or the read time when none has one. Archiving then counts `archiveAfter` from that sub-item.
+* **Decided by**: Shaun (the ask, quoted above); the orchestrator (Claude) for the mechanism.
+* **Rationale**:
+  - The goal: Shaun's ask, quoted above. Why parents auto-complete at all is the earlier nesting pick, "Parent cascades, auto-completes" (rationale TBD).
+  - Claude's (the orchestrator's), *on read, in the base:* the file is shared with editors and other tools that know nothing of the cascade, so the rule can only be enforced where deckwall sees every change, the read; putting it in the base keeps it one rule for every provider, like the "a done item without `d:` gets one on read" archive stamp.
+  - Claude's (the orchestrator's), *one direction only:* on read deckwall can't tell which side changed. A done parent with an open sub-item may be a sub-item added or reopened later (the parent should reopen) or a parent checked by hand without its sub-items (they should be checked); guessing either way could undo the owner's edit. Completing a parent whose sub-items are all done is unambiguous.
+  - Claude's (the orchestrator's), *newest sub-item's `done_at`:* the parent was finished when its last sub-item was; using the read time would push its archive back by however long nobody looked.
+  - Claude's (the implementer's), *an opt-in hook instead of `set_done_many`:* plugin providers' `set_done` may act on an outside system (a Jira transition) or refuse (the CONTRIBUTING example raises), so a read must not call it; a provider that wants the completion stored says so by implementing the hook.
+* **Source**: `app/todo/__init__.py` (`completed_parents`, `TodoProvider.complete_parents`, `items`), `app/todo/text.py` (`complete_parents`); `tests/test_todo.py`, `tests/test_todo_text.py`; `docs/config.md` ("The rules every provider gets", "Known behaviours"), `CONTRIBUTING.md` ("A todo provider")
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"
