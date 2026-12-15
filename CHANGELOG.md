@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.12.0 (2026-12-15)
+
+### Features
+
+- **nodes:** a paired satellite is followed to a new LAN address (02d8af5)
+
+### Documentation
+
+- design for paired nodes following a satellite to a new LAN address (b75a0e1)
+
 ## v0.11.2 (2026-12-11)
 
 ### Features
