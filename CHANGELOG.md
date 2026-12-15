@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.1 (2026-12-15)
+
+### Fixes
+
+- **todo:** a parent whose sub-items are all done is completed on read (83b9ef2)
+
 ## v0.12.0 (2026-12-15)
 
 ### Features
