@@ -23,6 +23,21 @@
   ``todo_providers(node)`` GETs ``/api/todo/providers`` (cached as ``plugins_remote``).
   A node that can't be reached raises ``NodeUnreachable`` (a ``SourceError``); an older
   node without these routes raises "node <n> doesn't support todo (update it)".
+- **Following a node** (design 2026-12-15-node-follow): a discovery packet from a paired
+  node at an address other than its stored URL's ``host:port`` never marks it online
+  (online comes from its stored URL only). It may start ``follow``: with
+  ``settings.discovery.follow`` "unreachable" (default) only when a fresh
+  ``GET /api/health`` of the stored URL fails (or answers as another node); "always"
+  skips that check; "off" never follows. The home POSTs a random nonce to the announced
+  address's ``/api/node/prove`` (no token sent) and checks the answer with its stored
+  token (``app.auth.prove_mac``, bound to the announced ``host:port``). On a good proof
+  the stored URL changes (as pairing writes it, token kept), the node is marked online
+  and ``node.moved`` ``{name, from, to}`` is emitted. One attempt per node at a time;
+  after a failure the announcing host waits ``FOLLOW_BACKOFF`` seconds, doubling up to
+  ``FOLLOW_MAX_BACKOFF`` (a 429/5xx "busy" answer: a fixed ``FOLLOW_BACKOFF`` or its
+  ``Retry-After``); a failed attempt moves straight on to the newest other address the
+  node was heard from. A node stored with an https URL is never followed. A node
+  without the route (404) is never switched; that is logged once per node.
 - ``forward(node, method, path, body)`` sends any request to the node with its token
   and returns ``(status, body)`` with the token scrubbed: the home's proxy to a
   satellite's config (``app/node_config.py``).
@@ -34,8 +49,11 @@ executor when called from the loop. ``start``/``stop``/``run_remote``/``action_r
 import asyncio
 import concurrent.futures
 import copy
+import hmac
+import ipaddress
 import json
 import logging
+import secrets as _random
 import socket
 import threading
 import time
@@ -43,6 +61,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from app.auth import prove_mac
 from app.config import check_id, node_token_secret, parse_duration
 from app.plugins import normalize_options
 from app.sources import Redactor, SourceError
@@ -68,6 +87,12 @@ TODO_ACT_TIMEOUT = 20.0  # a todo toggle/add/remove on a node
 # httpd.Router's own errors: the route doesn't exist there (an older version).
 ROUTER_MISS = ("not found", "method not allowed")
 TODO_UNSUPPORTED = "node %s doesn't support todo (update it)"
+PROVE_PATH = "/api/node/prove"
+PROVE_TIMEOUT = 3.0  # a health check of the stored URL, or a proof, at most
+FOLLOW_BACKOFF = 30.0  # seconds a host waits after a failed follow attempt; doubles
+FOLLOW_MAX_BACKOFF = 900.0
+MAX_FOLLOW_TRACKED = 256  # (node, host) backoffs remembered
+FOLLOW_MODES = ("unreachable", "always", "off")
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -92,6 +117,32 @@ class NodeUnreachable(SourceError):
 
 class NodeNotPaired(SourceError):
     """No node of that name is paired with this one."""
+
+
+def node_address(host, port):
+    """Canonical ``host:port`` (IPv4-mapped IPv6 as IPv4, IPv6 in brackets, names
+    lower-cased): what a node proof is bound to."""
+    host = str(host).strip().lower()
+    try:
+        ip = ipaddress.ip_address(host.strip("[]").split("%", 1)[0])
+    except ValueError:
+        return "%s:%d" % (host.rstrip("."), int(port))
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if ip.version == 6:
+        return "[%s]:%d" % (ip, int(port))
+    return "%s:%d" % (ip, int(port))
+
+
+def _url_address(url):
+    """``node_address`` of an http(s) URL, or None."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except (ValueError, TypeError):
+        return None
+    if not parts.hostname:
+        return None
+    return node_address(parts.hostname, port)
 
 
 def _local_hostname():
@@ -152,6 +203,10 @@ class Nodes:
         self._plugins_inflight = {}  # paired name -> the Task listing its plugins now
         self._todo_providers = {}  # as _plugins, for GET /api/todo/providers
         self._todo_inflight = {}
+        self._follow_inflight = set()  # paired names being followed now
+        self._follow_backoff = {}  # (name, host) -> {"until", "wait"}
+        self._follow_tasks = set()
+        self._needs_update_logged = set()
 
     # --- identity / settings -------------------------------------------
 
@@ -192,10 +247,16 @@ class Nodes:
         if not isinstance(token, str) or not token:
             raise ValueError("token must be a non-empty string")
         self.store.secrets.set(node_token_secret(name), token, reserved=True)
-        self.store.patch_settings({"nodes": {name: {"url": url.rstrip("/")}}})
+        self._set_url(name, url.rstrip("/"))
+        return {"name": name, "url": url.rstrip("/")}
+
+    def _set_url(self, name, url):
+        """Store paired ``name``'s URL (its token is untouched): pairing and following
+        both write it here."""
+        self.store.patch_settings({"nodes": {name: {"url": url}}})
         with self._lock:
             self._plugins.pop(name, None)
-        return {"name": name, "url": url.rstrip("/")}
+            self._todo_providers.pop(name, None)
 
     def unpair(self, name):
         if name not in self.paired():
@@ -314,8 +375,257 @@ class Nodes:
                     self._discovered, key=lambda k: self._discovered[k]["last_seen"]
                 )
                 del self._discovered[oldest]
-        if name in self.paired(settings):
+        info = self.paired(settings).get(name)
+        if info is None:
+            return
+        if _url_address(info["url"]) == node_address(host, port):
             self.mark_seen(name)
+        else:
+            self._maybe_follow(name, host, port, settings)
+
+    # --- following a paired node to a new address --------------------------
+
+    def _follow_mode(self, settings):
+        mode = (settings.get("discovery") or {}).get("follow", "unreachable")
+        return mode if mode in FOLLOW_MODES else "unreachable"
+
+    def _maybe_follow(self, name, host, port, settings):
+        """From ``on_packet`` (on the loop): start ``follow`` unless it is off, the
+        node is being followed already or ``host`` is backing off."""
+        if self._follow_mode(settings) == "off":
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        with self._lock:
+            if name in self._follow_inflight:
+                return
+            st = self._follow_backoff.get((name, host))
+            if st is not None and st["until"] > self.clock():
+                return
+        task = loop.create_task(self.follow(name, host, port))
+        self._follow_tasks.add(task)
+        task.add_done_callback(self._follow_tasks.discard)
+
+    def _back_off(self, key, wait=None):
+        """Make ``key`` = (name, host) wait: ``wait`` seconds, else double its last
+        wait (from ``FOLLOW_BACKOFF``, capped at ``FOLLOW_MAX_BACKOFF``)."""
+        now = self.clock()
+        with self._lock:
+            st = self._follow_backoff.pop(key, None)
+            if wait is None:
+                wait = FOLLOW_BACKOFF if st is None else st["wait"] * 2
+            wait = min(wait, FOLLOW_MAX_BACKOFF)
+            if len(self._follow_backoff) >= MAX_FOLLOW_TRACKED:
+                for k in [
+                    k for k, v in self._follow_backoff.items() if v["until"] <= now
+                ]:
+                    del self._follow_backoff[k]
+                while len(self._follow_backoff) >= MAX_FOLLOW_TRACKED:
+                    del self._follow_backoff[next(iter(self._follow_backoff))]
+            self._follow_backoff[key] = {"until": now + wait, "wait": wait}
+
+    def _health_blocking(self, name, url):
+        """True when ``url`` answers ``GET /api/health`` as node ``name``. No token
+        is sent (health is open)."""
+        req = urllib.request.Request(
+            url.rstrip("/") + "/api/health",
+            headers={"Accept": "application/json"},
+            method="GET",
+        )
+        try:
+            with node_urlopen(req, PROVE_TIMEOUT) as resp:
+                body = json.loads(resp.read(65536).decode("utf-8"))
+        except (urllib.error.URLError, OSError, ValueError, UnicodeDecodeError):
+            return False
+        return isinstance(body, dict) and body.get("node") == name
+
+    def _prove_blocking(self, name, host, port, token):
+        """Ask ``host:port`` to prove it is node ``name`` (it must hold ``token``).
+        Returns ``(outcome, retry_after)``: ``"ok"``, ``"refused"`` (a wrong or invalid
+        answer), ``"no-token"`` (403: it has no usable node token), ``"unsupported"``
+        (no such route: an older version), ``"busy"`` (429 or 5xx; ``retry_after`` is
+        its ``Retry-After`` seconds, or None) or ``"down"``. The token is never sent."""
+        address = node_address(host, port)
+        nonce = _random.token_hex(32)
+        url = "http://%s%s" % (address, PROVE_PATH)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps({"nonce": nonce}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with node_urlopen(req, PROVE_TIMEOUT) as resp:
+                raw = resp.read(4097)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                try:
+                    retry = float(e.headers.get("Retry-After") or "")
+                except (TypeError, ValueError):
+                    retry = None
+                return "busy", retry
+            if e.code == 403:
+                return "no-token", None
+            if e.code in (404, 405) and _error_message(e.read(4096)) in ROUTER_MISS:
+                return "unsupported", None
+            return "refused", None
+        except (urllib.error.URLError, OSError, ValueError):
+            return "down", None
+        try:
+            obj = json.loads(raw.decode("utf-8")) if len(raw) <= 4096 else None
+        except (ValueError, UnicodeDecodeError):
+            obj = None
+        if not isinstance(obj, dict) or obj.get("node") != name:
+            return "refused", None
+        mac = obj.get("mac")
+        if not isinstance(mac, str):
+            return "refused", None
+        want = prove_mac(token, name, address, nonce)
+        if not hmac.compare_digest(
+            want.encode("ascii"), mac.encode("utf-8", "replace")
+        ):
+            return "refused", None
+        return "ok", None
+
+    def _move_blocking(self, name, old, new):
+        """Store ``new`` as ``name``'s URL if it is still paired at ``old``."""
+        info = self.paired().get(name)
+        if info is None or info["url"] != old:
+            return False
+        self._set_url(name, new)
+        return True
+
+    async def follow(self, name, host, port):
+        """Follow paired ``name`` to ``http://host:port`` if its stored URL fails
+        (see the module notes). Returns what happened: ``"moved"``, ``"reachable"``
+        (the stored URL answers), ``"refused"``, ``"no-token"``, ``"unsupported"``,
+        ``"busy"``, ``"down"`` or ``"skipped"`` (not paired, no token, an https
+        stored URL, the same URL, or being followed).
+
+        An attempt that fails frees the node's slot for the newest other address it
+        was heard from that isn't backing off (``_follow_next``), so announcements
+        from changing fake addresses can't keep the real one waiting."""
+        with self._lock:
+            if name in self._follow_inflight:
+                return "skipped"
+            self._follow_inflight.add(name)
+        try:
+            outcome = await self._follow(name, host, port)
+        finally:
+            with self._lock:
+                self._follow_inflight.discard(name)
+        if outcome in ("refused", "no-token", "unsupported", "busy", "down"):
+            self._follow_next(name)
+        return outcome
+
+    def _follow_next(self, name):
+        """Start ``follow`` for the newest fresh discovery of ``name`` at an address
+        other than its stored one whose host isn't backing off (on the loop)."""
+        settings = self._settings()
+        info = self.paired(settings).get(name)
+        if info is None:
+            return
+        stored = _url_address(info["url"])
+        cutoff = self.clock() - self.offline_after(settings)
+        now = self.clock()
+        with self._lock:
+            heard = sorted(
+                (
+                    e
+                    for e in self._discovered.values()
+                    if e["name"] == name and e["last_seen"] >= cutoff
+                ),
+                key=lambda e: e["last_seen"],
+                reverse=True,
+            )
+            for e in heard:
+                st = self._follow_backoff.get((name, e["host"]))
+                if st is not None and st["until"] > now:
+                    continue
+                if node_address(e["host"], e["port"]) == stored:
+                    continue
+                break
+            else:
+                return
+        self._maybe_follow(name, e["host"], e["port"], settings)
+
+    async def _follow(self, name, host, port):
+        loop = asyncio.get_running_loop()
+        settings = await loop.run_in_executor(None, self._settings)
+        info = self.paired(settings).get(name)
+        address = node_address(host, port)
+        if info is None or _url_address(info["url"]) == address:
+            return "skipped"
+        if urllib.parse.urlsplit(info["url"]).scheme != "http":
+            return "skipped"  # following would downgrade https to http://<ip>
+        old, new = info["url"], "http://" + address
+        token = await loop.run_in_executor(
+            None, self.store.secrets.get, node_token_secret(name)
+        )
+        if not token:
+            return "skipped"
+        key = (name, host)
+
+        async def blocking(fn, *args):
+            call = loop.run_in_executor(self._pool, fn, *args)
+            try:
+                return await asyncio.wait_for(call, PROVE_TIMEOUT + 1)
+            except asyncio.TimeoutError:
+                return None
+
+        if self._follow_mode(settings) == "unreachable":
+            if await blocking(self._health_blocking, name, old):
+                self._back_off(key, FOLLOW_BACKOFF)
+                return "reachable"
+        outcome, retry = await blocking(
+            self._prove_blocking, name, host, port, token
+        ) or ("down", None)
+        if outcome == "ok":
+            if not await loop.run_in_executor(
+                None, self._move_blocking, name, old, new
+            ):
+                return "skipped"
+            with self._lock:
+                self._follow_backoff = {
+                    k: v for k, v in self._follow_backoff.items() if k[0] != name
+                }
+            self.mark_seen(name)
+            self.bus.emit("node.moved", **{"name": name, "from": old, "to": new})
+            log.info("node %s moved: %s -> %s (proved)", name, old, new)
+            return "moved"
+        if outcome == "unsupported":
+            self._back_off(key, FOLLOW_MAX_BACKOFF)
+            if name not in self._needs_update_logged:
+                self._needs_update_logged.add(name)
+                log.warning(
+                    "node %s announced from %s but can't prove itself there "
+                    "(it needs updating); re-pair it by hand",
+                    name,
+                    new,
+                )
+            return outcome
+        if outcome == "busy":
+            # Throttled or failing (perhaps flooded by someone else): try again soon,
+            # without escalating, as the node asks.
+            self._back_off(key, max(FOLLOW_BACKOFF, retry or 0))
+        else:
+            self._back_off(key)
+        # Each host is tried at most once per backoff: this log is bounded.
+        log.warning(
+            "node %s announced from %s, but %s; its stored URL %s is kept",
+            name,
+            new,
+            {
+                "refused": "the proof was wrong",
+                "no-token": "it has no usable node token (the node needs a longer "
+                "token: set one there and re-pair)",
+                "busy": "it is busy (throttled or failing); trying again later",
+            }.get(outcome, "it didn't answer"),
+            old,
+        )
+        return outcome
 
     async def start(self, host="0.0.0.0"):
         """Start announcing/listening (if discovery is enabled) and online checks.

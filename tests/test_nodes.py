@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+from app import auth as auth_mod
 from app import nodes as nodes_mod
 from app.config import Store, node_token_secret
 from app.events import Bus
@@ -575,6 +576,375 @@ class NodesTest(unittest.TestCase):
 
         found = asyncio.run(go())
         self.assertEqual([(d["name"], d["port"]) for d in found], [("libre", 8090)])
+
+
+def dead_url():
+    """An http URL nothing listens on."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return "http://127.0.0.1:%d" % port
+
+
+class ProveStub:
+    """A satellite at a new address: GET /api/health and POST /api/node/prove.
+
+    ``mode``: "good" (a right proof with ``token``), "404" (an older satellite: the
+    router's own miss), "403" (no usable token), "429" (throttled, ``Retry-After:
+    retry_after``) or "500". ``token`` may be wrong; ``answer_name`` overrides the node name
+    in the answer. Every request's Authorization header is recorded."""
+
+    def __init__(
+        self, token, name="libre", mode="good", delay=0, host="127.0.0.1", retry_after=0
+    ):
+        self.token = token
+        self.name = name
+        self.answer_name = name
+        self.mode = mode
+        self.retry_after = retry_after
+        self.delay = delay
+        self.auth_headers = []
+        self.proves = []
+        self.healths = 0
+        stub = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def reply(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                if stub.retry_after:
+                    self.send_header("Retry-After", str(stub.retry_after))
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                stub.auth_headers.append(self.headers.get("Authorization"))
+                stub.healths += 1
+                self.reply(200, {"ok": True, "node": stub.name})
+
+            def do_POST(self):
+                stub.auth_headers.append(self.headers.get("Authorization"))
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"null")
+                stub.proves.append(body)
+                if stub.delay:
+                    time.sleep(stub.delay)
+                if stub.mode == "404" or self.path != "/api/node/prove":
+                    return self.reply(404, {"error": "not found"})
+                if stub.mode in ("403", "429", "500"):
+                    return self.reply(int(stub.mode), {"error": "no"})
+                host, port = self.server.server_address[:2]
+                addr = nodes_mod.node_address(host, port)
+                mac = auth_mod.prove_mac(stub.token, stub.name, addr, body["nonce"])
+                self.reply(200, {"node": stub.answer_name, "mac": mac})
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer((host, 0), H)
+        self.host = host
+        self.port = self.httpd.server_address[1]
+        self.url = "http://%s:%d" % (host, self.port)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+TOKEN = "t" * 43
+
+
+class FollowTest(unittest.TestCase):
+    """A paired node follows its satellite to a new LAN address (design
+    2026-12-15-node-follow)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.store = Store(self.dir)
+        self.store.put_settings({"node": {"name": "home1"}})
+        self.bus = Bus()
+        self.clock = Clock()
+        self.nodes = Nodes(self.store, self.bus, "home", 8088, clock=self.clock)
+        self.old = dead_url()
+        self.nodes.pair("libre", self.old, TOKEN)
+
+    def tearDown(self):
+        self.nodes._pool.shutdown(wait=True)
+        shutil.rmtree(self.dir)
+
+    def stub(self, **kw):
+        s = ProveStub(kw.pop("token", TOKEN), **kw)
+        self.addCleanup(s.close)
+        return s
+
+    def url(self):
+        return self.store.raw_settings()["nodes"]["libre"]["url"]
+
+    def moved_events(self):
+        return [e for e in self.bus.recent(limit=None) if e["type"] == "node.moved"]
+
+    def follow(self, port, host="127.0.0.1"):
+        return asyncio.run(self.nodes.follow("libre", host, port))
+
+    def packet(self, port, name="libre"):
+        pkt = {"app": DISCOVERY_TAG, "v": 1, "name": name, "port": port}
+        return json.dumps(pkt).encode()
+
+    def announce(self, *ports):
+        """Deliver discovery packets from 127.0.0.1 (one per port) on a running loop
+        and wait for the follow attempts they start."""
+
+        async def go():
+            for port in ports:
+                self.nodes.on_packet(self.packet(port), ("127.0.0.1", 5555))
+            while self.nodes._follow_tasks:
+                await asyncio.gather(*list(self.nodes._follow_tasks))
+
+        asyncio.run(go())
+
+    # --- addresses ------------------------------------------------------
+
+    def test_node_address_is_canonical(self):
+        self.assertEqual(nodes_mod.node_address("10.0.0.2", 8090), "10.0.0.2:8090")
+        self.assertEqual(
+            nodes_mod.node_address("::ffff:10.0.0.2", 8090), "10.0.0.2:8090"
+        )
+        self.assertEqual(nodes_mod.node_address("::1", 80), "[::1]:80")
+        self.assertEqual(nodes_mod.node_address("Libre.Local", 80), "libre.local:80")
+
+    # --- honest online marking -----------------------------------------
+
+    def test_a_packet_from_another_address_does_not_mark_the_node_online(self):
+        self.nodes.pair("libre", "http://10.0.0.5:8090", TOKEN)
+        self.nodes.on_packet(self.packet(8090), ("10.0.0.9", 5555))
+        self.nodes.on_packet(self.packet(9999), ("10.0.0.5", 5555))
+        self.assertFalse(self.nodes.status()["paired"][0]["online"])
+        self.assertEqual(self.bus.recent(limit=None), [])
+        # still listed as discovered, and paired
+        self.assertEqual(len(self.nodes.status()["discovered"]), 2)
+        self.nodes.on_packet(self.packet(8090), ("10.0.0.5", 5555))
+        self.assertTrue(self.nodes.status()["paired"][0]["online"])
+
+    # --- the switch policy ---------------------------------------------
+
+    def test_no_switch_while_the_stored_url_answers(self):
+        old = self.stub()
+        new = self.stub()
+        self.nodes.pair("libre", old.url, TOKEN)
+        self.assertEqual(self.follow(new.port), "reachable")
+        self.assertEqual(self.url(), old.url)
+        self.assertEqual(new.proves, [])
+        self.assertEqual(self.moved_events(), [])
+
+    def test_stored_url_answering_as_another_node_counts_as_unreachable(self):
+        other = self.stub(name="someone-else")
+        new = self.stub()
+        self.nodes.pair("libre", other.url, TOKEN)
+        self.assertEqual(self.follow(new.port), "moved")
+        self.assertEqual(self.url(), new.url)
+
+    def test_switches_when_the_stored_url_fails_and_the_proof_is_good(self):
+        new = self.stub()
+        self.assertEqual(self.follow(new.port), "moved")
+        self.assertEqual(self.url(), new.url)
+        self.assertEqual(self.store.secrets.get(node_token_secret("libre")), TOKEN)
+        self.assertTrue(self.nodes.status()["paired"][0]["online"])
+        ev = self.moved_events()
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(
+            (ev[0]["name"], ev[0]["from"], ev[0]["to"]), ("libre", self.old, new.url)
+        )
+        # the token never went to the announced address
+        self.assertTrue(new.auth_headers)
+        self.assertEqual(set(new.auth_headers), {None})
+        self.assertNotIn(TOKEN, json.dumps(new.proves))
+        nonce = new.proves[0]["nonce"]
+        self.assertRegex(nonce, "^[0-9a-f]{64}$")
+
+    def test_a_wrong_proof_changes_nothing(self):
+        new = self.stub(token="w" * 43)
+        self.assertEqual(self.follow(new.port), "refused")
+        self.assertEqual(self.url(), self.old)
+        self.assertEqual(self.moved_events(), [])
+        self.assertFalse(self.nodes.status()["paired"][0]["online"])
+        self.assertEqual(set(new.auth_headers), {None})
+
+    def test_a_proof_for_another_name_changes_nothing(self):
+        new = self.stub()
+        new.answer_name = "other"
+        self.assertEqual(self.follow(new.port), "refused")
+        self.assertEqual(self.url(), self.old)
+
+    def test_an_older_satellite_is_never_switched_and_logged_once(self):
+        new = self.stub(mode="404")
+        with self.assertLogs("app.nodes", "WARNING") as cm:
+            self.assertEqual(self.follow(new.port), "unsupported")
+            self.assertEqual(self.follow(new.port), "unsupported")
+        self.assertEqual(self.url(), self.old)
+        self.assertEqual(sum("needs updating" in line for line in cm.output), 1)
+
+    def test_nothing_answering_changes_nothing(self):
+        self.assertEqual(self.follow(int(dead_url().rsplit(":", 1)[1])), "down")
+        self.assertEqual(self.url(), self.old)
+
+    def test_unpaired_or_same_url_is_skipped(self):
+        port = int(self.old.rsplit(":", 1)[1])
+        self.assertEqual(self.follow(port), "skipped")
+        self.assertEqual(
+            asyncio.run(self.nodes.follow("ghost", "127.0.0.1", 1)), "skipped"
+        )
+
+    def test_unpaired_during_the_attempt_writes_nothing(self):
+        new = self.stub()
+        real = self.nodes._prove_blocking
+
+        def prove_then_unpair(*a):
+            out = real(*a)
+            self.nodes.unpair("libre")
+            return out
+
+        self.nodes._prove_blocking = prove_then_unpair
+        self.assertEqual(self.follow(new.port), "skipped")
+        self.assertNotIn("libre", self.store.raw_settings().get("nodes", {}))
+
+    # --- from discovery: backoff, one at a time, the setting -------------
+
+    def test_a_discovery_packet_at_a_new_address_starts_the_switch(self):
+        new = self.stub()
+        self.announce(new.port)
+        self.assertEqual(self.url(), new.url)
+        self.assertEqual(len(self.moved_events()), 1)
+
+    def test_failed_attempts_back_off(self):
+        new = self.stub(token="w" * 43)
+        self.announce(new.port)
+        self.assertEqual(len(new.proves), 1)
+        self.announce(new.port)  # within the backoff: no new attempt
+        self.assertEqual(len(new.proves), 1)
+        self.clock.t += nodes_mod.FOLLOW_BACKOFF + 1
+        self.announce(new.port)
+        self.assertEqual(len(new.proves), 2)
+        self.clock.t += nodes_mod.FOLLOW_BACKOFF + 1  # now doubled: not yet
+        self.announce(new.port)
+        self.assertEqual(len(new.proves), 2)
+        self.clock.t += nodes_mod.FOLLOW_BACKOFF + 1
+        self.announce(new.port)
+        self.assertEqual(len(new.proves), 3)
+
+    def test_backoff_is_per_host_whatever_port_is_announced(self):
+        bad = self.stub(token="w" * 43)
+        self.announce(bad.port)
+        self.announce(bad.port + 1, bad.port + 2)
+        self.assertEqual(len(bad.proves), 1)
+
+    def test_backoff_memory_is_bounded(self):
+        for i in range(nodes_mod.MAX_FOLLOW_TRACKED + 20):
+            self.nodes._back_off(("libre", "10.1.%d.%d" % (i // 250, i % 250)))
+        self.assertLessEqual(
+            len(self.nodes._follow_backoff), nodes_mod.MAX_FOLLOW_TRACKED
+        )
+
+    def test_one_attempt_per_node_at_a_time(self):
+        a = self.stub(delay=0.3, token="w" * 43)
+        a2 = self.stub(token="w" * 43)
+
+        async def go():
+            self.nodes.on_packet(self.packet(a.port), ("127.0.0.1", 5555))
+            await asyncio.sleep(0.05)
+            # a second address for the same node while the first is being proved
+            self.nodes.on_packet(self.packet(a2.port), ("127.0.0.2", 5555))
+            while self.nodes._follow_tasks:
+                await asyncio.gather(*list(self.nodes._follow_tasks))
+
+        asyncio.run(go())
+        self.assertEqual(len(a.proves), 1)
+        self.assertEqual(a2.proves, [])
+
+    def test_follow_off_never_switches(self):
+        self.store.patch_settings({"discovery": {"follow": "off"}})
+        new = self.stub()
+        self.announce(new.port)
+        self.assertEqual(new.proves, [])
+        self.assertEqual(self.url(), self.old)
+
+    def test_follow_always_switches_even_while_the_stored_url_answers(self):
+        old = self.stub()
+        new = self.stub()
+        self.nodes.pair("libre", old.url, TOKEN)
+        self.store.patch_settings({"discovery": {"follow": "always"}})
+        self.announce(new.port)
+        self.assertEqual(self.url(), new.url)
+        self.assertEqual(old.healths, 0)
+
+    # --- review fixes (I1, M1-M3) -----------------------------------------
+
+    def backoff(self, host="127.0.0.1"):
+        return self.nodes._follow_backoff[("libre", host)]["wait"]
+
+    def test_a_throttled_proof_is_busy_honours_retry_after_and_does_not_double(self):
+        new = self.stub(mode="429", retry_after=45)
+        with self.assertLogs("app.nodes", "WARNING") as cm:
+            self.assertEqual(self.follow(new.port), "busy")
+            self.assertEqual(self.backoff(), 45)
+            self.assertEqual(self.follow(new.port), "busy")
+            self.assertEqual(self.backoff(), 45)  # fixed, not doubled
+        self.assertFalse(any("proof was wrong" in line for line in cm.output))
+        self.assertEqual(self.url(), self.old)
+
+    def test_a_server_error_is_busy_with_the_short_backoff(self):
+        new = self.stub(mode="500")
+        self.assertEqual(self.follow(new.port), "busy")
+        self.assertEqual(self.follow(new.port), "busy")
+        self.assertEqual(self.backoff(), nodes_mod.FOLLOW_BACKOFF)
+
+    def test_retry_after_is_capped(self):
+        new = self.stub(mode="429", retry_after=999999)
+        self.assertEqual(self.follow(new.port), "busy")
+        self.assertEqual(self.backoff(), nodes_mod.FOLLOW_MAX_BACKOFF)
+
+    def test_a_node_without_a_usable_token_says_so(self):
+        new = self.stub(mode="403")
+        with self.assertLogs("app.nodes", "WARNING") as cm:
+            self.assertEqual(self.follow(new.port), "no-token")
+        self.assertTrue(any("longer token" in line for line in cm.output))
+        self.assertFalse(any("proof was wrong" in line for line in cm.output))
+
+    def test_after_a_failed_attempt_the_newest_other_announcer_is_tried(self):
+        # A spoofer holds the node's slot; the real node, heard meanwhile, is tried
+        # as soon as the spoofer's attempt ends.
+        spoof = self.stub(token="w" * 43, delay=0.3)
+        real = self.stub(host="127.0.0.2")
+
+        async def go():
+            self.nodes.on_packet(self.packet(spoof.port), ("127.0.0.1", 5555))
+            await asyncio.sleep(0.05)
+            self.nodes.on_packet(self.packet(real.port), ("127.0.0.2", 5555))
+            self.assertEqual(real.proves, [])  # the slot is taken
+            while self.nodes._follow_tasks:
+                await asyncio.gather(*list(self.nodes._follow_tasks))
+
+        asyncio.run(go())
+        self.assertEqual(len(spoof.proves), 1)
+        self.assertEqual(len(real.proves), 1)
+        self.assertEqual(self.url(), real.url)
+
+    def test_an_https_stored_url_is_never_followed(self):
+        self.nodes.pair("libre", "https://127.0.0.1:%d" % 1, TOKEN)
+        new = self.stub()
+        self.assertEqual(self.follow(new.port), "skipped")
+        self.announce(new.port)
+        self.assertEqual(new.proves, [])
+        self.assertEqual(new.healths, 0)
+        self.assertEqual(self.url(), "https://127.0.0.1:1")
+
+    def test_on_packet_without_a_running_loop_does_not_fail(self):
+        new = self.stub()
+        self.nodes.on_packet(self.packet(new.port), ("127.0.0.1", 5555))
+        self.assertEqual(new.proves, [])
 
 
 if __name__ == "__main__":

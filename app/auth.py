@@ -14,6 +14,14 @@ settings, logs or API responses.
 - API tokens are random; only their SHA-256 is stored (``[{name, hash}]`` as JSON).
 - The node token (what a home node presents to this satellite's ``/run``) is stored as
   given, because a satellite must compare it and the user may need to re-pair.
+- Node proof (``POST /api/node/prove``, design 2026-12-15-node-follow): ``node_proof``
+  answers a home's nonce with ``prove_mac`` (HMAC-SHA256 keyed by the node token over
+  ``PROVE_LABEL|name|address|nonce``), so a home can check a node at a new address
+  without sending it the token. ``address`` is the ``host:port`` the request reached
+  this node at (its own socket), so a relayed proof doesn't verify for the relay's
+  address. A token shorter than ``MIN_PROVE_TOKEN`` is never used (a proof could be
+  brute-forced offline). ``begin_prove`` throttles it: ``PROVE_PER_IP`` per client IP
+  and ``PROVE_TOTAL`` overall per ``PROVE_WINDOW`` seconds.
 
 ``hash_pin``/``check_pin`` are deliberately slow (PBKDF2): call them in an executor.
 Reads go through a cache keyed on the secrets file's mtime, so request checks only
@@ -39,6 +47,12 @@ MAX_FAILURES = 5  # wrong PINs (per client IP) before a lockout
 LOCKOUT = 30.0  # first lockout, seconds; doubles per lockout until a success
 MAX_LOCKOUT = 900.0
 MAX_TRACKED = 1024  # client IPs remembered by the login throttle
+# Node proof. The label is a wire string: neutral, per the naming rule.
+PROVE_LABEL = "node-prove"
+MIN_PROVE_TOKEN = 24  # generated tokens are 43 characters
+PROVE_WINDOW = 60.0
+PROVE_PER_IP = 10  # proofs per client IP per window
+PROVE_TOTAL = 600  # proofs per window, all clients together (a cheap HMAC each)
 SESSION_KEY = "_auth.session_key"  # reserved secret: HMAC key for session cookies
 COOKIE = "session"
 log = logging.getLogger(__name__)
@@ -77,6 +91,14 @@ def _sha256(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def prove_mac(token, name, address, nonce):
+    """Hex HMAC-SHA256 of ``PROVE_LABEL|name|address|nonce`` keyed by ``token``."""
+    msg = "|".join((PROVE_LABEL, name, address, nonce))
+    return hmac.new(
+        token.encode("utf-8"), msg.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
 def bearer(req):
     """The token from ``Authorization: Bearer <token>``, or None."""
     value = req.headers.get("authorization", "")
@@ -96,6 +118,8 @@ class Auth:
         self._cache_key = None
         self._cache = {}
         self._logins = {}  # ip -> {"failures", "inflight", "locked_until", "level"}
+        self._proves = {}  # ip -> [window start, count]
+        self._proves_all = [0.0, 0]
 
     # --- cached reads ---------------------------------------------------
 
@@ -197,6 +221,31 @@ class Auth:
                 st.update(failures=0, level=st["level"] + 1, locked_until=now + lockout)
                 log.warning("login locked for %s for %ds", ip, lockout)
 
+    def begin_prove(self, ip):
+        """Count a node-proof request from ``ip``. Returns None to go ahead, else
+        seconds until its window (or the overall one) resets (429)."""
+        now = self.clock()
+        with self._lock:
+            total = self._proves_all
+            if now - total[0] >= PROVE_WINDOW:
+                total[:] = [now, 0]
+            st = self._proves.get(ip)
+            if st is None or now - st[0] >= PROVE_WINDOW:
+                if st is None and len(self._proves) >= MAX_TRACKED:
+                    stale = [
+                        k for k, v in self._proves.items() if now - v[0] >= PROVE_WINDOW
+                    ]
+                    for k in stale or list(self._proves)[: MAX_TRACKED // 2]:
+                        del self._proves[k]
+                st = self._proves[ip] = [now, 0]
+            if st[1] >= PROVE_PER_IP:
+                return max(0.001, PROVE_WINDOW - (now - st[0]))
+            if total[1] >= PROVE_TOTAL:
+                return max(0.001, PROVE_WINDOW - (now - total[0]))
+            st[1] += 1
+            total[1] += 1
+            return None
+
     # --- sessions -------------------------------------------------------
 
     def _session_key(self):
@@ -284,6 +333,14 @@ class Auth:
         except KeyError:
             pass
         self._invalidate()
+
+    def node_proof(self, name, address, nonce):
+        """``prove_mac`` with this node's token, or None when no usable token is set
+        (none, or shorter than ``MIN_PROVE_TOKEN``). The token never leaves here."""
+        token = self._secrets()["node"]
+        if not token or len(token) < MIN_PROVE_TOKEN:
+            return None
+        return prove_mac(token, name, address, nonce)
 
     def node_authenticated(self, req):
         want = self._secrets()["node"]

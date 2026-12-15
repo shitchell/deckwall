@@ -13,6 +13,7 @@ Decisions and their rationale are in [`DECISIONS.md`](DECISIONS.md).
 - **Dashboard pager smoothness** (measure on the K88 by eye, not from screenshots).
 - **Flaky e2e**: `chrome-touch` two-finger dashboard swipe failed once when run alongside the unit suite (passes alone).
 - **Session hooks**: Claude Code sessions started before a new hook *event* was added (SubagentStart, StopFailure, PreCompact/PostCompact) need a restart to report those states.
+- **Following a satellite to a new LAN address** (2026-12-15, `feat/node-follow`): built and tested (unit + a real home/satellite pair, incl. a relay spoof). To do on rollout: release it so the satellites get `POST /api/node/prove` (an older satellite is never followed; the home logs that it needs updating); a hand check by moving the K88 and libre to another Wi-Fi. The work laptop (tunnel/port forward) is out of scope: re-pair it. See DECISIONS "Following a satellite to a new address".
 - **Accepted risk** (Shaun, 2026-12-09): a home without a PIN lets any LAN device run commands on paired satellites; set a PIN to close it.
 
 ## Open items for Shaun

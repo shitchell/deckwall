@@ -154,7 +154,14 @@ DEFAULT_SETTINGS = {
     "auth": {"sessionDays": 365},  # PIN hash and tokens are secrets
     "node": {"role": "home", "name": None},  # token: secret _node.token
     "nodes": {},  # name -> {"url": ...}; token: secret _nodes.<name>.token
-    "discovery": {"enabled": True, "port": 8089, "every": "10s"},
+    # follow: when a paired node proves itself at a new LAN address, switch to it only
+    # when its stored URL fails ("unreachable"), "always", or never ("off").
+    "discovery": {
+        "enabled": True,
+        "port": 8089,
+        "every": "10s",
+        "follow": "unreachable",
+    },
     # 64 MB, not 200: uploads are held in memory at ~2x size on a 2 GB tablet.
     # allowedHosts: extra Host names to accept (IPs, localhost and the node name always are)
     "server": {"port": 8088, "maxBodyMB": 64, "allowedHosts": []},

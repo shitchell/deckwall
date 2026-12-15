@@ -1,5 +1,7 @@
 """Tests for app.auth: PIN hashing, sessions, API tokens, node token, request checks."""
 
+import hashlib
+import hmac
 import os
 import shutil
 import tempfile
@@ -191,6 +193,59 @@ class AuthTest(unittest.TestCase):
         self.assertIsNotNone(self.auth.begin_login("ip"))
         self.auth.end_login("ip", True)
         self.assertIsNone(self.auth.begin_login("ip"))
+
+    # --- node proof (POST /api/node/prove, design 2026-12-15-node-follow) -----
+
+    def test_prove_mac_is_hmac_sha256_over_label_name_address_and_nonce(self):
+        want = hmac.new(
+            b"k" * 43,
+            b"node-prove|libre|10.0.0.202:8090|" + b"ab" * 16,
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(
+            auth.prove_mac("k" * 43, "libre", "10.0.0.202:8090", "ab" * 16), want
+        )
+
+    def test_node_proof_needs_a_node_token(self):
+        self.assertIsNone(self.auth.node_proof("libre", "10.0.0.2:8090", "ab" * 16))
+        token = self.auth.set_node_token()
+        self.assertEqual(
+            self.auth.node_proof("libre", "10.0.0.2:8090", "ab" * 16),
+            auth.prove_mac(token, "libre", "10.0.0.2:8090", "ab" * 16),
+        )
+
+    def test_node_proof_refuses_a_short_token(self):
+        # A proof can be brute-forced offline: a short, hand-set token is never used.
+        self.auth.set_node_token("x" * (auth.MIN_PROVE_TOKEN - 1))
+        self.assertIsNone(self.auth.node_proof("libre", "10.0.0.2:8090", "ab" * 16))
+        self.auth.set_node_token("x" * auth.MIN_PROVE_TOKEN)
+        self.assertIsNotNone(self.auth.node_proof("libre", "10.0.0.2:8090", "ab" * 16))
+
+    def test_prove_overall_cap_is_high(self):
+        # A few flooding IPs must not starve a home's real attempt (review I1).
+        self.assertGreaterEqual(auth.PROVE_TOTAL, 600)
+
+    def test_prove_is_throttled_per_ip_and_overall(self):
+        now = [0.0]
+        self.auth.clock = lambda: now[0]
+        for _ in range(auth.PROVE_PER_IP):
+            self.assertIsNone(self.auth.begin_prove("1.1.1.1"))
+        wait = self.auth.begin_prove("1.1.1.1")
+        self.assertGreater(wait, 0)
+        self.assertLessEqual(wait, auth.PROVE_WINDOW)
+        self.assertIsNone(self.auth.begin_prove("2.2.2.2"))  # other IPs unaffected
+        now[0] += auth.PROVE_WINDOW + 0.1
+        self.assertIsNone(self.auth.begin_prove("1.1.1.1"))
+        # Overall: many addresses together hit the global cap.
+        now[0] += auth.PROVE_WINDOW + 0.1
+        for i in range(auth.PROVE_TOTAL):
+            self.assertIsNone(self.auth.begin_prove("10.0.%d.%d" % (i // 250, i % 250)))
+        self.assertIsNotNone(self.auth.begin_prove("10.9.9.9"))
+
+    def test_prove_throttle_remembers_a_bounded_number_of_ips(self):
+        for i in range(auth.MAX_TRACKED + 50):
+            self.auth.begin_prove("ip%d" % i)
+        self.assertLessEqual(len(self.auth._proves), auth.MAX_TRACKED)
 
     def test_session_key_is_a_random_secret_rotated_with_the_pin(self):
         self.auth.set_pin("1111")

@@ -297,7 +297,7 @@ itself, so a deploy's new UI reaches every screen. Then deltas, each with the bu
 | `value` | `{"source", "value", "at", "checked", "state", "error", "ms"}` (one source) |
 | `screen` | the full screen state |
 | `config` | `{"kind", "id", "op"}` plus `"obj"` (the new object) for a `put` on an object kind; no `obj` for settings (refetch `/api/config`) |
-| `nodes` | the `GET /api/nodes` body (on node online/offline and settings changes) |
+| `nodes` | the `GET /api/nodes` body (on node online/offline/moved and settings changes) |
 | `reload` | `{}`: reload the page (`POST /api/screen/reload`) |
 | `ping` | `{}` |
 
@@ -325,6 +325,8 @@ error}`, `action.done`/`action.failed` `{source, action, args, result|error, ite
 `card.tap` `{card, dashboard, item}`, `screen.changed` `{screen}`, `show.dismissed`
 `{show_id, reason: timeout|tap|api|replaced}`, `config.changed` `{kind, config_id, op}`,
 `album.added`/`album.removed` `{album, path}`, `node.online`/`node.offline` `{node}`,
+`node.moved` `{name, from, to}` (a paired node followed to a new address; `from`/`to` are
+its old and new stored URLs, see [following a node](#following-a-node-to-a-new-address)),
 `client.state` (the client's report), plus plugin-defined types.
 
 `source.changed` carries the value inline only when its JSON is ≤ 2048 bytes; otherwise
@@ -488,6 +490,42 @@ Sources with `"node": "<name>"` run on that satellite via its `/run`. Discovery:
 broadcast on `settings.discovery.port` of `{"app": "deckwall-node", "v": 1, "name",
 "role", "port"}` every `settings.discovery.every`. The discovery socket binds to
 `serve --host` when that isn't `0.0.0.0`. At most 64 discovered nodes are listed.
+A discovery packet marks a paired node seen (online) only when it comes from the
+`host:port` of the node's stored URL; online otherwise comes from requests to that URL.
+
+### Following a node to a new address
+
+`POST /api/node/prove` `{"nonce": "<32-128 lower-case hex characters>"}` →
+`{"node": "<this node's name>", "mac": "<hex>"}`, where `mac` is
+HMAC-SHA256(key = this node's node token, message = `node-prove|<name>|<address>|<nonce>`)
+and `<address>` is the `host:port` the request arrived at on this node's own socket
+(IPv4-mapped IPv6 as IPv4, IPv6 as `[v6]:port`), not the `Host` header. It is served by
+every node, open (no token, PIN or not; it reveals nothing without the token), and
+throttled: 10 per client IP and 600 overall per minute, then **429** with `Retry-After`.
+A bad or missing nonce is a **400**; no node token, or one shorter than 24 characters
+(a proof could be brute-forced offline), is a **403**. The label is neutral (no product
+name) per the naming rule.
+
+A home that hears a paired node announce itself from another address, with
+`settings.discovery.follow`:
+- `"unreachable"` (default): if a fresh `GET /api/health` of the stored URL fails (or
+  answers as another node), it asks the announced `http://<packet source>:<port>` to
+  prove itself; `"always"` skips that check; `"off"` never follows.
+- It sends only the nonce, never the token, and checks the `mac` with the stored token
+  (`hmac.compare_digest`) for the address it contacted, so a relay that forwards the
+  nonce to the real node gets a proof for the wrong address.
+- On a good proof it stores the new URL (as pairing does; the token is kept), marks
+  the node online and emits `node.moved`. Otherwise nothing changes.
+- One attempt per node at a time; when one fails, the newest other address the node
+  was heard from (not backing off) is tried at once. After a failure the announcing
+  host waits 30 s, doubling to 15 min (a host whose stored URL still answered waits
+  30 s). A 429 or 5xx answer is "busy": a fixed 30 s, or its `Retry-After` (at most
+  15 min), never doubled. A 403 (no usable token) is logged as "the node needs a longer
+  token". A node without the route (its router's 404) is never switched, and the home
+  logs once that it needs updating.
+- A node stored with an `https://` URL is never followed (it would become
+  `http://<ip>`). A node stored under a hostname URL becomes `http://<ip>:<port>`
+  after a follow.
 
 ## Links
 

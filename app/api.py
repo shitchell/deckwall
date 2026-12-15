@@ -13,6 +13,8 @@ Request guards (one ``before`` hook, in order):
 3. Non-GET/HEAD requests with a body or a Content-Type must be ``application/json``
    (``multipart/form-data`` only on the photo upload route) -> 415.
 4. Auth (-> 401).
+   - Every node: ``POST /api/node/prove`` is open (it reveals nothing without the node
+     token; throttled per client IP and overall, see ``app.auth.begin_prove``).
    - Satellite: everything except ``GET /api/health`` needs ``Bearer <node token>``, an
      API token or a PIN session.
    - Home: ``/api/sources/{id}/run`` needs the node token (or a credential) whenever one
@@ -57,6 +59,7 @@ from app.sources import (
     test_source,
     timeout_of,
 )
+from app.nodes import node_address
 from app.scheduler import is_local_node
 from app.sources.actions import invoke, source_actions
 from app.todo import TodoError
@@ -70,6 +73,7 @@ LIVE_TYPES = (
     "config.changed",
     "node.online",
     "node.offline",
+    "node.moved",
     "screen.reload",
 )
 LIVE_WHEN = "type in [%s]" % ", ".join("'%s'" % t for t in LIVE_TYPES)
@@ -200,6 +204,10 @@ _PUBLIC = {("POST", "/api/login"), ("POST", "/api/logout")}
 # Open even with a PIN on a home node, so a kiosk that never logged in still reports
 # what it shows (bodies are validated strictly). Satellites never exempt them.
 _CLIENT_REPORTS = {("POST", "/api/client/state"), ("POST", "/api/client/event")}
+# Open on every node, whatever the role or PIN: a node proof reveals nothing without the
+# node token (design 2026-12-15-node-follow).
+_PROVE = ("POST", "/api/node/prove")
+_NONCE_RE = re.compile(r"^[0-9a-f]{32,128}$")
 _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
 
@@ -319,6 +327,8 @@ def build_router(app):
                     return deny(415, "Content-Type must be application/json")
 
         auth = app.auth
+        if (req.method, req.path) == _PROVE:
+            return None
         if app.role == "satellite":
             # Everything but health needs a node token, an API token or a session.
             if safe and req.path == "/api/health":
@@ -412,6 +422,28 @@ def build_router(app):
             raise HTTPError(401, "wrong PIN")
         days = await run(session_days)
         return with_session(ok(pin=True), days)
+
+    @route(*_PROVE)
+    async def node_prove(req):
+        """Prove this node holds its node token, for a home that heard it at a new
+        address: ``{nonce}`` -> ``{node, mac}`` (``app.auth.node_proof``), bound to the
+        address this request reached (this server's own socket, not the Host
+        header)."""
+        ip = req.client[0] if req.client else "?"
+        wait = app.auth.begin_prove(ip)
+        if wait is not None:
+            resp = Response.json({"error": "too many requests; try again later"}, 429)
+            resp.set_header("Retry-After", str(int(wait) + 1))
+            return resp
+        nonce = body_obj(req, required=True).get("nonce")
+        if not isinstance(nonce, str) or not _NONCE_RE.match(nonce):
+            raise HTTPError(400, "nonce must be 32-128 lower-case hex characters")
+        name = await run(app.nodes.name)
+        address = node_address(*req.local[:2])
+        mac = await run(app.auth.node_proof, name, address, nonce)
+        if mac is None:
+            raise HTTPError(403, "this node has no usable node token")
+        return Response.json({"node": name, "mac": mac})
 
     @route("POST", "/api/logout")
     async def logout(req):
@@ -936,7 +968,7 @@ def build_router(app):
             return [("screen", eid, ev["screen"])]
         if t == "screen.reload":
             return [("reload", eid, {})]
-        if t in ("node.online", "node.offline"):
+        if t in ("node.online", "node.offline", "node.moved"):
             return [("nodes", eid, await run(app.nodes.status))]
         if t != "config.changed":
             return []

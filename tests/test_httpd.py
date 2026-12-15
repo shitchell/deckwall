@@ -83,7 +83,13 @@ def build_router(static_dir, state):
         raise HTTPError(418, "short and stout", details={"spout": True})
 
     async def whoami(req):
-        return Response.json({"client": list(req.client), "cookies": req.cookies})
+        return Response.json(
+            {
+                "client": list(req.client),
+                "local": list(req.local[:2]),
+                "cookies": req.cookies,
+            }
+        )
 
     async def setcookies(req):
         resp = Response.text("ok")
@@ -234,6 +240,12 @@ class HttpdTest(unittest.TestCase):
             s.close()
 
     # routing ---------------------------------------------------------------
+
+    def test_request_knows_the_local_address_it_arrived_on(self):
+        # (the node-prove route binds its answer to the address it was reached at)
+        status, body, _ = self.get_json("GET", "/whoami")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["local"], ["127.0.0.1", self.port])
 
     def test_route_param_and_query(self):
         status, body, _ = self.get_json("GET", "/items/42?a=1&a=2&b=x%20y")

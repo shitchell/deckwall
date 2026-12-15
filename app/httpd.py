@@ -208,7 +208,8 @@ def canonical_path(path):
 class Request:
     """``path`` is canonical (see ``canonical_path``); ``trailing_slash`` records whether the
     raw path had one. ``query`` holds first values only; ``headers`` keys are lower-case;
-    ``client`` is (host, port).
+    ``client`` is (host, port); ``local`` is the (host, port) of this server's own
+    socket that the request arrived on (the address the client reached it at).
     """
 
     def __init__(
@@ -222,6 +223,7 @@ class Request:
         version="HTTP/1.1",
         trailing_slash=False,
         query_string="",
+        local=None,
     ):
         self.method = method
         self.path = path
@@ -231,6 +233,7 @@ class Request:
         self.headers = headers
         self.body = body
         self.client = client
+        self.local = local or ("", 0)
         self.version = version
         self.cookies = parse_cookies(headers.get("cookie", ""))
         self.params = {}
@@ -639,6 +642,8 @@ class Server:
     async def _serve_connection(self, reader, writer):
         peer = writer.get_extra_info("peername") or ("", 0)
         client = (peer[0], peer[1])
+        own = writer.get_extra_info("sockname") or ("", 0)
+        local = (own[0], own[1])
         first = True
         while True:
             try:
@@ -703,6 +708,7 @@ class Server:
                 version,
                 trailing_slash=trailing,
                 query_string=qs,
+                local=local,
             )
             started = time.monotonic()
             resp = await self._handle(req)

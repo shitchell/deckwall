@@ -1,9 +1,12 @@
 """End-to-end API tests: a real server on a temp data dir and an ephemeral port."""
 
 import asyncio
+import http.client
+import http.server
 import io
 import json
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -11,7 +14,9 @@ import unittest
 import zipfile
 from unittest import mock
 
+from app import auth as auth_mod
 from app.albums import find_tool
+from app.nodes import DISCOVERY_TAG
 from app.config import SECRET_PIN
 from app import api as api_mod
 from app import units
@@ -1207,7 +1212,10 @@ class SatelliteTest(unittest.TestCase):
         self.addCleanup(sat.close)
         checked = 0
         for method, path in route_paths(sat.app.router):
-            if (method, path) == ("GET", "/api/health"):
+            if (method, path) in (
+                ("GET", "/api/health"),
+                ("POST", "/api/node/prove"),  # open, reveals nothing without the token
+            ):
                 continue
             body = None if method in ("GET", "DELETE") else {}
             status = sat.request(method, path, body)[0]
@@ -1699,6 +1707,8 @@ class RouteAuthTableTest(ApiTestBase):
             # Exempt on a home node so a kiosk that never logged in keeps reporting:
             ("POST", "/api/client/state"),
             ("POST", "/api/client/event"),
+            # Open on every node: it reveals nothing without the node token.
+            ("POST", "/api/node/prove"),
         }
         protected_gets = {
             "/api/secrets",
@@ -2059,6 +2069,193 @@ class OpenUrlTest(unittest.TestCase):
             )
         self.assertEqual(status, 200, body)
         wb.assert_called_once_with("https://x.test/")
+
+
+def _free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class NodeProveTest(unittest.TestCase):
+    """POST /api/node/prove (design 2026-12-15-node-follow): open, cheap, throttled."""
+
+    def setUp(self):
+        self.sat = TestServer(role="satellite", settings={"node": {"name": "libre"}})
+        self.addCleanup(self.sat.close)
+        self.token = self.sat.app.generated_node_token
+
+    def prove(self, body, srv=None):
+        return (srv or self.sat).request("POST", "/api/node/prove", body)
+
+    def test_answers_without_a_token_with_a_mac_bound_to_its_address(self):
+        nonce = "ab" * 32
+        status, _, body = self.prove({"nonce": nonce})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["node"], "libre")
+        want = auth_mod.prove_mac(
+            self.token, "libre", "127.0.0.1:%d" % self.sat.port, nonce
+        )
+        self.assertEqual(body["mac"], want)
+        self.assertEqual(set(body), {"node", "mac"})
+        self.assertNotIn(self.token, json.dumps(body))
+
+    def test_bad_nonces_are_400(self):
+        for bad in (None, 7, "", "ab" * 15, "zz" * 16, "AB" * 16, "a" * 129):
+            status, _, body = self.prove({"nonce": bad})
+            self.assertEqual(status, 400, (bad, body))
+        self.assertEqual(self.prove({})[0], 400)
+
+    def test_refuses_without_a_node_token(self):
+        self.sat.app.auth.clear_node_token()
+        status, _, body = self.prove({"nonce": "ab" * 16})
+        self.assertEqual(status, 403, body)
+        self.assertNotIn("mac", body)
+
+    def test_is_throttled(self):
+        for _ in range(auth_mod.PROVE_PER_IP):
+            self.assertEqual(self.prove({"nonce": "ab" * 16})[0], 200)
+        status, headers, body = self.prove({"nonce": "ab" * 16})
+        self.assertEqual(status, 429, body)
+        self.assertIn("retry-after", headers)
+
+    def test_a_home_node_answers_it_too_even_with_a_pin(self):
+        home = TestServer(settings={"node": {"name": "k88"}})
+        self.addCleanup(home.close)
+        home.app.auth.iterations = 1000
+        home.app.auth.set_pin("9999")
+        self.assertEqual(self.prove({"nonce": "ab" * 16}, home)[0], 403)  # no token
+        token = home.app.auth.set_node_token()
+        status, _, body = self.prove({"nonce": "ab" * 16}, home)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            body["mac"],
+            auth_mod.prove_mac(token, "k88", "127.0.0.1:%d" % home.port, "ab" * 16),
+        )
+
+
+class RecordingRelay:
+    """A spoofer: answers POST /api/node/prove by relaying the nonce to the real
+    satellite (so its answer is a real satellite proof, for the wrong address), and
+    records every Authorization header it receives."""
+
+    def __init__(self, target):
+        self.auth_headers = []
+        self.bodies = []
+        relay = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def handle_any(self):
+                relay.auth_headers.append(self.headers.get("Authorization"))
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n)
+                relay.bodies.append(raw)
+                status, data = 404, b'{"error": "not found"}'
+                if self.path == "/api/node/prove":
+                    conn = http.client.HTTPConnection("127.0.0.1", target, timeout=5)
+                    conn.request(
+                        "POST", self.path, raw, {"Content-Type": "application/json"}
+                    )
+                    resp = conn.getresponse()
+                    status, data = resp.status, resp.read()
+                    conn.close()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = handle_any
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class NodeFollowIntegrationTest(unittest.TestCase):
+    """A real home and satellite: the home follows the satellite to a new address."""
+
+    def setUp(self):
+        self.sat = TestServer(role="satellite", settings={"node": {"name": "libre"}})
+        self.addCleanup(self.sat.close)
+        self.token = self.sat.app.generated_node_token
+        self.home = TestServer(settings={"node": {"name": "k88"}})
+        self.addCleanup(self.home.close)
+        status, _, body = self.home.request(
+            "POST",
+            "/api/nodes/pair",
+            {"name": "libre", "url": self.sat.url, "token": self.token},
+        )
+        self.assertEqual(status, 201, body)
+        # The satellite "moved": the stored URL now points at a dead port.
+        self.dead = "http://127.0.0.1:%d" % _free_port()
+        self.home.app.nodes._set_url("libre", self.dead)
+
+    def stored_url(self):
+        return self.home.app.store.raw_settings()["nodes"]["libre"]["url"]
+
+    def announce(self, port):
+        pkt = json.dumps(
+            {
+                "app": DISCOVERY_TAG,
+                "v": 1,
+                "name": "libre",
+                "role": "satellite",
+                "port": port,
+            }
+        ).encode()
+        self.home.on_loop(self.home.app.nodes.on_packet, pkt, ("127.0.0.1", 40000))
+
+        async def drain():
+            tasks = self.home.app.nodes._follow_tasks
+            while tasks:
+                await asyncio.gather(*list(tasks))
+
+        self.home.call(drain())
+
+    def moved(self):
+        status, _, events = self.home.request(
+            "GET", "/api/events/recent?when=type%20==%20'node.moved'"
+        )
+        self.assertEqual(status, 200, events)
+        return events
+
+    def test_home_follows_the_satellite_to_its_real_address(self):
+        self.announce(self.sat.port)
+        self.assertEqual(self.stored_url(), self.sat.url)
+        ev = self.moved()
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(
+            (ev[0]["name"], ev[0]["from"], ev[0]["to"]),
+            ("libre", self.dead, self.sat.url),
+        )
+        nodes = self.home.request("GET", "/api/nodes")[2]
+        self.assertTrue(nodes["paired"][0]["online"])
+        self.assertNotIn(self.token, json.dumps(nodes))
+        # and the pairing works at the new address (the token was kept)
+        status, _, body = self.home.request("GET", "/api/nodes/libre/plugins")
+        self.assertEqual(status, 200, body)
+
+    def test_a_spoofed_announcement_is_not_followed_and_never_gets_the_token(self):
+        relay = RecordingRelay(self.sat.port)
+        self.addCleanup(relay.close)
+        self.announce(relay.port)
+        self.assertEqual(self.stored_url(), self.dead)
+        self.assertEqual(self.moved(), [])
+        self.assertTrue(relay.bodies)  # it was asked to prove itself...
+        self.assertEqual(set(relay.auth_headers), {None})  # ...but never sent the token
+        self.assertFalse(any(self.token.encode() in b for b in relay.bodies))
+        nodes = self.home.request("GET", "/api/nodes")[2]
+        self.assertFalse(nodes["paired"][0]["online"])
 
 
 class UiRevisionTest(unittest.TestCase):

@@ -1918,6 +1918,44 @@ drafting the design are in its decision record.
 * **Rationale**: the feature itself: Shaun's, TBD. Claude's (the orchestrator's), for the shape: hiding the bar is a separate switch from the title text so the card keeps its name in menus and settings; it takes a value rule spec, like `visible`, so one key covers both "always hidden" and "shown only while focused" at almost no extra cost (the rule resolver already exists). Claude's (the implementer's): strict booleans rather than any truthy value (as `visible` is unvalidated) so a typo such as `"false"` (a truthy string) is refused on save instead of silently showing the title; placed after Title in the form (not under Advanced) because it is about the title and is one of the common reasons to open a card's form.
 * **Source**: `app/ui/js/card.js` (`renderCard`), `app/ui/js/focused.js` (`FOCUSED_KEYS`), `app/config.py` (`_validate_bool_rule`, `FOCUSED_KEYS`), `spec/schemas/cards.json`; `tests/js/card-title.test.mjs`, `tests/js/cardform.test.mjs`, `tests/js/focused.test.mjs`, `tests/test_config.py` (`test_show_title`), `tests/test_schemas.py`; `docs/config.md` ("Cards", "Focused overlay"), `docs/USER-GUIDE.md` ("Adding cards and sources")
 
+## Following a satellite to a new address (2026-12-15)
+
+### A paired node follows its satellite to a new LAN address, proved by an HMAC challenge
+* **Status**: Accepted (built 2026-12-15 on `feat/node-follow`)
+* **Context**: Shaun moved the K88 and libre to another Wi-Fi on a different LAN (10.0.0.0/24). The K88 heard libre's discovery broadcast from its new address, listed it as discovered and paired, and marked it **online**, while every request still went to the stored `http://192.168.0.203:8090` and failed; re-pairing by hand fixed it. His ask (2026-12-15):
+  > "i moved to another wifi on a different lan, and i wanted to do two things:
+  >
+  > 1) i am not seemingly able to see the claude status info on my libre? why is that? i'd
+  > love if, once a satellite is paired, the tablet + satellite can find each other on the
+  > lan without issue"
+
+  Asked "When a paired satellite proves itself at a new LAN address, when should the tablet switch to that address?" (multiple choice), he picked **"Only if the old one fails"**.
+* **Decision**:
+  - **When to switch** (Shaun): only when the stored URL fails (a fresh `GET /api/health` fails, or answers as another node). Per the rule that an asked tie becomes a setting, it is `settings.discovery.follow` (advanced): `"unreachable"` (default, his pick), `"always"`, `"off"`.
+  - **Proof without the token** (the orchestrator, Claude): a new open route on every node, `POST /api/node/prove` `{nonce}` → `{node, mac}`, `mac` = HMAC-SHA256(node token, `node-prove|name|address|nonce`). The home sends only a random 64-hex nonce to the announced address and compares with `hmac.compare_digest`. The token is never sent to a discovered address.
+  - **The proof is bound to the address** (the implementer, Claude; a change to the design, which had `label|name|nonce`): `address` is the `host:port` the request arrived at on the satellite's own socket (not the `Host` header), and the home computes it for the address it contacted.
+  - **Throttled and refused when unusable** (the implementer, numbers revised after review): 10 per client IP and 600 overall per minute (429); a 403 without a node token or with one shorter than 24 characters. The home treats a 429 or 5xx as "busy" (a fixed 30 s or `Retry-After`, never doubled) and a 403 as "needs a longer token", not as a wrong proof.
+  - **Honest online marking** (the orchestrator): a discovery packet marks a paired node seen only when it comes from its stored URL's `host:port`.
+  - **`node.moved` `{name, from, to}`** (the orchestrator), also a `nodes` frame on `/api/live`.
+  - **Bounds** (the orchestrator, refined by the implementer and the review): one attempt per node at a time, and when one fails the newest other non-backing-off address the node was heard from is tried at once; never from an `https://` stored URL (a follow builds `http://<ip>`; a hostname URL becomes an IP); a failed host backs off 30 s doubling to 15 min, keyed by (node, packet source host), not by port; 256 backoffs remembered; a satellite without the route (router 404) is never switched and logged once.
+  - **Scope: LAN broadcast only** (the orchestrator). A node on another network (the work laptop through a tunnel or port forward) is out of scope: re-pair it.
+  - **The HMAC label** is a wire string, so it is neutral (`node-prove`), per the naming rule (only `DISCOVERY_TAG` carries the product name).
+* **Decided by**: Shaun (the ask; "Only if the old one fails"); the orchestrator (Claude) for the mechanism, honest marking, the event and the scope; the implementer (Claude, a subagent) for the address binding, the throttle numbers, the short-token refusal, the setting's other values and the backoff key.
+* **Rationale**:
+  - The goal: Shaun's ask, quoted above. "Only if the old one fails": rationale TBD.
+  - Claude's (the orchestrator's), *HMAC challenge instead of sending the token:* a discovery packet is unauthenticated UDP that anyone on the LAN can send; sending the token to whoever announces would hand it to a spoofer ("a spoofed discovery packet must not harvest tokens"). A keyed MAC over a fresh nonce proves possession without revealing the key, and the home already holds the token to check it.
+  - Claude's (the orchestrator's), *honest online marking:* "online" was true for a node no request could reach, which hid the failure that started this; online must mean the stored URL works, since that is where requests go.
+  - Claude's (the orchestrator's), *`node.moved`:* tiny to emit, and a webhook or toast can tell the owner the address changed (YMGNI table in the design).
+  - Claude's (the orchestrator's), *LAN only:* discovery is a broadcast, so only same-LAN nodes are heard; following tunnels would need several stored URLs per node, judged unlikely to pay off (design YMGNI table).
+  - Claude's (the implementer's), *binding the address:* without it, a LAN attacker announces as `libre` from its own address, relays the home's nonce to the real satellite's open prove route, returns the genuine answer, and the home would switch to the attacker and then send it the token with the next request. Binding the proof to the address the satellite was reached at (its own socket, which a relay can't change, unlike `Host`) makes a relayed proof fail; `tests/test_api.py` `NodeFollowIntegrationTest` shows the relay is refused, and fails if the binding is removed. The cost: a satellite reached through a port forward or NAT can't prove itself at the forwarded address, which the LAN-only scope already excludes.
+  - Claude's (the implementer's), *short tokens refused:* a proof is an offline-checkable function of the token, so anyone on the LAN could collect one and brute-force a short hand-set token offline. Generated tokens (43 characters, 256 bits) are far beyond that; 24 is a floor for hand-set ones.
+  - Claude's (the implementer's, revised by the security review), *the throttle:* the route is open, so it is limited like logins, but by count (an HMAC is cheap, unlike PBKDF2). The per-IP limit is over TCP, so it can't be spoofed; the overall cap was 60/min, which let a few flooding LAN clients make the home's real attempt get a 429, read as a wrong proof (15 min backoff). Now 600/min, and a 429/5xx is "busy" with a short fixed backoff.
+  - Claude's (the review's), *trying the next address after a failure:* announcements from changing fake source IPs could each hold the node's single slot for 3–8 s and keep the real address waiting; moving straight on to the newest untried address bounds that delay.
+  - Claude's (the review's), *no follow from https:* a follow always builds `http://<packet source>:<port>`, which would silently drop TLS.
+  - Claude's (the implementer's), *backoff by host, one attempt per node:* the announced port is attacker-chosen, so per-URL backoff would let one host make endless attempts; a node can only be in one place, so parallel attempts for it buy nothing.
+  - Claude's (the implementer's), *`"always"` and `"off"` values:* the setting rule needs an off switch; `"always"` is the other obvious answer and costs one branch, since the proof is what makes a switch safe.
+* **Source**: `docs/plans/2026-12-15-node-follow-design.md`; `app/nodes.py` (`on_packet`, `follow`, `node_address`), `app/auth.py` (`prove_mac`, `node_proof`, `begin_prove`), `app/api.py` (`POST /api/node/prove`, the guard), `app/httpd.py` (`Request.local`), `app/config.py` / `spec/registry.json` (`discovery.follow`); `tests/test_nodes.py` (`FollowTest`), `tests/test_auth.py`, `tests/test_api.py` (`NodeProveTest`, `NodeFollowIntegrationTest`), `tests/test_httpd.py`; `docs/api.md` ("Following a node to a new address"), `docs/satellites.md` ("Moving to another network"), `docs/config.md`
+
 ## Decisions confirmed by the user (2026-12-04)
 
 He confirmed every decision that was awaiting him: "go ahead and delete the secrets and confirm the decisions :)"
@@ -1961,3 +1999,7 @@ Confirmation isn't rationale: where he gave no reason, the entries above keep "u
 - the removal pick, "Archive after a delay" (why archiving after a delay rather than deleting at once);
 - the nesting pick, "Parent cascades, auto-completes" (why cascading and auto-completing parents);
 - the adding pick, "➕ row when focused" (why a ➕ row in the focused card).
+
+**Awaiting Shaun's rationale (2026-12-15, following a satellite to a new address):**
+
+- the switch pick, "Only if the old one fails" (why not switch as soon as a satellite proves itself at a new address).

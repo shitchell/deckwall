@@ -1361,6 +1361,7 @@ where the default is an object means "use the default".
 | `node.role`, `node.name` | `"home"`, hostname | `home` or `satellite` |
 | `nodes.<name>.url` | | paired satellites (tokens live in secrets); changed only by pairing and unpairing (a settings write that changes it is a 422) |
 | `discovery.enabled`, `discovery.port`, `discovery.every` | `true`, `8089`, `"10s"` | UDP LAN discovery |
+| `discovery.follow` | `"unreachable"` | when a paired node proves (with its token, without sending it) that it is at a new LAN address, switch its stored URL: `"unreachable"` = only when the stored URL stops answering, `"always"`, or `"off"` (re-pair by hand). See [satellites](satellites.md#moving-to-another-network) |
 | `links.openIn` | `"local"` | where external links (`open` actions, links in focused cards) open: `"local"` (`"home"` and this node's own name mean the same) = the viewer on this screen; a paired node's name = that node's desktop browser. An action's `in` overrides it |
 | `open.command` | `[]` | how this node opens a link sent to it (`POST /api/open`): an argv list, each `"{url}"` replaced by the link (appended when none has it), e.g. `["/path/to/deckwall/bin/deckwall-browser", "{url}"]` or `["setsid", "-f", "firefox", "{url}"]`; run directly, never through a shell, and waited for (up to 15 s): a non-zero exit fails the request (502 `could not open: <its last stderr line>`, or `exit status N`; `timed out after 15s`), so the command must detach any long-running child itself (a browser that stays open). On Linux, `bin/deckwall-browser` does that and finds the browser you can see. **Never put `{url}` inside a shell string** such as `["sh", "-c", "firefox {url}"]`: the URL would be parsed by the shell. URLs with whitespace, control characters, quotes or backticks are refused (400) before anything runs. `[]` = Python's `webbrowser` (the desktop default). For satellites whose service can't reach the desktop browser; see [satellites](satellites.md#opening-links-on-a-satellite) |
 | `server.port`, `server.maxBodyMB`, `server.allowedHosts` | `8088`, `64`, `[]` | extra `Host` names to accept (IPs, `localhost` and the node name always are) |
@@ -1538,7 +1539,7 @@ every event); a save with a `when` that doesn't parse is refused (`when: …`), 
 failures pause the webhook (1 s doubling to 10 min). Event types: `source.changed`,
 `source.error`, `action.done`, `action.failed`, `card.tap`, `screen.changed`,
 `show.dismissed`, `config.changed`, `album.added`, `album.removed`, `client.state`,
-`node.online`, `node.offline` (fields: `docs/api.md`).
+`node.online`, `node.offline`, `node.moved` (fields: `docs/api.md`).
 
 ## Menus
 

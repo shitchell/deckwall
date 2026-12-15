@@ -702,7 +702,45 @@ never contains a token:
    ADO avatar URLs need no auth, so the screen loads them directly. Builds run for ADO's
    service identity show ⏱ (scheduled) or ⚙ instead of its stock avatar.
 
-`GET /api/nodes` on the home node shows whether the satellite is `online`.
+`GET /api/nodes` on the home node shows whether the satellite is `online` (reachable at
+its stored URL).
+
+### Moving to another network
+
+When the home and a satellite move to another LAN together (new Wi-Fi, new DHCP
+addresses), the home follows the satellite by itself:
+
+- The satellite keeps announcing itself (UDP discovery). When the home hears it from an
+  address other than the one it paired with, and the stored address no longer answers,
+  it asks the new address to prove it holds the satellite's node token
+  (`POST /api/node/prove`; the token itself is never sent there). On a good proof it
+  stores the new address, keeps the token, and emits `node.moved` (a webhook can react).
+  The log says `node libre moved: <old> -> <new> (proved)`.
+- Until then the satellite shows as offline, even though it is listed under
+  "discovered": online means reachable at the stored address.
+- `settings.discovery.follow` (advanced): `"unreachable"` (default), `"always"` or
+  `"off"`.
+- A satellite paired under a **hostname** URL (`http://libre.local:8090`) is followed
+  too, and is then stored by IP (`http://10.0.0.202:8090`). Since its announcements
+  never come from the hostname literally, each one starts a health check of the stored
+  URL, at most once per 30 s per announcing host (cheap; set `discovery.follow` to
+  `"off"` to stop it).
+
+What doesn't follow automatically:
+
+- **A satellite on another network** (not the same broadcast domain), such as a laptop
+  reached through a tunnel or a port forward: discovery doesn't reach the home, and a
+  proof answered through a forward is for the wrong address, so it fails. Re-pair it with
+  its reachable URL (or keep the tunnel's address stable).
+- **A satellite older than the proof route** (it answers 404): the home logs once that it
+  needs updating and keeps the old address. Update it, or re-pair by hand.
+- **A satellite paired with an `https://` URL** (behind a TLS proxy): following would
+  turn it into plain `http://<ip>`, so it is never followed. Re-pair it.
+- **A satellite whose node token is shorter than 24 characters** (set by hand): it
+  refuses to prove itself. Generated tokens are long enough.
+- **The satellite's own record of the home** isn't needed: the home always initiates.
+- Discovery off on either side (`discovery.enabled: false`), or a network that drops
+  UDP broadcasts (some guest Wi-Fi): re-pair by hand.
 
 ## Editing a satellite from the home node
 
