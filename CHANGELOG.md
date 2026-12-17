@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.2 (2026-12-16)
+
+### Fixes
+
+- **claude-sessions:** updated is the newest timestamped entry, not the mtime (e07c65e)
+
 ## v0.12.1 (2026-12-15)
 
 ### Fixes
