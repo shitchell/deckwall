@@ -700,10 +700,43 @@ class TestNameAndUpdated(TestLastMessage):
         finally:
             cs.HEAD = real
 
-    def test_updated_is_mtime_with_offset(self):
+    def test_updated_is_the_newest_timestamped_entry(self):
+        # Claude Code rewrites untimestamped metadata (last-prompt, ai-title, mode,
+        # permission-mode, session-owner, atis-latch) into an idle session's
+        # transcript, which moves its mtime (seen 2026-12-16: idle since 18:05, mtime
+        # 22:36). updated must stay at the last real entry, not the mtime.
+        import datetime
+
+        meta = [
+            {"type": "last-prompt", "leafUuid": "x"},
+            AI("Travel"),
+            {"type": "mode", "mode": "normal"},
+            {"type": "atis-latch", "atis": ""},
+        ]
+        self.write(
+            [user("go"), asst("done", ts="2026-12-16T23:05:19.074Z")]
+            + meta
+            + [
+                {
+                    "type": "system",
+                    "subtype": "turn_duration",
+                    "timestamp": "2026-12-16T23:05:19.251Z",
+                }
+            ]
+            + meta
+        )
+        os.utime(self.transcript, (1797478612, 1797478612))  # 2026-12-17 03:36:52Z
+        updated = self.row()["updated"]
+        self.assertEqual(
+            datetime.datetime.fromisoformat(updated).timestamp(), 1797462319
+        )  # 23:05:19Z, the newest timestamped entry, to the second
+
+    def test_updated_is_mtime_without_timestamps(self):
         import datetime, re
 
-        self.write([asst("x")])
+        self.write(
+            [{"type": "ai-title", "aiTitle": "t"}, {"type": "mode", "mode": "x"}]
+        )
         os.utime(self.transcript, (1796569200, 1796569200))
         updated = self.row()["updated"]
         self.assertRegex(updated, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")

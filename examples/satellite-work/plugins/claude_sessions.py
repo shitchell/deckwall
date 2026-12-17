@@ -70,8 +70,11 @@ normally near the end: the same tail pass that finds last_text picks it up. The 
 once per transcript and cached by path; it is read again only while it is not yet
 settled (a short file with no prompt yet, re-read when the file grows) or when the
 file is replaced or shrinks (inode change, smaller size). Titles between the head and
-the tail window are not seen. updated is the transcript's mtime (local ISO-8601 with
-an offset), or since if there is no transcript.
+the tail window are not seen. updated is the newest top-level entry timestamp in the
+tail (any entry type: messages, tool calls and results, turn records), as local
+ISO-8601 with an offset. Not the mtime: Claude Code rewrites untimestamped metadata
+(titles, mode, permissions) into idle transcripts, which moves the mtime. Falls back
+to the mtime when the tail has no timestamps, and to since without a transcript.
 
 via is "rc" for a Remote Control session, else "cli". `claude rc` (comm claude)
 keeps one pre-spawned bridge child per session, `claude.exe --print --sdk-url ...`
@@ -378,17 +381,23 @@ def _parse(line):
 
 
 def _scan(data, partial):
-    """{"text": (text, ts) or None, "custom": str or None, "auto": str or None}:
-    the newest assistant text and the latest title of each tier in a tail window."""
-    out = {"text": None, "custom": None, "auto": None}
+    """{"text": (text, ts) or None, "custom": str or None, "auto": str or None,
+    "at": str or None}: the newest assistant text, the latest title of each tier and
+    the newest top-level entry timestamp (any entry type) in a tail window."""
+    out = {"text": None, "custom": None, "auto": None, "at": None}
     lines = data.split(b"\n")
     if partial:
         lines = lines[1:]  # the window starts mid-line
     for line in reversed(lines):
         wants_text = out["text"] is None and b'"assistant"' in line
-        if not (wants_text or b'-title"' in line or b'"summary"' in line):
+        wants_at = out["at"] is None and b'"timestamp"' in line
+        if not (wants_text or wants_at or b'-title"' in line or b'"summary"' in line):
             continue
         entry = _parse(line)
+        if wants_at and isinstance(entry, dict):
+            ts = entry.get("timestamp")  # top-level only: snapshots nest their own
+            if isinstance(ts, str) and _epoch(ts) is not None:
+                out["at"] = ts
         if wants_text:
             out["text"] = _text_of(entry)
         found = _title(entry)
@@ -432,7 +441,7 @@ def _read_tail(path, st):
     hit = _CACHE.get(path)
     if hit and hit[0] == key:
         return hit[1]
-    result = {"text": None, "custom": None, "auto": None}
+    result = {"text": None, "custom": None, "auto": None, "at": None}
     for n in WINDOWS:
         got = _tail(path, n)
         if got is None:
@@ -570,7 +579,10 @@ def collect(
                 or (_clip(prompt, NAME_CHARS) if prompt else None)
                 or project
             )
-            updated = _iso_local(mtime)
+            # the newest timestamped entry, not the mtime: Claude Code rewrites
+            # untimestamped metadata into idle transcripts (2026-12-16)
+            at_epoch = _epoch(tail.get("at"))
+            updated = _iso_local(at_epoch if at_epoch is not None else mtime)
         items.append(
             {
                 "id": base,
